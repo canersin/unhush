@@ -1,6 +1,6 @@
 # Maintainer: canersin <139127503+canersin@users.noreply.github.com>
 pkgname=unhush
-pkgver=0.1.0
+pkgver=0.1.1
 pkgrel=0
 pkgdesc="Opens blocked sites with one button (GUI, CLI and service around zapret2)"
 url="https://github.com/canersin/unhush"

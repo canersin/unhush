@@ -4048,7 +4048,7 @@ dependencies = [
 
 [[package]]
 name = "unhush"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "ratatui",
  "serde_json",
@@ -4058,7 +4058,7 @@ dependencies = [
 
 [[package]]
 name = "unhush-android"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "jni 0.21.1",
  "serde",
@@ -4070,7 +4070,7 @@ dependencies = [
 
 [[package]]
 name = "unhush-app"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "eframe",
  "egui_kittest",
@@ -4090,7 +4090,7 @@ dependencies = [
 
 [[package]]
 name = "unhush-core"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "rustls",
  "serde",
@@ -4101,7 +4101,7 @@ dependencies = [
 
 [[package]]
 name = "unhush-palette"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "ecolor",
  "unhush-core",
@@ -4109,7 +4109,7 @@ dependencies = [
 
 [[package]]
 name = "unhush-service"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "libc",
  "serde",
