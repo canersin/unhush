@@ -6,7 +6,9 @@ use std::{
     process::{Command, Stdio},
 };
 
+#[cfg(not(target_os = "macos"))]
 const NAME: &str = "unhush";
+#[cfg(not(target_os = "macos"))]
 const DESC: &str = "Unhush background service";
 
 type Done = Result<(), String>;
