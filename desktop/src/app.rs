@@ -190,12 +190,21 @@ impl App {
     /// Ust serit: solda ad, sagda durum anahtari ve Hakkinda.
     fn header(&mut self, ui: &mut Ui) {
         let l = self.settings.lang;
-        let (tile, _) = ui.allocate_exact_size(vec2(32.0, 32.0), Sense::hover());
+        // Logo ve ad tek dugme: ana sayfaya doner
+        let name = ui.painter().layout_no_wrap(unhush_core::NAME.to_owned(), font(16.0), pal().text);
+        let (brand, resp) = ui.allocate_exact_size(vec2(40.0 + name.size().x, 32.0), Sense::click());
+        resp.widget_info(|| WidgetInfo::labeled(Role::Button, true, unhush_core::NAME));
+        if resp.clicked() {
+            self.page = Page::Home;
+        }
+        let tile = brand.with_max_x(brand.left() + 32.0).shrink(brand.height() - pressed(ui, &resp, 1.0).height());
         ui.painter().rect_filled(tile, 10, pal().accent);
         egui::Image::new(self.logo.get_or_init(|| load_png(ui.ctx(), include_bytes!("../assets/logo.png"))))
             .tint(pal().on_accent)
             .paint_at(ui, tile.shrink(5.0));
-        ui.label(egui::RichText::new(unhush_core::NAME).size(16.0));
+        ui.painter().galley(pos2(brand.left() + 40.0, brand.center().y - name.size().y / 2.0), name, pal().text);
+        focus_ring(ui, &resp, egui::CornerRadius::same(10));
+        resp.on_hover_text(Page::Home.title(l)).on_hover_cursor(egui::CursorIcon::PointingHand);
         ui.with_layout(Layout::right_to_left(egui::Align::Center), |ui| {
             let color = if self.page == Page::About { pal().accent } else { pal().muted };
             if icon_button(ui, Icon::Info, Page::About.title(l), color).clicked() {

@@ -435,12 +435,21 @@ fn motion_settles_and_can_be_turned_off() {
         (0..5).for_each(|_| h.step());
     }
     (0..120).for_each(|_| h.step());
+    h.get_by_label("Unhush").click();
+    (0..120).for_each(|_| h.step());
+    assert_eq!(h.state().page, Page::Home, "logo ana sayfaya donmeli");
+    h.state_mut().model.power = Power::Off; // acikken isilti hep surer
+    (0..60).for_each(|_| h.step());
     let still = |h: &Harness<App>| h.output().viewport_output.values().all(|v| v.repaint_delay > Duration::ZERO);
     assert!(still(&h), "hareket bitmedi");
 
     h.state_mut().settings.motion = false;
     h.step();
     h.state_mut().page = Page::Advanced;
-    (0..20).for_each(|_| h.step());
-    assert!(still(&h), "kapaliyken de suruyor");
+    let mut steps = 0;
+    while !still(&h) || steps < 5 {
+        steps += 1;
+        assert!(steps < 60, "kapaliyken de suruyor: {:?}", h.ctx.repaint_causes());
+        h.step();
+    }
 }

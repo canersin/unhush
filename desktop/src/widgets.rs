@@ -37,11 +37,11 @@ fn hover(ui: &Ui, r: &Response) -> f32 {
 }
 
 /// Basilinca hafifce cokup birakinca yaylanir.
-fn pressed(ui: &Ui, r: &Response, depth: f32) -> Rect {
+pub fn pressed(ui: &Ui, r: &Response, depth: f32) -> Rect {
     r.rect.shrink(depth * motion::spring(ui.ctx(), r.id.with("press"), if r.is_pointer_button_down_on() { 1.0 } else { 0.0 }, 0.45))
 }
 
-fn focus_ring(ui: &Ui, r: &Response, radius: egui::CornerRadius) {
+pub fn focus_ring(ui: &Ui, r: &Response, radius: egui::CornerRadius) {
     if r.has_focus() {
         ui.painter().rect_stroke(r.rect.expand(2.0), radius, Stroke::new(1.5, pal().accent), StrokeKind::Outside);
     }

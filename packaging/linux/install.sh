@@ -61,15 +61,15 @@ if ! "$DEST/unhush-service" install; then
 fi
 rm -rf "$DEST.old"
 
+# Simge tam yoluyla verilir: hicolor'a kopyalanani, eski simge onbellegi yuzunden KDE gormeyebiliyor
+rm -f /usr/share/icons/hicolor/256x256/apps/unhush.png /usr/share/icons/hicolor/scalable/apps/unhush.svg
 rm -f /usr/local/bin/unhush-app /usr/share/applications/unhush.desktop /etc/xdg/autostart/unhush-tray.desktop # --cli'ye gecilmis olabilir
 mkdir -p /usr/local/bin
 ln -sf "$DEST/unhush" /usr/local/bin/unhush
 if [ $GUI = 1 ]; then
     ln -sf "$DEST/unhush-app" /usr/local/bin/unhush-app
-    mkdir -p /usr/share/applications /usr/share/icons/hicolor/256x256/apps /usr/share/icons/hicolor/scalable/apps /etc/xdg/autostart
-    cp "$DEST/icon.png" /usr/share/icons/hicolor/256x256/apps/unhush.png
-    cp "$DEST/icon.svg" /usr/share/icons/hicolor/scalable/apps/unhush.svg
-    entry() { printf '[Desktop Entry]\nType=Application\nName=Unhush\nComment=Opens blocked sites\nComment[tr]=Engelli siteleri açar\nExec=%s\nIcon=unhush\nTerminal=false\nCategories=Network;\n' "$1"; }
+    mkdir -p /usr/share/applications /etc/xdg/autostart
+    entry() { printf '[Desktop Entry]\nType=Application\nName=Unhush\nComment=Opens blocked sites\nComment[tr]=Engelli siteleri açar\nExec=%s\nIcon=%s/icon.png\nTerminal=false\nCategories=Network;\n' "$1" "$DEST"; }
     entry "$DEST/unhush-app" > /usr/share/applications/unhush.desktop
     { entry "$DEST/unhush-app --tray"; echo NoDisplay=true; } > /etc/xdg/autostart/unhush-tray.desktop
     tr_ "Tamam. Uygulama menüsünden Unhush'ı aç." "Done. Open Unhush from your app menu."
