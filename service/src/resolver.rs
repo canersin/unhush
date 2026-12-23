@@ -1,11 +1,12 @@
-//! Linux: bu bilgisayarin DNS sorulari (port 53) buraya yonlendirilir ve sifreli yoldan yanitlanir.
+//! Linux ve FreeBSD: bu bilgisayarin DNS sorulari (port 53) buraya yonlendirilir ve sifreli yoldan yanitlanir.
 //! Sifreli DNS'e ulasilamazsa ya da ad yalniz yerel agda biliniyorsa agin kendi sunucusuna sorulur.
-use crate::platform::MARK;
+use crate::platform;
+#[cfg(any(target_os = "linux", target_os = "android"))]
+use std::os::fd::AsRawFd;
 use std::{
     fs, io,
     io::{Read, Write},
     net::{IpAddr, Ipv4Addr, Ipv6Addr, TcpListener, TcpStream, UdpSocket},
-    os::fd::AsRawFd,
     sync::{
         atomic::{AtomicUsize, Ordering::SeqCst},
         LazyLock, OnceLock,
@@ -25,7 +26,7 @@ pub fn port() -> io::Result<u16> {
     if let Some(p) = PORT.get() {
         return Ok(*p);
     }
-    let v4 = UdpSocket::bind((Ipv4Addr::LOCALHOST, 0))?;
+    let v4 = UdpSocket::bind((Ipv4Addr::LOCALHOST, platform::DNS_PORT))?;
     let port = v4.local_addr()?.port();
     serve_tcp(TcpListener::bind((Ipv4Addr::LOCALHOST, port))?);
     serve_udp(v4);
@@ -92,8 +93,7 @@ fn answer(query: &[u8]) -> Vec<u8> {
 
 /// Agin kendi DNS sunuculari
 fn network_servers() -> Vec<IpAddr> {
-    // Sonuncu OpenWrt'nin saglayicidan aldigi sunucular; /etc/resolv.conf orada modemin kendisini gosterir
-    let files = ["/run/systemd/resolve/resolv.conf", "/run/NetworkManager/no-stub-resolv.conf", "/etc/resolv.conf", "/tmp/resolv.conf.d/resolv.conf.auto"];
+    let files = platform::resolv_files();
     let texts = files.iter().filter_map(|f| fs::read_to_string(f).ok());
     let mut out: Vec<IpAddr> = vec![];
     for t in texts {
@@ -119,11 +119,14 @@ fn ask_network(query: &[u8]) -> Option<Vec<u8>> {
     network_servers().into_iter().find_map(|ip| {
         let any: IpAddr = if ip.is_ipv4() { Ipv4Addr::UNSPECIFIED.into() } else { Ipv6Addr::UNSPECIFIED.into() };
         let s = UdpSocket::bind((any, 0)).ok()?;
-        let mark = MARK;
-        // Isaretli paket yeniden buraya yonlendirilmez
-        let r = unsafe { libc::setsockopt(s.as_raw_fd(), libc::SOL_SOCKET, libc::SO_MARK, (&raw const mark).cast(), size_of::<u32>() as u32) };
-        if r != 0 {
-            return None;
+        #[cfg(any(target_os = "linux", target_os = "android"))]
+        {
+            // Isaretli paket yeniden buraya yonlendirilmez
+            let mark = platform::MARK;
+            let r = unsafe { libc::setsockopt(s.as_raw_fd(), libc::SOL_SOCKET, libc::SO_MARK, (&raw const mark).cast(), size_of::<u32>() as u32) };
+            if r != 0 {
+                return None;
+            }
         }
         dns::ask_plain(&s, ip, query)
     })

@@ -1,4 +1,4 @@
-//! Linux: sistemde ne oldugunu sinar, eksigi ve cozumunu soyler. Root gerekmez, hicbir seyi degistirmez.
+//! Linux ve FreeBSD: sistemde ne oldugunu sinar, eksigi ve cozumunu soyler. Root gerekmez, hicbir seyi degistirmez.
 //! Dagitim adina bakilmaz; hangi paket yoneticisi varsa komutu ona gore onerilir.
 use crate::i18n::Lang;
 use std::{
@@ -6,6 +6,9 @@ use std::{
     path::{Path, PathBuf},
     process::{Command, Stdio},
 };
+
+/// Servisi bu programin kurdugu, eksikleri sinanabilen sistemler
+pub const SUPPORTED: bool = cfg!(any(target_os = "linux", target_os = "freebsd"));
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Init {
@@ -19,6 +22,8 @@ pub enum Init {
     Procd,
     /// Kendi init'i olmayan modemlerde /opt altindaki ek sistem (Keenetic, Asus)
     Entware,
+    /// FreeBSD
+    Rc,
 }
 
 const ENTWARE: &str = "/opt/etc/init.d/rc.func";
@@ -40,7 +45,9 @@ pub fn run_dir() -> PathBuf {
 
 /// Servisin hatirladiklari. OpenWrt'de /var bellektedir, modemlerde kalici tek yer /opt'tur.
 pub fn state_dir() -> PathBuf {
-    if openwrt() {
+    if cfg!(target_os = "freebsd") {
+        "/var/db/unhush"
+    } else if openwrt() {
         "/etc/unhush"
     } else if entware() {
         "/opt/etc/unhush"
@@ -52,6 +59,9 @@ pub fn state_dir() -> PathBuf {
 
 /// Err: PID 1'in adi
 pub fn init() -> Result<Init, String> {
+    if cfg!(target_os = "freebsd") {
+        return Ok(Init::Rc);
+    }
     let pid1 = read("/proc/1/comm");
     let pid1 = pid1.trim();
     let dir = |d: &str| Path::new(d).is_dir();
@@ -88,7 +98,7 @@ fn read(path: &str) -> String {
 }
 
 /// Servisin kayitli oldugu dosyalar
-const REGISTERED: [&str; 8] = [
+const REGISTERED: [&str; 9] = [
     "/etc/systemd/system/unhush.service",
     "/etc/init.d/unhush",
     "/etc/sv/unhush",
@@ -97,6 +107,7 @@ const REGISTERED: [&str; 8] = [
     "/etc/dinit.d/unhush",
     "/var/lib/unhush/s6",
     "/opt/etc/init.d/S95unhush",
+    "/usr/local/etc/rc.d/unhush",
 ];
 
 pub fn registered() -> bool {
@@ -178,6 +189,7 @@ pub fn checks(running: bool) -> Vec<Check> {
 
     let (nft, ipt) = (program("nft"), program("iptables").is_some());
     match (&nft, ipt) {
+        _ if cfg!(target_os = "freebsd") => add(Item::Firewall, if program("ipfw").is_some() { State::Ok } else { State::Missing }, "ipfw".into(), None),
         (Some(p), _) => add(Item::Firewall, State::Ok, format!("nftables ({})", p.display()), None),
         (None, true) => add(Item::Firewall, State::Ok, "iptables".into(), None),
         _ => add(Item::Firewall, State::Missing, "nft, iptables".into(), package("nftables")),
@@ -215,6 +227,10 @@ fn offloading(config: &str) -> bool {
 }
 
 fn kernel(needed: &[&str]) -> (State, String) {
+    if cfg!(target_os = "freebsd") {
+        let missing: Vec<_> = ["ipfw", "ipdivert"].into_iter().filter(|m| !Path::new("/boot/kernel").join(format!("{m}.ko")).exists()).collect();
+        return (if missing.is_empty() { State::Ok } else { State::Missing }, format!("FreeBSD {}", missing.join(", ")));
+    }
     let release = read("/proc/sys/kernel/osrelease").trim().to_owned();
     let dirs = [format!("/lib/modules/{release}"), format!("/usr/lib/modules/{release}"), format!("/run/booted-system/kernel-modules/lib/modules/{release}")];
     let loaded = |m: &str| Path::new("/sys/module").join(m).exists();
@@ -281,9 +297,16 @@ pub fn changes(l: Lang) -> Vec<String> {
         Ok(Init::Dinit) => REGISTERED[5],
         Ok(Init::Procd) => REGISTERED[1],
         Ok(Init::Entware) => REGISTERED[7],
+        Ok(Init::Rc) => REGISTERED[8],
         Err(_) => "?",
     };
-    let table = if program("nft").is_some() { "nftables: inet unhush, inet unhush_dns" } else { "iptables: unhush_post, unhush_pre, unhush_dns" };
+    let table = if cfg!(target_os = "freebsd") {
+        "ipfw: set 27"
+    } else if program("nft").is_some() {
+        "nftables: inet unhush, inet unhush_dns"
+    } else {
+        "iptables: unhush_post, unhush_pre, unhush_dns"
+    };
     vec![
         format!("{} {file}", l.t("Arka plan servisi eklenir ve açılışta başlar:", "Adds a background service that starts at boot:")),
         format!("{} {}", l.t("Servisin hatırladıkları burada durur:", "What the service remembers is kept in:"), state_dir().display()),

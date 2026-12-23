@@ -61,7 +61,7 @@ fn find(processes: &[String]) -> Vec<Finding> {
         let p = p.to_lowercase();
         let name = p.rsplit(['/', '\\']).next().unwrap_or_default();
         // Kendi motorumuz: Linux/Windows'ta adi tam bu, macOS'ta yolu bizim klasorumuzde
-        if name == "nfqws2" || name == "winws2.exe" || p.contains("unhush") {
+        if name == "nfqws2" || name == "dvtws2" || name == "winws2.exe" || p.contains("unhush") {
             continue;
         }
         if let Some((_, kind, name)) = KNOWN.iter().find(|(start, ..)| name.starts_with(start)) {
@@ -80,7 +80,7 @@ fn processes() -> Vec<String> {
     dirs.filter_map(|d| Some(std::fs::read_to_string(d.path().join("comm")).ok()?.trim().to_owned())).collect()
 }
 
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", target_os = "freebsd"))]
 fn processes() -> Vec<String> {
     lines(Command::new("/bin/ps").args(["-axo", "comm="]))
 }

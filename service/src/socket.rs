@@ -1,4 +1,4 @@
-//! Linux ve macOS: yerel soket. Karsi tarafin kullanici kimligi cekirdekten okunur.
+//! Linux, FreeBSD ve macOS: yerel soket. Karsi tarafin kullanici kimligi cekirdekten okunur.
 use crate::{engine::Msg, platform, Options};
 use std::{
     fs, io,
@@ -69,7 +69,7 @@ fn peer_uid(s: &UnixStream) -> Option<u32> {
     (r == 0).then_some(cred.uid)
 }
 
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", target_os = "freebsd"))]
 fn peer_uid(s: &UnixStream) -> Option<u32> {
     use std::os::fd::AsRawFd;
     let (mut uid, mut gid) = (0, 0);

@@ -10,10 +10,12 @@ mod install;
 mod iptables;
 #[cfg(any(target_os = "macos", feature = "vpn"))]
 pub mod relay;
-#[cfg(all(any(target_os = "linux", target_os = "android"), not(feature = "vpn")))]
+#[cfg(all(any(target_os = "linux", target_os = "android", target_os = "freebsd"), not(feature = "vpn")))]
 mod resolver;
 #[cfg(all(unix, not(feature = "vpn")))]
 mod socket;
+#[cfg(all(any(target_os = "linux", target_os = "android", target_os = "freebsd"), not(feature = "vpn")))]
+mod users;
 
 // `vpn`: servis ayri bir program degil, Android uygulamasinin icinde calisir
 #[cfg(all(any(target_os = "linux", target_os = "android"), not(feature = "vpn")))]
@@ -25,6 +27,9 @@ pub mod platform;
 use linux as platform;
 #[cfg(all(target_os = "macos", not(feature = "vpn")))]
 #[path = "macos.rs"]
+mod platform;
+#[cfg(target_os = "freebsd")]
+#[path = "freebsd.rs"]
 mod platform;
 #[cfg(windows)]
 #[path = "windows.rs"]

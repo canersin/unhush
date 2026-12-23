@@ -32,7 +32,7 @@ use unhush_core::{
 };
 use unhush_palette::{MonetPaletteKind, MonetTheme};
 
-const LINUX: bool = cfg!(target_os = "linux");
+const LINUX: bool = unhush_core::system::SUPPORTED;
 /// Acikken siteler bu arayla kendiliginden denenir
 const RECHECK: Duration = Duration::from_secs(60);
 /// Bir sitenin yaninda gosterilen eski sonuclar

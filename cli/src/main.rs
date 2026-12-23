@@ -100,7 +100,7 @@ fn root_command(action: &str, l: Lang) -> Done {
     let status = |p: &std::path::Path, args: &[&str]| std::process::Command::new(p).args(args).status().map_err(|e| e.to_string());
     let service = exe.display().to_string();
     // Root isek dogrudan olur; degilsek servis programi ilk denetimde durur
-    let root = std::fs::metadata("/proc/self").is_ok_and(|m| is_root(&m));
+    let root = is_root();
     let done = match ["sudo", "doas"].iter().find_map(|p| system::program(p)) {
         _ if root => status(&exe, &[action])?,
         Some(p) => status(&p, &[&service, action])?,
@@ -134,14 +134,8 @@ fn other_zapret(l: Lang) -> Option<String> {
     system::other_zapret().map(|p| format!("! {p}: {text}"))
 }
 
-#[cfg(unix)]
-fn is_root(m: &std::fs::Metadata) -> bool {
-    std::os::unix::fs::MetadataExt::uid(m) == 0
-}
-
-#[cfg(not(unix))]
-fn is_root(_: &std::fs::Metadata) -> bool {
-    false
+fn is_root() -> bool {
+    std::process::Command::new("id").arg("-u").output().is_ok_and(|o| o.stdout.trim_ascii() == b"0")
 }
 
 /// Boru kapaninca ("unhush methods | head") cokmeden biter.
@@ -205,9 +199,9 @@ impl Cli {
                 }
                 Ok(())
             }
-            ["setup"] if cfg!(target_os = "linux") => self.setup(false),
-            ["setup", "--yes"] if cfg!(target_os = "linux") => self.setup(true),
-            ["setup", "--remove"] if cfg!(target_os = "linux") => root_command("uninstall", l),
+            ["setup"] if system::SUPPORTED => self.setup(false),
+            ["setup", "--yes"] if system::SUPPORTED => self.setup(true),
+            ["setup", "--remove"] if system::SUPPORTED => root_command("uninstall", l),
             ["sites"] => {
                 self.list().iter().for_each(say);
                 Ok(())
@@ -425,7 +419,7 @@ impl Cli {
             Err(e) => say(e),
         }
         say(format!("{}: {}", l.t("Sağlayıcı", "Provider"), isp::current().map_or("?".into(), |i| format!("{} (AS{})", i.name, i.asn))));
-        if cfg!(target_os = "linux") {
+        if system::SUPPORTED {
             for c in system::checks(client::call(&Request::Status).is_ok()) {
                 let mark = match c.state {
                     system::State::Ok => "+",

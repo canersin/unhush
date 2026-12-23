@@ -302,7 +302,7 @@ pub fn problem_report(settings: &Settings, model: &Model) -> String {
     let tried = model.finder.iter().flat_map(|f| &f.results).map(|t| format!("{} {}/{}", t.id, t.opened, t.of)).collect::<Vec<_>>().join(", ");
     let conflicts = crate::diagnose::conflicts().iter().map(|f| f.name).collect::<Vec<_>>().join(", ");
     let sites = model.sites.iter().map(|(_, s)| format!("{s:?}")).collect::<Vec<_>>().join(", ");
-    let system = if cfg!(target_os = "linux") { crate::system::summary() + "\n" } else { String::new() };
+    let system = if crate::system::SUPPORTED { crate::system::summary() + "\n" } else { String::new() };
     let text = format!(
         "{} {} | {} | {} {}\n{system}service: {:?}, power: {:?}, adapting: {}\nmethod: {}, mode: {:?}, dns: {}, adapt: {}, voice: {}, ports: {} / {}\nsites: {sites}\ntried: {tried}\nother programs: {conflicts}\nerror: {:?}\ncrash: {}\n--- engine\n{}\n",
         crate::NAME,

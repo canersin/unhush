@@ -27,7 +27,7 @@ fn exe() -> Result<String, String> {
     let exe = exe.to_str().ok_or("path")?.to_owned();
     // Init dosyalarina tirnaksiz yazilir
     let plain = |c: char| c.is_ascii_alphanumeric() || "/._-".contains(c);
-    if cfg!(target_os = "linux") && !exe.chars().all(plain) {
+    if cfg!(any(target_os = "linux", target_os = "freebsd")) && !exe.chars().all(plain) {
         return Err(format!("{exe}: klasor adinda yalniz harf, rakam, nokta, tire olabilir"));
     }
     Ok(exe)
@@ -232,6 +232,7 @@ mod linux {
                 fs::create_dir_all("/opt/var/run").map_err(|e| e.to_string())?;
                 run(ENTWARE_SCRIPT, &["restart"])?;
             }
+            Init::Rc => return Err("rc.d: FreeBSD".into()),
             Init::Sysv => {
                 write("/etc/init.d/unhush", &sysv_script(&exe), 0o755)?;
                 sysv_enable(true)?;
@@ -459,6 +460,75 @@ mod macos {
 }
 #[cfg(target_os = "macos")]
 pub use macos::{install, uninstall};
+
+/// rc.d; daemon(8) coken servisi yeniden baslatir.
+#[cfg(target_os = "freebsd")]
+mod freebsd {
+    use super::*;
+    use crate::platform;
+    use std::os::unix::fs::{MetadataExt, PermissionsExt};
+
+    const SCRIPT: &str = "/usr/local/etc/rc.d/unhush";
+
+    pub fn install(allow: &[u32]) -> Done {
+        let e = |e: io::Error| e.to_string();
+        let exe = exe()?;
+        // Root calistiracak: baska biri degistirebiliyorsa kurulmaz
+        for p in Path::new(&exe).ancestors() {
+            let m = fs::metadata(p).map_err(e)?;
+            if m.uid() != 0 || m.mode() & 0o002 != 0 {
+                return Err(format!("{}: can be changed by someone other than root", p.display()));
+            }
+        }
+        let caller = ["SUDO_UID", "DOAS_UID"].iter().find_map(|k| std::env::var(k).ok()?.parse().ok());
+        platform::allow_users(&allow.iter().copied().chain(caller).collect::<Vec<_>>()).map_err(e)?;
+        let script = format!(
+            r#"#!/bin/sh
+# PROVIDE: unhush
+# REQUIRE: NETWORKING
+# KEYWORD: shutdown
+. /etc/rc.subr
+name=unhush
+desc="{DESC}"
+rcvar=unhush_enable
+load_rc_config $name
+: ${{unhush_enable:=NO}}
+pidfile=/var/run/unhush.pid
+procname=/usr/sbin/daemon
+command=/usr/sbin/daemon
+command_args="-f -R 2 -P $pidfile {exe} run"
+run_rc_command "$1"
+"#
+        );
+        fs::create_dir_all("/usr/local/etc/rc.d").map_err(e)?;
+        fs::write(SCRIPT, script).map_err(e)?;
+        fs::set_permissions(SCRIPT, fs::Permissions::from_mode(0o755)).map_err(e)?;
+        run("/usr/sbin/sysrc", &["unhush_enable=YES"])?;
+        let _ = run("/usr/sbin/service", &[NAME, "stop"]);
+        // daemon(8) ciktiyi elinde tutar: borusu olmadan baslatilir
+        let quiet = Stdio::null;
+        Command::new("/usr/sbin/service").args([NAME, "start"]).stdin(quiet()).stdout(quiet()).stderr(quiet()).status().map_err(e)?;
+        for _ in 0..50 {
+            if std::os::unix::net::UnixStream::connect(unhush_core::proto::socket()).is_ok() {
+                return Ok(());
+            }
+            std::thread::sleep(std::time::Duration::from_millis(200));
+        }
+        Err("servis kaydedildi ama calismadi".into())
+    }
+
+    pub fn uninstall() -> Done {
+        let _ = run("/usr/sbin/service", &[NAME, "stop"]);
+        let _ = run("/usr/sbin/sysrc", &["-x", "unhush_enable"]);
+        platform::recover();
+        let _ = fs::remove_file(SCRIPT);
+        let _ = fs::remove_dir_all(platform::state_dir());
+        let _ = fs::remove_dir_all(platform::run_dir());
+        Ok(())
+    }
+}
+#[cfg(target_os = "freebsd")]
+pub use freebsd::{install, uninstall};
 
 #[cfg(windows)]
 mod windows {

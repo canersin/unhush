@@ -2,9 +2,9 @@
 //! Kurallar nftables ile, o yoksa ya da cekirdek desteklemiyorsa `iptables` ile kurulur.
 use crate::{engine::Log, guard, iptables, resolver};
 use std::{
-    fs, io,
+    fs,
     io::Write,
-    os::unix::{fs::PermissionsExt, process::CommandExt},
+    os::unix::process::CommandExt,
     path::{Path, PathBuf},
     process::{Child, Command, Stdio},
 };
@@ -15,14 +15,15 @@ use unhush_core::{
 
 /// Android yalniz "lib*.so" adli dosyalari calistirilabilir olarak kurar.
 pub const ENGINE: &str = if cfg!(target_os = "android") { "libnfqws2.so" } else { "nfqws2" };
-pub const SOCKET_MODE: u32 = 0o666; // kimin komut verebilecegini peer_uid denetler
+/// Sifreli DNS'in dinledigi kapi: bos olani secilir, kural oraya yonlendirir
+pub const DNS_PORT: u16 = 0;
 pub const QUEUE: u16 = 210;
 const TABLE: &str = "unhush";
 /// nfqws2 kendi paketlerini bu bitle isaretler (varsayilani)
 pub const MARK: u32 = 0x4000_0000;
 const DNS_TABLE: &str = "unhush_dns";
 
-pub use crate::socket::run;
+pub use crate::{socket::run, users::*};
 
 pub fn run_dir() -> PathBuf {
     // Android'de /run yok; motor yetkisini biraktigi icin herkesin okuyabildigi bir yer gerekir
@@ -39,27 +40,6 @@ pub fn state_dir() -> PathBuf {
     } else {
         unhush_core::system::state_dir()
     }
-}
-
-/// Root disinda komut verebilecek kullanicilar
-pub fn allowed_users() -> Vec<u32> {
-    fs::read(state_dir().join("users.json")).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default()
-}
-
-#[cfg_attr(target_os = "android", allow(dead_code))]
-pub fn allow_users(new: &[u32]) -> io::Result<()> {
-    let mut all = allowed_users();
-    all.extend(new);
-    all.sort();
-    all.dedup();
-    fs::create_dir_all(state_dir())?;
-    fs::write(state_dir().join("users.json"), serde_json::to_vec(&all)?)
-}
-
-/// Herkes okuyabilir: nfqws2 yetkisini biraktiktan sonra listeleri okur.
-pub fn create_run_dir(dir: &Path) -> io::Result<()> {
-    fs::create_dir_all(dir)?;
-    fs::set_permissions(dir, fs::Permissions::from_mode(0o755))
 }
 
 /// Servis oldurulmusse kurallar ve motor kalmis olabilir.
@@ -105,6 +85,14 @@ pub fn arguments(c: &mut Command, lua: &dyn Fn(&str) -> String, config: &EngineC
         c.arg(format!("--lua-init=@{}", lua(file)));
     }
     c.arg(format!("--filter-tcp={}", config.tcp_ports));
+}
+
+/// Agin kendi DNS sunuculari icin bakilacak dosyalar. Sonuncu OpenWrt'nin saglayicidan aldigi sunucular; /etc/resolv.conf
+/// orada modemin kendisini gosterir.
+pub fn resolv_files() -> Vec<PathBuf> {
+    ["/run/systemd/resolve/resolv.conf", "/run/NetworkManager/no-stub-resolv.conf", "/etc/resolv.conf", "/tmp/resolv.conf.d/resolv.conf.auto"]
+        .map(PathBuf::from)
+        .to_vec()
 }
 
 pub use crate::engine::zapret_method as method;

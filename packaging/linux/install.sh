@@ -1,11 +1,12 @@
 #!/bin/sh
-# Unhush for Linux (systemd, OpenRC, runit, s6, dinit, sysvinit) and routers (OpenWrt, Entware).
+# Unhush for Linux (systemd, OpenRC, runit, s6, dinit, sysvinit) routers (OpenWrt, Entware) and FreeBSD.
 #   sudo ./install.sh            install or update
 #   sudo ./install.sh --cli      without the desktop app (servers)
 #   sudo ./install.sh --remove   remove everything
 set -eu
 DEST=/opt/unhush
 BIN=/usr/local/bin
+BSD=0; [ "$(uname -s)" != FreeBSD ] || BSD=1
 if [ -f /etc/openwrt_release ]; then BIN=/usr/bin; elif [ ! -d /run/systemd/system ] && [ -f /opt/etc/init.d/rc.func ]; then BIN=/opt/bin; fi
 SRC=$(cd "$(dirname "$0")" && pwd)/files
 tr_() { case "${LC_ALL:-${LANG:-}}" in tr*) echo "$1" ;; *) echo "$2" ;; esac; }
@@ -41,7 +42,7 @@ if [ -f /etc/openwrt_release ]; then
 fi
 
 has() { command -v "$1" >/dev/null 2>&1 || [ -x "/usr/sbin/$1" ] || [ -x "/sbin/$1" ] || [ -x "/opt/sbin/$1" ]; }
-if ! has nft && ! has iptables; then
+if [ $BSD = 0 ] && ! has nft && ! has iptables; then
     tr_ "nftables gerekli. Şununla kur, sonra yeniden çalıştır:" "nftables is needed. Install it, then run this again:"
     for p in "apt-get:apt-get install nftables" "dnf:dnf install nftables" "pacman:pacman -S nftables" "zypper:zypper install nftables" \
         "apk:apk add nftables" "xbps-install:xbps-install nftables" "emerge:emerge net-firewall/nftables"; do
