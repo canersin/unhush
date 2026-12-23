@@ -1,0 +1,22 @@
+//! Arayuz, komut satiri, servis ve ileride Android'in ortak kismi.
+pub mod backend;
+pub mod client;
+pub mod config;
+pub mod diagnose;
+pub mod dns;
+pub mod i18n;
+pub mod isp;
+pub mod names;
+pub mod net;
+pub mod presets;
+pub mod proto;
+pub mod settings;
+pub mod strategy;
+pub mod update;
+
+/// Uygulamanin gorunen adi. Dosya, servis ve klasor adlarinda kucuk harfli hali kullanilir.
+pub const NAME: &str = "Unhush";
+pub const VERSION: &str = env!("CARGO_PKG_VERSION");
+/// Surumlerin yayimlandigi GitHub deposu ("kullanici/depo"). Bossa yeni surum bakilmaz.
+pub const REPOSITORY: &str = "canersin/unhush";
+pub const ENGINE_VERSION: &str = if cfg!(target_os = "macos") { "zapret v72.13 (tpws)" } else { "zapret2 v1.0.9" };

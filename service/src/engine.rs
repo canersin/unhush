@@ -1,0 +1,311 @@
+//! Motorun durumu. Butun istekler tek is parcaciginda sirayla islenir; kilit gerekmez.
+use crate::{
+    adapt::{self, Shared},
+    platform, Options,
+};
+use serde::{Deserialize, Serialize};
+use std::{
+    collections::VecDeque,
+    fs, io,
+    io::{BufRead, BufReader, Read},
+    path::{Path, PathBuf},
+    process::{Child, Command, Stdio},
+    sync::{
+        atomic::Ordering::SeqCst,
+        mpsc::{Receiver, RecvTimeoutError, Sender},
+        Arc, Mutex,
+    },
+    thread,
+    time::{Duration, Instant},
+};
+use unhush_core::{
+    config::{EngineConfig, ListMode},
+    proto::{Request, Response, ServiceError, Status},
+    strategy::{all, Strategy},
+};
+
+pub enum Msg {
+    /// `adapting`: istek kullanicidan degil, servisin kendi aramasindan; aramanin basladigi andaki sayac
+    Request {
+        request: Request,
+        adapting: Option<u64>,
+        reply: Sender<Response>,
+    },
+    Shutdown,
+}
+
+pub type Log = Arc<Mutex<VecDeque<String>>>;
+
+/// Yeniden baslatmada hatirlananlar
+#[derive(Default, Serialize, Deserialize)]
+#[serde(default)]
+struct Saved {
+    autostart: bool,
+    config: Option<EngineConfig>,
+}
+
+struct Running {
+    child: Child,
+    config: EngineConfig,
+    log: Log,
+    since: Instant,
+    temporary: bool,
+}
+
+struct Service {
+    engine: PathBuf,
+    saved: Saved,
+    running: Option<Running>,
+    crashed: Option<String>,
+    restarts: u32,
+    log: Log,
+    shared: Arc<Shared>,
+}
+
+/// Motor bu kadar calistiysa sonraki cokme yeni bir sorun sayilir.
+const STABLE: Duration = Duration::from_secs(60);
+const MAX_RESTARTS: u32 = 3;
+
+pub fn serve(options: &Options, tx: Sender<Msg>, inbox: Receiver<Msg>) {
+    platform::recover();
+    let saved = fs::read(state_file()).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
+    let mut s = Service { engine: options.engine.clone(), saved, running: None, crashed: None, restarts: 0, log: Log::default(), shared: Default::default() };
+    if let (true, Some(config)) = (s.saved.autostart, s.saved.config.clone()) {
+        match s.start(config.clone(), false) {
+            Ok(()) => s.settled(config),
+            Err(e) => s.crashed = Some(format!("{e:?}")),
+        }
+    }
+    let shared = s.shared.clone();
+    thread::spawn(move || adapt::run(tx, shared));
+    loop {
+        match inbox.recv_timeout(Duration::from_secs(1)) {
+            Ok(Msg::Request { request, adapting, reply }) => {
+                s.watch();
+                let _ = reply.send(s.handle(request, adapting));
+            }
+            Ok(Msg::Shutdown) | Err(RecvTimeoutError::Disconnected) => break,
+            Err(RecvTimeoutError::Timeout) => s.watch(),
+        }
+    }
+    s.stop();
+    platform::secure_dns(false);
+}
+
+fn state_file() -> PathBuf {
+    platform::state_dir().join("state.json")
+}
+
+impl Service {
+    /// Kalici olarak calisiyor: DNS ayari uygulanir, ag degisimi izlenir.
+    fn settled(&mut self, config: EngineConfig) {
+        platform::secure_dns(config.dns);
+        self.shared.watch(Some(config));
+    }
+
+    fn handle(&mut self, request: Request, adapting: Option<u64>) -> Response {
+        if !matches!(request, Request::Status | Request::Autostart(_)) {
+            match adapting {
+                Some(generation) if generation != self.shared.generation.load(SeqCst) => return Err(ServiceError::Superseded),
+                Some(_) => {}
+                None => {
+                    self.shared.generation.fetch_add(1, SeqCst);
+                    self.shared.watch(None);
+                }
+            }
+        }
+        match request {
+            Request::Status => {}
+            Request::Start(config) => {
+                self.start(config.clone(), false)?;
+                self.saved.config = Some(config.clone());
+                self.save()?;
+                self.settled(config);
+            }
+            Request::Try(config) => self.start(config, true)?,
+            Request::Stop => {
+                self.stop();
+                if adapting.is_none() {
+                    platform::secure_dns(false);
+                }
+            }
+            Request::Autostart(on) => {
+                self.saved.autostart = on;
+                self.save()?;
+            }
+        }
+        Ok(Status {
+            version: unhush_core::VERSION.into(),
+            running: self.running.is_some(),
+            strategy: self.running.as_ref().map(|r| r.config.strategy.clone()),
+            autostart: self.saved.autostart,
+            adapting: self.shared.adapting.load(SeqCst),
+            log: tail(&self.log, 12),
+            crashed: self.crashed.clone(),
+        })
+    }
+
+    fn save(&self) -> io::Result<()> {
+        let file = state_file();
+        fs::create_dir_all(platform::state_dir())?;
+        let tmp = file.with_extension("tmp"); // yarim yazilmis dosya kalmasin
+        fs::write(&tmp, serde_json::to_vec_pretty(&self.saved)?)?;
+        fs::rename(tmp, file)
+    }
+
+    fn start(&mut self, config: EngineConfig, temporary: bool) -> Result<(), ServiceError> {
+        let strategy = config.validate().map_err(ServiceError::Config)?;
+        self.stop();
+        let mut command = command(&self.engine, strategy, &config)?;
+        platform::before_spawn(&mut command);
+        let mut child = command.stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn()?;
+        platform::after_spawn(&child);
+        let log = Log::default();
+        self.log = log.clone();
+        collect(child.stdout.take(), &log);
+        collect(child.stderr.take(), &log);
+
+        let deadline = Instant::now() + Duration::from_secs(12);
+        let mut ready = false;
+        while !ready && Instant::now() < deadline && child.try_wait()?.is_none() {
+            thread::sleep(Duration::from_millis(50));
+            ready = platform::ready(&child, &log);
+        }
+        let ready = ready && child.try_wait()?.is_none();
+        self.running = Some(Running { child, config: config.clone(), log: log.clone(), since: Instant::now(), temporary });
+        if !ready {
+            thread::sleep(Duration::from_millis(100)); // son satirlar okunsun
+            self.stop();
+            return Err(ServiceError::Engine(tail(&log, 4)));
+        }
+        if let Err(e) = platform::attach(&config, temporary) {
+            self.stop();
+            return Err(ServiceError::Rules(e));
+        }
+        Ok(())
+    }
+
+    fn stop(&mut self) {
+        self.crashed = None;
+        self.restarts = 0;
+        self.kill();
+    }
+
+    fn kill(&mut self) {
+        if let Some(mut r) = self.running.take() {
+            platform::detach();
+            platform::terminate(&mut r.child);
+            let _ = r.child.wait();
+        }
+    }
+
+    /// Motor kendiliginden kapandiysa yeniden baslatir; ust uste kapaniyorsa birakir ve nedenini saklar.
+    fn watch(&mut self) {
+        let Some(r) = &mut self.running else { return };
+        if !matches!(r.child.try_wait(), Ok(Some(_))) {
+            return;
+        }
+        let (log, config, temporary) = (tail(&r.log, 4), r.config.clone(), r.temporary);
+        let restarts = if r.since.elapsed() > STABLE { 1 } else { self.restarts + 1 };
+        self.kill();
+        let failed = restarts > MAX_RESTARTS || self.start(config, temporary).is_err();
+        self.restarts = restarts;
+        if failed {
+            self.crashed = Some(log);
+        }
+    }
+}
+
+fn collect(pipe: Option<impl Read + Send + 'static>, log: &Log) {
+    let (Some(pipe), log) = (pipe, log.clone()) else { return };
+    thread::spawn(move || {
+        // Surekli okunur: dolan boru motoru kilitlemesin
+        for line in BufReader::new(pipe).split(b'\n').map_while(Result::ok) {
+            let mut log = log.lock().unwrap_or_else(|e| e.into_inner());
+            if log.len() == 40 {
+                log.pop_front();
+            }
+            log.push_back(String::from_utf8_lossy(&line).trim_end().chars().take(400).collect());
+        }
+    });
+}
+
+fn tail(log: &Log, lines: usize) -> String {
+    let log = log.lock().unwrap_or_else(|e| e.into_inner());
+    log.iter().skip(log.len().saturating_sub(lines)).cloned().collect::<Vec<_>>().join("\n")
+}
+
+/// Listeleri yazar ve motorun tam komutunu kurar.
+fn command(engine: &Path, strategy: &Strategy, config: &EngineConfig) -> Result<Command, ServiceError> {
+    let exe = engine.join(platform::ENGINE);
+    if !exe.is_file() {
+        return Err(ServiceError::EngineMissing(exe.display().to_string()));
+    }
+    let dir = platform::run_dir();
+    platform::create_run_dir(&dir)?;
+    // Motor Windows'ta cygwin ile derli: yollari duz bolu ile ister
+    let path = |p: PathBuf| if cfg!(windows) { p.display().to_string().replace('\\', "/") } else { p.display().to_string() };
+    let list = |name: &str, lines: &[String]| -> io::Result<String> {
+        fs::write(dir.join(name), lines.join("\n") + "\n")?;
+        Ok(path(dir.join(name)))
+    };
+    let filter = if strategy.needs_ips {
+        Some(format!("--ipset={}", list("ips.txt", &config.ip_lines())?))
+    } else {
+        match config.list_mode {
+            ListMode::Only => Some(format!("--hostlist={}", list("sites.txt", &config.sites)?)),
+            ListMode::Except if !config.except.is_empty() => Some(format!("--hostlist-exclude={}", list("except.txt", &config.except)?)),
+            ListMode::Except => None,
+        }
+    };
+    let mut c = Command::new(&exe);
+    c.current_dir(engine);
+    platform::arguments(&mut c, &|name| path(engine.join("lua").join(name)), strategy, config);
+    // Filtre ilk (TLS) profile aittir: ses profili `voice_arguments` ile sonra eklenir
+    c.args(filter);
+    platform::voice_arguments(&mut c, config);
+    Ok(c)
+}
+
+/// Her stratejinin komutunu motorun `--dry-run` secenegiyle denetler; hicbir sey calistirmaz.
+pub fn check(options: Options) -> io::Result<()> {
+    let mut commands = vec![];
+    for s in all() {
+        for list_mode in [ListMode::Only, ListMode::Except] {
+            let config = EngineConfig {
+                strategy: s.id.into(),
+                list_mode,
+                sites: vec!["discord.com".into()],
+                except: vec!["gov.tr".into()],
+                ips: vec![],
+                voice: true,
+                dns: false,
+                adapt: false,
+                // winws2 ayni filtreyle ikinci kez acilmaz: her denemenin filtresi farkli olsun
+                tcp_ports: format!("443,{}", 1000 + commands.len()),
+                udp_ports: "50000-50100".into(),
+            };
+            let mut c = command(&options.engine, s, &config).map_err(|e| io::Error::other(format!("{e:?}")))?;
+            platform::before_spawn(&mut c);
+            c.arg("--dry-run").stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
+            commands.push((s.id, c));
+        }
+    }
+    let mut bad = 0;
+    for group in commands.chunks_mut(14) {
+        let children: Vec<_> = group.iter_mut().map(|(id, c)| (*id, c.spawn())).collect();
+        for (id, child) in children {
+            let out = child?.wait_with_output()?;
+            if !out.status.success() {
+                bad += 1;
+                println!("KALDI {id} ({}): {}{}", out.status, String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
+            }
+        }
+    }
+    println!("{} strateji, {bad} hata", all().len());
+    if bad > 0 {
+        Err(io::Error::other("bazi stratejiler gecersiz"))
+    } else {
+        Ok(())
+    }
+}

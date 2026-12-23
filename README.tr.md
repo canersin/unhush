@@ -1,0 +1,70 @@
+<img src="desktop/assets/icon.svg" width="72" alt="">
+
+# Unhush
+
+İnternet sağlayıcının engellediği siteleri açar. Tek düğme; terminal, hesap ya da VPN sunucusu gerekmez.
+
+[English](README.md)
+
+Birçok sağlayıcı, bağlantının ilk paketindeki site adını okuyarak engel koyar. Unhush o paketi filtrenin okuyamayacağı biçime sokar; trafiğin yine doğrudan siteye gider. Her sağlayıcı farklı olduğu için Unhush birçok yöntemi senin hattında dener ve işe yarayanı kullanır. Alttaki motor [zapret2](https://github.com/bol-van/zapret2)'dir.
+
+## Neler yapar
+
+- **Sana uygun yöntemi bulur.** Seçtiğin sitelerle dener, kazananı üç kez doğrular.
+- **Uyum sağlar.** Yeni bir ağda siteler açılmazsa kendisi yeniden arar ve sonucu o sağlayıcı için hatırlar.
+- **Şifreli DNS** kullanır; sağlayıcı yanlış adres veremez.
+- Sen istemedikçe **yalnızca listendeki sitelere** dokunur.
+- **Arkasını toplar.** Durunca, hatta çökünce bile ağ ayarlarını geri alır.
+- Bize senin hakkında veri göndermez. Bkz. [Gizlilik](#gizlilik).
+
+Sitenin IP adresi tamamen kapalıysa bir şey yapamaz; onu ancak VPN aşar ve Unhush bunu sana söyler. IP adresini gizlemez, seni anonim yapmaz.
+
+## Kurulum
+
+| Sistem | Dosya | Not |
+|---|---|---|
+| Windows 10/11, x64 | `unhush-setup.exe` | Henüz imzalı değil, SmartScreen uyarabilir |
+| macOS 11+ | `unhush-macos.dmg` | İlk açılışta Sistem Ayarları > Gizlilik ve Güvenlik'ten izin ver |
+| Linux x86_64, arm64 | `unhush-linux-*.tar.gz` | `sudo ./install.sh`; nftables gerekir |
+
+Linux'ta systemd, OpenRC, runit, s6, dinit ve sysvinit ile çalışır. Masaüstü uygulaması glibc 2.35 ya da yenisini ister; servis ve komut satırı aracı musl dahil her dağıtımda çalışır.
+
+macOS'ta motor yerel bir proxy'dir: yalnızca sistemin proxy ayarına uyan uygulamalar kapsanır, Discord sesi kapsanmaz.
+
+## Sunucular ve betikler
+
+```sh
+sudo ./install.sh --cli
+unhush find              # uygun yöntemi bulur ve açar
+unhush add youtube example.com
+unhush set boot on       # makineyle birlikte başlar
+unhush status --json
+unhush help
+```
+
+`unhush test` yalnızca bütün siteler açılıyorsa 0 ile çıkar.
+
+## Gizlilik
+
+Unhush şu servislerle, yalnızca kendi işi için konuşur:
+
+- Şifreli DNS ve internet kontrolü için Cloudflare (1.1.1.1), olmazsa Google (8.8.8.8)
+- Dış IP adresini öğrenmek için Cloudflare; ilk üç bölümünden sağlayıcı adını bulmak için Team Cymru'nun açık DNS kayıtları
+- Açılıp açılmadığını görmek için listendeki siteler
+
+"Ağ değişince uyum sağla" kapalıyken sağlayıcı yalnızca `unhush doctor` çalıştırınca sorulur.
+
+## Derleme
+
+```sh
+cargo build --release
+sh packaging/fetch-engine.sh linux-x86_64 target/release/engine
+sudo target/release/unhush-service run --allow-uid $(id -u)
+target/release/unhush-app
+```
+
+`core` ortak mantığı, `service` yetkili arka plan servisini, `cli` komut satırı aracını, `desktop` uygulamayı içerir. Servis yalnızca belirli komutları kabul eder, gelen metni hiçbir zaman çalıştırmaz.
+
+## Lisans
+
+GPL-3.0-only. İçindeki öteki parçalar [THIRD-PARTY.md](THIRD-PARTY.md) dosyasında. Kullanmadan önce bulunduğun yerin yasalarına bak.

@@ -1,0 +1,301 @@
+use crate::{
+    i18n::Lang,
+    model::{Look, Model, Power, Settings},
+    pages,
+    theme::*,
+    widgets::*,
+};
+use eframe::egui::{self, accesskit::Role, pos2, vec2, Align2, Layout, Margin, Rect, Sense, Stroke, Ui, WidgetInfo};
+use std::sync::{Arc, OnceLock};
+use unhush_core::backend::World;
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Page {
+    Home,
+    Sites,
+    Strategies,
+    Settings,
+    Appearance,
+    Advanced,
+    About,
+}
+
+impl Page {
+    pub const ALL: [Page; 7] = [Page::Home, Page::Sites, Page::Strategies, Page::Settings, Page::Appearance, Page::Advanced, Page::About];
+    /// Alt menudekiler; Hakkinda ust seritteki simgeden acilir.
+    const DOCK: [Page; 6] = [Page::Home, Page::Sites, Page::Strategies, Page::Settings, Page::Appearance, Page::Advanced];
+
+    pub fn title(self, l: Lang) -> &'static str {
+        match self {
+            Page::Home => l.t("Ana sayfa", "Home"),
+            Page::Sites => l.t("Siteler", "Sites"),
+            Page::Strategies => l.t("Stratejiler", "Strategies"),
+            Page::Settings => l.t("Ayarlar", "Settings"),
+            Page::Appearance => l.t("Görünüm", "Appearance"),
+            Page::Advanced => l.t("Gelişmiş", "Advanced"),
+            Page::About => l.t("Hakkında", "About"),
+        }
+    }
+
+    fn icon(self) -> Icon {
+        match self {
+            Page::Home => Icon::Home,
+            Page::Sites => Icon::Globe,
+            Page::Strategies => Icon::Tune,
+            Page::Settings => Icon::Settings,
+            Page::Appearance => Icon::Palette,
+            Page::Advanced => Icon::Code,
+            Page::About => Icon::Info,
+        }
+    }
+}
+
+pub struct App {
+    pub page: Page,
+    pub settings: Settings,
+    pub model: Model,
+    /// Daha yeni bir surum varsa numarasi
+    pub update: Arc<OnceLock<String>>,
+    pub new_site: String,
+    pub save_error: Option<String>,
+    theme: Option<MonetTheme>,
+    saved: Vec<u8>,
+    persist: bool,
+}
+
+/// Genis pencerede icerik bundan fazla yayilmaz, ortada durur.
+const CONTENT_MAX: f32 = 760.0;
+const DOCK_ITEM: egui::Vec2 = vec2(88.0, 52.0);
+
+impl App {
+    /// `persist`: ayarlar diske yazilsin mi (testlerde hayir).
+    pub fn new(ctx: &egui::Context, settings: Settings, persist: bool, world: impl World) -> Self {
+        install(ctx);
+        apply(ctx, &settings.theme());
+        let saved = serde_json::to_vec(&settings).unwrap_or_default();
+        let update = Arc::new(OnceLock::new());
+        if persist {
+            if settings.tray {
+                crate::tray::spawn(Some("--tray"));
+            }
+            let (found, ctx) = (update.clone(), ctx.clone());
+            std::thread::spawn(move || {
+                if let Some(v) = unhush_core::update::newer() {
+                    let _ = found.set(v);
+                    ctx.request_repaint();
+                }
+            });
+        }
+        Self { page: Page::Home, settings, model: Model::new(ctx, world), update, new_site: String::new(), save_error: None, theme: None, saved, persist }
+    }
+
+    fn save_if_changed(&mut self) {
+        let now = serde_json::to_vec(&self.settings).unwrap_or_default();
+        if self.persist && now != self.saved {
+            self.save_error = self.settings.save().err().map(|e| e.to_string());
+            // Zaten aciksa ikincisi kendisi kapanir; ayar kapaliysa da
+            if self.settings.tray {
+                crate::tray::spawn(Some("--tray"));
+            }
+            self.saved = now;
+        }
+    }
+
+    fn update_theme(&mut self, ctx: &egui::Context) {
+        let kind = self.settings.palette();
+        if kind == MonetPaletteKind::Wallpaper {
+            system_color::set_picked(&self.settings.theme_wallpaper);
+        }
+        if matches!(kind, MonetPaletteKind::Wallpaper | MonetPaletteKind::System) {
+            // Yeni duvar kagidi ya da sistem rengi pencere bostayken de yakalansin
+            ctx.request_repaint_after(std::time::Duration::from_secs(5));
+        }
+        let theme = self.settings.theme();
+        if self.theme != Some(theme) {
+            apply(ctx, &theme);
+            self.theme = Some(theme);
+            ctx.request_repaint();
+        }
+    }
+
+    /// Ust serit: solda ad, sagda durum anahtari ve Hakkinda.
+    fn header(&mut self, ui: &mut Ui) {
+        let l = self.settings.lang;
+        let (tile, _) = ui.allocate_exact_size(vec2(32.0, 32.0), Sense::hover());
+        ui.painter().rect_filled(tile, 10, pal().accent);
+        ui.painter().text(tile.center(), Align2::CENTER_CENTER, Icon::Bolt.text(), icon_font(20.0), pal().on_accent);
+        ui.label(egui::RichText::new(unhush_core::NAME).size(16.0));
+        ui.with_layout(Layout::right_to_left(egui::Align::Center), |ui| {
+            let color = if self.page == Page::About { pal().accent } else { pal().muted };
+            if icon_button(ui, Icon::Info, Page::About.title(l), color).clicked() {
+                self.page = Page::About;
+            }
+            // Ana sayfada buyuk dugme zaten var; baska sayfadayken buradan acilip kapanir
+            if self.page != Page::Home {
+                ui.add_space(4.0);
+                let mut on = matches!(self.model.power, Power::On | Power::Starting);
+                let label = if on { l.t("Durdur", "Stop") } else { l.t("Başlat", "Start") };
+                let clicked = ui.add_enabled_ui(self.model.can_toggle(), |ui| toggle(ui, &mut on, label).clicked()).inner;
+                if clicked {
+                    self.model.toggle_power(&self.settings);
+                }
+                let (text, color) = self.status();
+                ui.label(egui::RichText::new(text).size(12.5).color(color));
+            }
+        });
+    }
+
+    /// Alt ortada duran yuzen menu. Secili sayfanin vurgusu digerine kayar.
+    fn dock(&mut self, ui: &mut Ui) {
+        const PAD: f32 = 5.0;
+        let n = Page::DOCK.len() as f32;
+        let item = vec2(DOCK_ITEM.x.min((ui.available_width() - 2.0 * PAD) / n), DOCK_ITEM.y);
+        let size = vec2(item.x * n, item.y) + egui::Vec2::splat(2.0 * PAD);
+        let area = ui.available_rect_before_wrap();
+        let bar = Rect::from_center_size(pos2(area.center().x, area.top() + size.y / 2.0), size);
+        ui.painter().rect(bar, 22, pal().card, Stroke::new(1.0, pal().line), egui::StrokeKind::Inside);
+        let slot = |i: f32| Rect::from_min_size(bar.min + vec2(PAD + i * item.x, PAD), item);
+
+        let selected = Page::DOCK.iter().position(|p| *p == self.page);
+        let shown = ui.ctx().animate_bool_with_time(ui.scope_id().with("shown"), selected.is_some(), ANIM);
+        if let Some(i) = selected {
+            let x = ui.ctx().animate_value_with_time(ui.scope_id().with("x"), i as f32, ANIM);
+            ui.painter().rect_filled(slot(x), 17, pal().accent.gamma_multiply(shown));
+        }
+        // Dar pencerede en uzun ad ogesine sigacak kadar kuculur
+        let widest = Page::DOCK
+            .map(|p| ui.painter().layout_no_wrap(p.title(self.settings.lang).into(), font(11.5), pal().text).size().x)
+            .into_iter()
+            .fold(0.0, f32::max);
+        let label_size = 11.5 * ((item.x - 6.0) / widest).min(1.0);
+        for (i, page) in Page::DOCK.into_iter().enumerate() {
+            let r = slot(i as f32);
+            let label = page.title(self.settings.lang);
+            let sel = self.page == page;
+            let resp = ui.interact(r, ui.scope_id().with(i), Sense::click()).on_hover_cursor(egui::CursorIcon::PointingHand);
+            resp.widget_info(|| WidgetInfo::selected(Role::Tab, true, sel, label));
+            if resp.clicked() {
+                self.page = page;
+            }
+            let h = ui.ctx().animate_bool_with_time(resp.id.with("h"), resp.hovered() || resp.has_focus(), ANIM);
+            let t = ui.ctx().animate_bool_with_time(resp.id.with("s"), sel, ANIM);
+            let fg = mix(mix(pal().muted, pal().text, h), pal().on_accent, t);
+            let c = r.center();
+            let p = ui.painter();
+            p.text(pos2(c.x, c.y - 8.0), Align2::CENTER_CENTER, page.icon().text(), icon_font(22.0), fg);
+            p.text(pos2(c.x, c.y + 14.0), Align2::CENTER_CENTER, label, font(label_size), fg);
+            if resp.has_focus() {
+                p.rect_stroke(r.shrink(1.0), 16, Stroke::new(1.5, if sel { pal().on_accent } else { pal().accent }), egui::StrokeKind::Inside);
+            }
+        }
+    }
+
+    pub fn status(&self) -> (&'static str, egui::Color32) {
+        let l = self.settings.lang;
+        match self.model.power {
+            _ if self.model.reachable == Some(false) => (l.t("Servis yok", "No service"), pal().err),
+            _ if self.model.finding() => (l.t("Ayar aranıyor", "Searching"), pal().warn),
+            _ if self.model.adapting => (l.t("Ağa uyum sağlanıyor", "Adapting to network"), pal().warn),
+            Power::Off => (l.t("Kapalı", "Off"), pal().muted),
+            Power::Starting => (l.t("Açılıyor", "Starting"), pal().warn),
+            Power::On => (l.t("Açık", "On"), pal().ok),
+            Power::Stopping => (l.t("Kapanıyor", "Stopping"), pal().warn),
+        }
+    }
+
+    /// Ana sayfanin tek buyuk dugmesi. Halka acilirken dolar, beklerken doner.
+    pub fn power_dial(&mut self, ui: &mut Ui) {
+        const R: f32 = 74.0;
+        let l = self.settings.lang;
+        let on = matches!(self.model.power, Power::On | Power::Stopping);
+        let label = if on { l.t("Durdur", "Stop") } else { l.t("Başlat", "Start") };
+        let enabled = self.model.can_toggle();
+        let sense = if enabled { Sense::click() } else { Sense::hover() };
+        let (rect, resp) = ui.allocate_exact_size(vec2(R * 2.0 + 24.0, R * 2.0 + 24.0), sense);
+        resp.widget_info(|| WidgetInfo::labeled(Role::Button, enabled, label));
+        let c = rect.center();
+        let hot = enabled && (resp.hovered() || resp.has_focus());
+        let h = ui.ctx().animate_bool_with_time(resp.id.with("h"), hot, ANIM);
+        let t = ui.ctx().animate_bool_with_time(resp.id.with("on"), self.model.power == Power::On, 0.35);
+        let press = if resp.is_pointer_button_down_on() { 2.0 } else { 0.0 };
+        let p = ui.painter();
+        for i in 1..=4 {
+            p.circle_filled(c, R + 3.0 * i as f32, pal().accent.gamma_multiply(0.05 * t));
+            // yumusak isilti
+        }
+        p.circle_filled(c, R - 12.0 - press, mix(mix(pal().card, pal().raised, h), mix(pal().accent, egui::Color32::WHITE, h * 0.25), t));
+        p.circle_stroke(c, R - 3.0, Stroke::new(5.0, mix(pal().line, pal().muted, h * 0.4)));
+        let arc = |from: f32, len: f32| {
+            let n = (len * 72.0).ceil().max(2.0) as usize;
+            let at = |i: usize| c + (R - 3.0) * egui::Vec2::angled((from + len * i as f32 / n as f32 - 0.25) * std::f32::consts::TAU);
+            p.add(egui::Shape::line((0..=n).map(at).collect(), Stroke::new(5.0, pal().accent)));
+        };
+        if self.model.reachable != Some(false) && !enabled {
+            arc((ui.input(|i| i.time) * 0.8).fract() as f32, 0.25);
+            ui.ctx().request_repaint();
+        } else if t > 0.0 {
+            arc(0.0, t);
+        }
+        p.text(c, Align2::CENTER_CENTER, Icon::Power.text(), icon_font(52.0), mix(mix(pal().text, pal().accent, h), pal().on_accent, t));
+        if resp.has_focus() {
+            p.circle_stroke(c, R + 6.0, Stroke::new(1.5, pal().accent));
+        }
+        if resp.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
+            self.model.toggle_power(&self.settings);
+        }
+    }
+
+    pub fn show(&mut self, ui: &mut Ui) {
+        self.update_theme(ui.ctx());
+        let now = ui.input(|i| i.time);
+        self.model.tick(now, &mut self.settings);
+
+        let frame = egui::Frame::new().fill(pal().bg);
+        egui::Panel::top("header")
+            .resizable(false)
+            .show_separator_line(false)
+            .exact_size(56.0)
+            .frame(frame.inner_margin(Margin::symmetric(16, 8)))
+            .show(ui, |ui| ui.horizontal_centered(|ui| self.header(ui)));
+        egui::Panel::bottom("dock")
+            .resizable(false)
+            .show_separator_line(false)
+            .exact_size(82.0)
+            .frame(frame.inner_margin(Margin { left: 10, right: 10, top: 6, bottom: 14 }))
+            .show(ui, |ui| self.dock(ui));
+        egui::CentralPanel::default().frame(egui::Frame::new().fill(pal().bg)).show(ui, |ui| {
+            egui::ScrollArea::vertical().id_salt(self.page as u8).auto_shrink(false).show(ui, |ui| {
+                let w = (ui.available_width() - 28.0).min(CONTENT_MAX);
+                let side = (ui.available_width() - w) / 2.0;
+                ui.horizontal_top(|ui| {
+                    ui.spacing_mut().item_spacing.x = 0.0;
+                    ui.add_space(side);
+                    ui.spacing_mut().item_spacing.x = 8.0;
+                    ui.vertical(|ui| {
+                        ui.set_width(w);
+                        ui.add_space(8.0);
+                        // Sayfa gecisi: kisa bir belirme
+                        let t = ui.ctx().animate_bool_with_time(egui::Id::unique(("page", self.page as u8)), true, ANIM);
+                        for p in Page::ALL.into_iter().filter(|p| *p != self.page) {
+                            ui.ctx().animate_bool_with_time(egui::Id::unique(("page", p as u8)), false, 0.0);
+                        }
+                        ui.multiply_opacity(0.3 + 0.7 * t);
+                        ui.spacing_mut().item_spacing.y = 10.0;
+                        pages::show(self, ui);
+                        ui.add_space(8.0);
+                    });
+                });
+            });
+        });
+        self.save_if_changed();
+        if self.model.busy() || self.model.settling() {
+            ui.ctx().request_repaint_after(std::time::Duration::from_millis(100));
+        }
+    }
+}
+
+impl eframe::App for App {
+    fn ui(&mut self, ui: &mut Ui, _: &mut eframe::Frame) {
+        self.show(ui);
+    }
+}

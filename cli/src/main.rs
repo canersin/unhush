@@ -1,0 +1,401 @@
+//! Komut satiri: ekransiz sunucular ve betikler icin. Arayuzle ayni servisi ve ayar dosyasini kullanir.
+use std::{
+    io::{IsTerminal, Write},
+    process::ExitCode,
+    sync::{atomic::AtomicBool, mpsc, Arc},
+    thread,
+};
+use unhush_core::{
+    backend::{self, candidates, Command, Event, Outcome, Real},
+    client,
+    config::{parse_domain, parse_ports, ListMode},
+    diagnose,
+    i18n::Lang,
+    isp, names,
+    net::Site,
+    presets::{Preset, PRESETS},
+    proto::{Request, Status},
+    settings::Settings,
+    strategy, ENGINE_VERSION, VERSION,
+};
+
+const HELP_EN: &str = "Opens blocked sites.
+
+  unhush find [--deep]     find what works on your network and turn it on
+  unhush on | off          turn on or off
+  unhush status [--json]   what is running
+  unhush test              check whether your sites open
+  unhush doctor            look for programs that may get in the way
+
+  unhush sites             show the site list
+  unhush add NAME...       add sites or groups (discord, youtube, example.com)
+  unhush remove NAME...    remove sites or groups
+  unhush mode only|except  only listed sites, or everything except listed ones
+                           (add and remove work on the active list)
+
+  unhush methods           list every method
+  unhush use METHOD        pick a method yourself
+  unhush set KEY VALUE     boot, dns, adapt, voice: on|off
+                           tcp-ports, udp-ports: 443 or 80,443,50000-50100
+                           timeout: seconds, lang: en|tr
+  unhush settings          show all settings";
+
+const HELP_TR: &str = "Engelli siteleri açar.
+
+  unhush find [--deep]     ağına uygun yöntemi bulur ve açar
+  unhush on | off          açar ya da kapatır
+  unhush status [--json]   ne çalışıyor
+  unhush test              sitelerin açılıp açılmadığına bakar
+  unhush doctor            engel olabilecek programları arar
+
+  unhush sites             site listesini gösterir
+  unhush add AD...         site ya da grup ekler (discord, youtube, example.com)
+  unhush remove AD...      site ya da grup çıkarır
+  unhush mode only|except  yalnız listedekiler ya da listedekiler hariç hepsi
+                           (add ve remove o an kullanılan listeyi değiştirir)
+
+  unhush methods           bütün yöntemleri listeler
+  unhush use YÖNTEM        yöntemi kendin seç
+  unhush set ANAHTAR DEĞER boot, dns, adapt, voice: on|off
+                           tcp-ports, udp-ports: 443 ya da 80,443,50000-50100
+                           timeout: saniye, lang: en|tr
+  unhush settings          bütün ayarları gösterir";
+
+type Done = Result<(), String>;
+
+struct Cli {
+    s: Settings,
+    l: Lang,
+}
+
+fn main() -> ExitCode {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    let s = Settings::load();
+    let mut cli = Cli { l: s.lang, s };
+    match cli.run(&args.iter().map(String::as_str).collect::<Vec<_>>()) {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(e) => {
+            eprintln!("{e}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+/// Boru kapaninca ("unhush methods | head") cokmeden biter.
+fn say(line: impl AsRef<str>) {
+    if writeln!(std::io::stdout(), "{}", line.as_ref()).is_err() {
+        std::process::exit(0);
+    }
+}
+
+fn on_off(v: &str) -> Option<bool> {
+    match v {
+        "on" => Some(true),
+        "off" => Some(false),
+        _ => None,
+    }
+}
+
+impl Cli {
+    fn run(&mut self, args: &[&str]) -> Done {
+        let l = self.l;
+        match args {
+            [] | ["help" | "-h" | "--help"] => {
+                say(l.t(HELP_TR, HELP_EN));
+                Ok(())
+            }
+            ["version" | "-V" | "--version"] => {
+                say(format!("unhush {VERSION}, {ENGINE_VERSION}"));
+                Ok(())
+            }
+            ["status"] => self.status(),
+            ["status", "--json"] => {
+                say(serde_json::to_string(&self.call(&Request::Status)?).map_err(|e| e.to_string())?);
+                Ok(())
+            }
+            ["on"] => {
+                self.start()?;
+                self.test()
+            }
+            ["off"] => {
+                self.call(&Request::Stop)?;
+                say(l.t("Kapandı.", "Turned off."));
+                Ok(())
+            }
+            ["find"] => self.find(false),
+            ["find", "--deep"] => self.find(true),
+            ["test"] => {
+                self.call(&Request::Status)?;
+                self.test()
+            }
+            ["doctor"] => self.doctor(),
+            ["sites"] => {
+                self.list().iter().for_each(say);
+                Ok(())
+            }
+            ["add", names @ ..] if !names.is_empty() => self.change(names, true),
+            ["remove", names @ ..] if !names.is_empty() => self.change(names, false),
+            ["mode", mode @ ("only" | "except")] => {
+                self.s.list_mode = if *mode == "only" { ListMode::Only } else { ListMode::Except };
+                self.apply()
+            }
+            ["methods"] => {
+                for s in strategy::all() {
+                    let mark = if s.id == self.s.strategy().id { "*" } else { " " };
+                    say(format!("{mark} {:<20} {:<22} {}", s.id, names::strategy(s, l), names::description(s, l)));
+                }
+                Ok(())
+            }
+            ["use", id] => {
+                strategy::find(id).ok_or(l.t("Böyle bir yöntem yok. Liste: unhush methods", "No such method. See: unhush methods"))?;
+                self.s.strategy = id.to_string();
+                self.apply()
+            }
+            ["set", key, value] => self.set(key, value),
+            ["settings"] => self.settings(),
+            _ => Err(l.t("Komut anlaşılmadı. Yardım: unhush help", "Unknown command. See: unhush help").into()),
+        }
+    }
+
+    fn call(&self, request: &Request) -> Result<Status, String> {
+        let l = self.l;
+        match client::call(request) {
+            Ok(r) => r.map_err(|e| names::error(&e, l)),
+            Err(e) if e.kind() == std::io::ErrorKind::PermissionDenied || e.kind() == std::io::ErrorKind::UnexpectedEof => Err(l
+                .t("Servis bu kullanıcıdan komut kabul etmiyor. sudo ile dene.", "The service does not accept commands from this user. Try with sudo.")
+                .into()),
+            Err(e) => Err(format!("{} ({e})", l.t("Arka plan servisi çalışmıyor.", "The background service is not running."))),
+        }
+    }
+
+    fn save(&self) -> Done {
+        self.s.save().map_err(|e| format!("{}: {e}", self.l.t("Ayarlar kaydedilemedi", "Settings could not be saved")))
+    }
+
+    fn start(&self) -> Result<Status, String> {
+        let mut config = self.s.engine_config();
+        backend::fill_ips(&Real, &mut config);
+        self.call(&Request::Start(config))
+    }
+
+    /// Ayari kaydeder; motor calisiyorsa yeni ayarla yeniden baslatir.
+    fn apply(&self) -> Done {
+        self.save()?;
+        if client::call(&Request::Status).is_ok_and(|r| r.is_ok_and(|s| s.running)) {
+            self.start()?;
+            say(self.l.t("Uygulandı.", "Applied."));
+        } else {
+            say(self.l.t("Kaydedildi.", "Saved."));
+        }
+        Ok(())
+    }
+
+    fn list(&self) -> &Vec<String> {
+        match self.s.list_mode {
+            ListMode::Only => &self.s.sites,
+            ListMode::Except => &self.s.except,
+        }
+    }
+
+    fn change(&mut self, names: &[&str], add: bool) -> Done {
+        let l = self.l;
+        let mut list = self.list().clone();
+        for name in names {
+            let group: Option<&Preset> = PRESETS.iter().find(|p| p.name.eq_ignore_ascii_case(name));
+            match (group, parse_domain(name)) {
+                (Some(p), _) if add => p.add(&mut list),
+                (Some(p), _) => p.remove(&mut list),
+                (None, Some(d)) if add => {
+                    if !list.contains(&d) {
+                        list.insert(0, d);
+                    }
+                }
+                (None, Some(d)) => {
+                    let before = list.len();
+                    list.retain(|s| *s != d);
+                    if before == list.len() {
+                        return Err(format!("{d}: {}", l.t("listede yok", "not on the list")));
+                    }
+                }
+                (None, None) => {
+                    let groups = PRESETS.iter().map(|p| p.name.to_lowercase()).collect::<Vec<_>>().join(", ");
+                    return Err(format!("{name}: {} {groups}", l.t("site adresi ya da grup değil. Gruplar:", "not a site address or a group. Groups:")));
+                }
+            }
+        }
+        match self.s.list_mode {
+            ListMode::Only => self.s.sites = list,
+            ListMode::Except => self.s.except = list,
+        }
+        self.apply()
+    }
+
+    fn set(&mut self, key: &str, value: &str) -> Done {
+        let l = self.l;
+        let bad = || format!("{key} {value}: {}", l.t("geçersiz. Yardım: unhush help", "not valid. See: unhush help"));
+        match key {
+            "boot" => {
+                self.call(&Request::Autostart(on_off(value).ok_or_else(bad)?))?;
+                say(l.t("Kaydedildi.", "Saved."));
+                return Ok(());
+            }
+            "dns" => self.s.dns = on_off(value).ok_or_else(bad)?,
+            "adapt" => self.s.adapt = on_off(value).ok_or_else(bad)?,
+            "voice" => self.s.voice = on_off(value).ok_or_else(bad)?,
+            "tcp-ports" => self.s.tcp_ports = parse_ports(value).map(|_| value.into()).ok_or_else(bad)?,
+            "udp-ports" => self.s.udp_ports = parse_ports(value).map(|_| value.into()).ok_or_else(bad)?,
+            "timeout" => self.s.timeout = value.parse().ok().filter(|n| (1..=30).contains(n)).ok_or_else(bad)?,
+            "lang" => {
+                self.s.lang = match value {
+                    "en" => Lang::En,
+                    "tr" => Lang::Tr,
+                    _ => return Err(bad()),
+                };
+                return self.save();
+            }
+            _ => return Err(bad()),
+        }
+        self.apply()
+    }
+
+    fn settings(&self) -> Done {
+        let s = &self.s;
+        let yes = |b: bool| if b { "on" } else { "off" };
+        let boot = client::call(&Request::Status).ok().and_then(Result::ok).map_or("?", |st| yes(st.autostart));
+        let mode = if s.list_mode == ListMode::Only { "only" } else { "except" };
+        let lang = s.lang.t("tr", "en");
+        for (k, v) in [
+            ("method", s.strategy().id),
+            ("mode", mode),
+            ("boot", boot),
+            ("dns", yes(s.dns)),
+            ("adapt", yes(s.adapt)),
+            ("voice", yes(s.voice)),
+            ("tcp-ports", &s.tcp_ports),
+            ("udp-ports", &s.udp_ports),
+            ("timeout", &s.timeout.to_string()),
+            ("lang", lang),
+        ] {
+            say(format!("{k:<10} {v}"));
+        }
+        Ok(())
+    }
+
+    fn status(&self) -> Done {
+        let l = self.l;
+        let st = self.call(&Request::Status)?;
+        say(if st.running { l.t("Açık", "On") } else { l.t("Kapalı", "Off") });
+        if let Some(s) = st.strategy.as_deref().and_then(strategy::find) {
+            say(format!("{}: {} ({})", l.t("Yöntem", "Method"), names::strategy(s, l), s.id));
+        }
+        if st.adapting {
+            say(l.t("Yeni ağa uygun ayar aranıyor.", "Looking for a setup that fits the new network."));
+        }
+        say(format!("{}: {}", l.t("Açılışta başlat", "Start at boot"), if st.autostart { l.t("evet", "yes") } else { l.t("hayır", "no") }));
+        if let Some(c) = st.crashed {
+            say(format!("{}\n{c}", l.t("Motor kendiliğinden kapandı:", "The engine stopped by itself:")));
+        }
+        Ok(())
+    }
+
+    fn doctor(&self) -> Done {
+        let l = self.l;
+        say(format!("unhush {VERSION}, {ENGINE_VERSION}, {} {}", std::env::consts::OS, std::env::consts::ARCH));
+        match self.call(&Request::Status) {
+            Ok(st) => say(format!("{}: {}", l.t("Servis", "Service"), if st.running { l.t("açık", "on") } else { l.t("kapalı", "off") })),
+            Err(e) => say(e),
+        }
+        say(format!("{}: {}", l.t("Sağlayıcı", "Provider"), isp::current().map_or("?".into(), |i| format!("{} (AS{})", i.name, i.asn))));
+        let found = diagnose::conflicts();
+        if found.is_empty() {
+            say(l.t("Çakışan bir program bulunamadı.", "No conflicting programs found."));
+        }
+        found.iter().for_each(|f| say(f.text(l)));
+        Ok(())
+    }
+
+    /// Arka plandaki isciyi baslatir, komutu yollar, `each` true donene kadar olaylari verir.
+    fn work(&self, command: Command, mut each: impl FnMut(Event) -> bool) {
+        let (tx, rx) = mpsc::channel();
+        let (out, events) = mpsc::channel();
+        thread::spawn(move || {
+            backend::run(Real, rx, Arc::new(AtomicBool::new(false)), |e| {
+                let _ = out.send(e);
+            })
+        });
+        let _ = tx.send(command);
+        for e in events {
+            if each(e) {
+                break;
+            }
+        }
+    }
+
+    /// Hepsi aciliyorsa basarili: betikler cikis koduna bakabilir.
+    fn test(&self) -> Done {
+        let l = self.l;
+        let targets = self.s.targets();
+        let (mut left, mut bad) = (targets.len(), 0);
+        self.work(Command::Check { targets: targets.clone(), timeout: self.s.timeout(), dns: self.s.dns }, |e| {
+            if let Event::Site(i, state) = e {
+                left -= 1;
+                bad += usize::from(state != Site::Open);
+                let text = match state {
+                    Site::Open => l.t("açılıyor", "opens"),
+                    Site::Dns => l.t("yanlış adres veriliyor (DNS engeli)", "wrong address given (DNS block)"),
+                    Site::Blocked => l.t("açılmıyor", "blocked"),
+                };
+                say(format!("{:<24} {text}", targets[i].host));
+            }
+            left == 0
+        });
+        if bad > 0 {
+            return Err(l.t("Açılmayan site var. Dene: unhush find", "Some sites do not open. Try: unhush find").into());
+        }
+        Ok(())
+    }
+
+    fn find(&mut self, deep: bool) -> Done {
+        let l = self.l;
+        let was_on = self.call(&Request::Status)?.running;
+        let live = std::io::stdout().is_terminal();
+        let total = candidates(deep).len();
+        let (mut n, mut result, mut error) = (0, (Outcome::Cancelled, None), None);
+        if live {
+            print!("{}", l.t("Deneniyor…", "Trying…"));
+            let _ = std::io::stdout().flush();
+        }
+        self.work(Command::Find { config: self.s.engine_config(), timeout: self.s.timeout(), was_on, deep }, |e| {
+            match e {
+                Event::Tried(t) => {
+                    n += 1;
+                    let name = strategy::find(t.id).map(|s| names::strategy(s, l)).unwrap_or_default();
+                    let line = format!("{n:>2}/{total}  {name:<20} {}/{} {}", t.opened, t.of, l.t("açıldı", "opened"));
+                    say(if live { format!("\r\x1b[K{line}") } else { line });
+                }
+                Event::Failed(e) => error = Some(names::error(&e, l)),
+                Event::Finished(outcome, best) => {
+                    result = (outcome, best);
+                    return true;
+                }
+                _ => {}
+            }
+            false
+        });
+        if live {
+            print!("\r\x1b[K");
+        }
+        if let Some(e) = error {
+            return Err(e);
+        }
+        match result {
+            (Outcome::Found, Some(id)) => {
+                self.s.strategy = id.into();
+                self.save()?;
+                say(format!("{}: {} ({id})", l.t("Bulundu ve açıldı", "Found and turned on"), names::strategy(self.s.strategy(), l)));
+                Ok(())
+            }
+            (outcome, _) => Err(names::outcome(outcome, deep, l).1.into()),
+        }
+    }
+}

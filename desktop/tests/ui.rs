@@ -1,0 +1,375 @@
+//! Her sayfayi her genislikte ve iki dilde cizer; pencereden tasan denetim ya da yazi olursa kalir.
+//! UNHUSH_SHOTS=klasor verilirse ekran goruntulerini oraya yazar.
+use eframe::egui::{self, vec2};
+use egui_kittest::{
+    kittest::{NodeT, Queryable},
+    Harness,
+};
+use std::{
+    io,
+    net::{IpAddr, Ipv4Addr},
+    sync::{Arc, Mutex},
+    time::{Duration, Instant},
+};
+use unhush_app::{
+    app::{App, Page},
+    i18n::Lang,
+    model::*,
+};
+use unhush_core::{
+    backend::{Tried, World},
+    diagnose::{Finding, Kind},
+    net::Site,
+    presets::Target,
+    proto::{Request, Response, ServiceError, Status},
+};
+
+/// Sahte servis ve ag: `works` stratejileri engeli asar.
+#[derive(Clone, Default)]
+struct Fake {
+    works: &'static [&'static str],
+    /// Site motorsuz da aciliyor
+    free: bool,
+    no_service: bool,
+    ip_blocked: bool,
+    status: Arc<Mutex<Status>>,
+    calls: Arc<Mutex<Vec<Request>>>,
+}
+
+impl Fake {
+    fn open(&self) -> bool {
+        self.free || self.status.lock().unwrap().strategy.as_deref().is_some_and(|s| self.works.contains(&s))
+    }
+}
+
+impl World for Fake {
+    fn call(&self, request: &Request) -> io::Result<Response> {
+        if self.no_service {
+            return Err(io::ErrorKind::NotFound.into());
+        }
+        let mut s = self.status.lock().unwrap();
+        match request {
+            Request::Status => return Ok(Ok(s.clone())),
+            Request::Start(c) | Request::Try(c) => {
+                if let Err(e) = c.validate() {
+                    return Ok(Err(ServiceError::Config(e)));
+                }
+                s.running = true;
+                s.strategy = Some(c.strategy.clone());
+            }
+            Request::Stop => {
+                s.running = false;
+                s.strategy = None;
+            }
+            Request::Autostart(on) => s.autostart = *on,
+        }
+        self.calls.lock().unwrap().push(request.clone());
+        Ok(Ok(s.clone()))
+    }
+    fn online(&self) -> bool {
+        true
+    }
+    fn resolve(&self, _: &str) -> Vec<IpAddr> {
+        vec![Ipv4Addr::LOCALHOST.into()]
+    }
+    fn resolve_all(&self, _: &[String]) -> Vec<IpAddr> {
+        self.resolve("")
+    }
+    fn reachable(&self, _: IpAddr, _: Duration) -> bool {
+        !self.ip_blocked
+    }
+    fn conflicts(&self) -> Vec<Finding> {
+        vec![Finding { kind: Kind::Vpn, name: "Test VPN" }]
+    }
+    fn check(&self, _: &str, _: Duration, _: bool, _: bool) -> Site {
+        if self.open() {
+            Site::Open
+        } else {
+            Site::Blocked
+        }
+    }
+    fn check_at(&self, _: &str, _: &[IpAddr], _: Duration, _: bool) -> bool {
+        self.open()
+    }
+}
+
+fn harness<'a>(size: (f32, f32), lang: Lang) -> Harness<'a, App> {
+    with(Fake::default(), size, lang)
+}
+
+/// Servisin ilk yaniti geldikten sonra doner.
+fn with<'a>(world: Fake, size: (f32, f32), lang: Lang) -> Harness<'a, App> {
+    let app = App::new(&egui::Context::default(), Settings { lang, ..Settings::default() }, false, world);
+    let mut h = Harness::builder()
+        .with_size(vec2(size.0, size.1))
+        .with_max_steps(400)
+        .with_context_setup(unhush_app::theme::install)
+        .build_ui_state(|ui, app: &mut App| app.show(ui), app);
+    until(&mut h, |a| a.model.reachable.is_some() && !a.model.busy());
+    h
+}
+
+fn until(h: &mut Harness<App>, done: impl Fn(&App) -> bool) {
+    let start = Instant::now();
+    while !done(h.state()) {
+        assert!(start.elapsed() < Duration::from_secs(10), "beklenen durum gelmedi");
+        std::thread::sleep(Duration::from_millis(3));
+        h.step();
+    }
+}
+
+fn assert_fits(h: &Harness<App>, w: f32, what: &str) {
+    let mut n = 0;
+    for node in h.root().children_recursive() {
+        let label = node.accesskit_node().label().or(node.accesskit_node().value()).unwrap_or_default();
+        if label.is_empty() {
+            continue;
+        }
+        let r = node.rect();
+        n += 1;
+        assert!(r.left() >= -0.5 && r.right() <= w + 0.5, "{what}: '{label}' taşıyor {r:?}");
+    }
+    assert!(n > 5, "{what}: sayfa boş");
+}
+
+fn shot(h: &mut Harness<App>, name: &str) {
+    if let Ok(dir) = std::env::var("UNHUSH_SHOTS") {
+        h.render().unwrap().save(format!("{dir}/{name}.png")).unwrap();
+    }
+}
+
+fn every_page_fits(size: (f32, f32)) {
+    {
+        for lang in [Lang::Tr, Lang::En] {
+            for page in Page::ALL {
+                {
+                    let mut h = harness(size, lang);
+                    let app = h.state_mut();
+                    app.page = page;
+                    app.settings.sites.push(format!("{}.example.com", "cok-uzun-bir-alan-adi".repeat(3)));
+                    if page == Page::Strategies {
+                        let results = STRATEGIES[..9].iter().enumerate().map(|(i, s)| Tried { id: s.id, opened: (i % 4) as u8, of: 3 }).collect();
+                        app.model.finder = Some(Finder { deep: false, results, outcome: Some(Outcome::NoneWorked) });
+                        app.model.conflicts = vec![Finding { kind: Kind::Vpn, name: "Cloudflare WARP" }];
+                    }
+                    if page == Page::Home && lang == Lang::Tr {
+                        app.model.power = Power::On;
+                        let uzun = "cok-uzun-bir-alan-adi".repeat(3) + ".example.com";
+                        app.model.sites = app.settings.targets().into_iter().zip([SiteState::Open, SiteState::Dns, SiteState::Blocked]).collect();
+                        app.model.sites.push((Target { name: uzun.clone(), host: uzun }, SiteState::Open));
+                    }
+                    h.run();
+                    let what = format!("{page:?}-{lang:?}-{}", size.0);
+                    assert_fits(&h, size.0, &what);
+                    shot(&mut h, &what);
+                }
+            }
+        }
+    }
+}
+
+/// Her boy ayri test: kosut calisir, kalan boy adindan anlasilir.
+macro_rules! at_size {
+    ($name:ident, $w:expr, $h:expr) => {
+        mod $name {
+            #[test]
+            fn pages() {
+                super::every_page_fits(($w, $h));
+            }
+        }
+    };
+}
+at_size!(smallest, 400.0, 480.0);
+at_size!(medium, 640.0, 560.0);
+at_size!(normal, 1100.0, 700.0);
+at_size!(full_hd, 1920.0, 1000.0);
+
+#[test]
+fn one_button_turns_it_on() {
+    let fake = Fake { works: &["disorder-ovl"], ..Fake::default() };
+    let mut h = with(fake.clone(), (1100.0, 700.0), Lang::Tr);
+    h.get_by_label("Başlat").click();
+    until(&mut h, |a| a.model.power == Power::On && !a.model.busy());
+    assert!(h.state().model.sites.iter().all(|(_, s)| *s == SiteState::Open));
+    // Calisirken strateji degisince kendiliginden uygulanir
+    h.state_mut().settings.strategy = "oob-b".into();
+    until(&mut h, |a| a.model.any(SiteState::Blocked));
+    let Some(Request::Start(c)) = fake.calls.lock().unwrap().last().cloned() else { panic!() };
+    assert_eq!((c.strategy.as_str(), c.ips.len()), ("oob-b", usize::from(cfg!(not(target_os = "macos")))));
+    until(&mut h, |a| !a.model.busy());
+    h.get_by_label("Durdur").click();
+    until(&mut h, |a| a.model.power == Power::Off && !a.model.busy());
+    assert!(!fake.status.lock().unwrap().running);
+}
+
+#[test]
+fn finder_picks_what_works() {
+    let fake = Fake { works: &["oob-mid"], ..Fake::default() };
+    let mut h = with(fake.clone(), (1100.0, 700.0), Lang::Tr);
+    h.get_by_label("Bana uygun ayarı bul").click();
+    until(&mut h, |a| finished(a).is_some() && !a.model.busy());
+    let app = h.state();
+    assert_eq!((app.settings.strategy.as_str(), app.model.power), ("oob-mid", Power::On));
+    // Ariza ayiklamasi: denemeler gecici, yalniz sonuncu kalici baslatma
+    let calls = fake.calls.lock().unwrap();
+    assert_eq!(calls.iter().filter(|c| matches!(c, Request::Start(_))).count(), 1);
+    assert!(matches!(calls.last(), Some(Request::Start(c)) if c.strategy == "oob-mid"));
+}
+
+fn finished(a: &App) -> Option<Outcome> {
+    a.model.finder.as_ref()?.outcome
+}
+
+#[test]
+fn finder_reports_failure_free_network_and_cancel() {
+    let mut h = with(Fake::default(), (1100.0, 700.0), Lang::Tr);
+    h.state_mut().page = Page::Strategies;
+    h.run();
+    h.get_by_label("Aramaya başla").click();
+    until(&mut h, |a| finished(a).is_some() && !a.model.busy());
+    assert_eq!((finished(h.state()), h.state().model.power), (Some(Outcome::NoneWorked), Power::Off));
+    h.get_by_label_contains("Test VPN");
+    // Hizli liste yetmeyince derin arama onerilir
+    h.get_by_label("Derin ara").click();
+    until(&mut h, |a| a.model.finder.as_ref().is_some_and(|f| f.deep) && finished(a).is_some() && !a.model.busy());
+    let f = h.state().model.finder.as_ref().unwrap();
+    assert!(f.deep && f.results.len() == f.total() && f.results.iter().all(|t| t.id.starts_with("deep-")));
+
+    for (fake, outcome) in [(Fake { free: true, ..Fake::default() }, Outcome::NotNeeded), (Fake { ip_blocked: true, ..Fake::default() }, Outcome::IpBlocked)] {
+        let mut h = with(fake, (1100.0, 700.0), Lang::Tr);
+        let app = h.state_mut();
+        app.model.find(&app.settings, false);
+        until(&mut h, |a| !a.model.busy());
+        assert_eq!(finished(h.state()), Some(outcome));
+    }
+
+    let fake = Fake::default();
+    let mut h = with(fake.clone(), (1100.0, 700.0), Lang::Tr);
+    let app = h.state_mut();
+    app.model.find(&app.settings, false);
+    app.model.cancel_find();
+    until(&mut h, |a| !a.model.busy());
+    assert!(h.state().model.finder.is_none() && !fake.status.lock().unwrap().running);
+}
+
+#[test]
+fn without_service_nothing_can_be_pressed() {
+    for size in [(400.0, 480.0), (1100.0, 700.0)] {
+        let mut h = with(Fake { no_service: true, ..Fake::default() }, size, Lang::Tr);
+        h.run();
+        assert_fits(&h, size.0, "servis yok");
+        h.get_by_label("Başlat").click();
+        h.run();
+        assert_eq!(h.state().model.power, Power::Off);
+        shot(&mut h, &format!("no-service-{}", size.0));
+    }
+}
+
+#[test]
+fn empty_list_is_explained() {
+    let mut h = harness((400.0, 480.0), Lang::En);
+    h.state_mut().settings.sites.clear();
+    h.get_by_label("Start").click();
+    until(&mut h, |a| a.model.error.is_some() && !a.model.busy());
+    h.run();
+    assert_fits(&h, 400.0, "hata");
+    h.get_by_label_contains("The site list is empty");
+}
+
+#[test]
+fn every_tab_opens_its_page() {
+    let mut h = harness((400.0, 480.0), Lang::Tr);
+    h.run();
+    for page in Page::ALL {
+        h.get_by_label(page.title(Lang::Tr)).click();
+        h.run();
+        assert_eq!(h.state().page, page);
+        h.state_mut().page = Page::Home; // Ana sayfada sekme adi sayfa basligiyla cakismaz
+        h.run();
+    }
+}
+
+#[test]
+fn picking_a_color_recolors_the_app() {
+    use unhush_app::theme::{pal, MonetPaletteKind};
+    let mut h = harness((1100.0, 700.0), Lang::En);
+    h.state_mut().page = Page::Appearance;
+    h.run();
+    assert_eq!(pal().accent, MonetPaletteKind::Midnight.swatch_color());
+    h.get_by_label("Ocean Blue").click();
+    h.run();
+    assert_eq!(pal().accent, MonetPaletteKind::Ocean.swatch_color());
+    assert_eq!(h.state().settings.theme_palette, "Ocean");
+    // Kendi rengi: aksan secilen renge yakin tonda olur
+    h.state_mut().settings.theme_custom_color = "#00C853".into();
+    h.get_by_label("Use").scroll_to_me();
+    h.run();
+    shot(&mut h, "appearance-bottom");
+    h.get_by_label("Use").click();
+    h.run();
+    let a = pal().accent;
+    assert!(a.g() > a.r() && a.g() > a.b(), "{a:?}");
+}
+
+/// UNHUSH_SHOTS ile: ana sayfayi her hazir renkte cizer.
+#[test]
+fn every_palette_draws() {
+    for kind in unhush_app::theme::MonetPaletteKind::ALL {
+        let mut h = harness((640.0, 560.0), Lang::Tr);
+        h.state_mut().settings.set_palette(kind);
+        h.state_mut().model.power = Power::On;
+        h.run();
+        shot(&mut h, &format!("palette-{kind:?}"));
+    }
+}
+
+#[test]
+fn custom_color_row_fits_when_narrow() {
+    for lang in [Lang::Tr, Lang::En] {
+        let mut h = harness((400.0, 480.0), lang);
+        h.state_mut().page = Page::Appearance;
+        h.run();
+        h.get_by_label(lang.t("Kullan", "Use")).scroll_to_me();
+        h.run();
+        assert_fits(&h, 400.0, "kendi rengin");
+        shot(&mut h, &format!("custom-{lang:?}-400"));
+    }
+}
+
+/// Servis yeni aga gore yontemi degistirince arayuz onu benimser, eskisini geri dayatmaz.
+#[test]
+fn adapted_strategy_is_adopted() {
+    let fake = Fake { works: &["disorder-ovl", "oob-b"], ..Fake::default() };
+    let mut h = with(fake.clone(), (1100.0, 700.0), Lang::En);
+    h.get_by_label("Start").click();
+    until(&mut h, |a| a.model.power == Power::On && !a.model.busy());
+    let starts = || fake.calls.lock().unwrap().iter().filter(|c| matches!(c, Request::Start(_))).count();
+    fake.status.lock().unwrap().strategy = Some("oob-b".into());
+    until(&mut h, |a| a.settings.strategy == "oob-b");
+    std::thread::sleep(Duration::from_millis(100));
+    h.step();
+    assert_eq!(starts(), 1);
+}
+
+#[test]
+fn groups_are_added_and_removed_with_one_click() {
+    let mut h = harness((1100.0, 700.0), Lang::En);
+    h.state_mut().page = Page::Sites;
+    h.run();
+    h.get_by_label("YouTube").click();
+    h.run();
+    assert!(h.state().settings.sites.iter().any(|s| s == "googlevideo.com"));
+    assert!(h.state().model.sites.iter().any(|(t, _)| t.host == "www.youtube.com"));
+    h.get_by_label("YouTube").click();
+    h.run();
+    assert!(!h.state().settings.sites.iter().any(|s| s == "googlevideo.com"));
+}
+
+#[test]
+fn problem_report_has_no_private_data() {
+    let mut h = harness((1100.0, 700.0), Lang::En);
+    h.state_mut().settings.sites.insert(0, "gizli-site.com".into());
+    h.run();
+    let report = problem_report(&h.state().settings, &h.state().model);
+    assert!(report.contains("disorder-ovl") && !report.contains("gizli-site"), "{report}");
+}

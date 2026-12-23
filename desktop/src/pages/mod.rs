@@ -1,0 +1,596 @@
+use crate::{
+    app::{App, Page},
+    file_pick,
+    i18n::Lang,
+    model::*,
+    theme::{
+        custom_color::{parse_hex, to_hex},
+        *,
+    },
+    widgets::*,
+};
+use eframe::egui::{self, vec2, Layout, RichText, Sense, Ui};
+use unhush_core::{names, presets::PRESETS, strategy};
+
+pub fn show(app: &mut App, ui: &mut Ui) {
+    let l = app.settings.lang;
+    if let Some(e) = &app.save_error {
+        notice(ui, Icon::Warning, pal().warn, &format!("{} {e}", l.t("Ayarlar kaydedilemedi:", "Settings could not be saved:")));
+    }
+    match app.page {
+        Page::Home => home(app, ui, l),
+        Page::Sites => sites(app, ui, l),
+        Page::Strategies => strategies(app, ui, l),
+        Page::Settings => settings(app, ui, l),
+        Page::Appearance => appearance(app, ui, l),
+        Page::Advanced => advanced(app, ui, l),
+        Page::About => about(app, ui, l),
+    }
+}
+
+fn home(app: &mut App, ui: &mut Ui, l: Lang) {
+    let (state, color) = app.status();
+    let hint = match app.model.power {
+        _ if app.model.finding() => l.t("Bitince en iyisi seçilecek.", "The best one will be picked when done."),
+        _ if app.model.reachable == Some(false) => l.t("Arka plan servisi çalışmıyor.", "The background service is not running."),
+        _ if app.model.adapting => {
+            l.t("Yeni ağa uygun ayar aranıyor, birkaç dakika sürebilir.", "Looking for a setup that fits this network. It may take a few minutes.")
+        }
+        Power::Off => l.t("Engelli siteleri açmak için düğmeye bas.", "Press the button to open blocked sites."),
+        Power::Starting | Power::Stopping => l.t("Birkaç saniye sürer.", "This takes a few seconds."),
+        Power::On if app.model.any(SiteState::Dns) => {
+            if app.settings.dns {
+                l.t("Bazı sitelerin adresi hâlâ yanlış geliyor. Tarayıcını yeniden aç.", "Some sites still get a wrong address. Restart your browser.")
+            } else {
+                l.t("Bazı sitelere yanlış adres veriliyor. Ayarlardan şifreli DNS'i aç.", "Some sites get a wrong address. Turn on encrypted DNS in Settings.")
+            }
+        }
+        Power::On if app.model.any(SiteState::Blocked) => l.t("Bazı siteler açılmadı. Başka bir ayar dene.", "Some sites did not open. Try another setup."),
+        Power::On => l.t("Siteler açık. Pencereyi kapatabilirsin.", "Sites are open. You can close the window."),
+    };
+    ui.vertical_centered(|ui| {
+        ui.add_space(6.0);
+        app.power_dial(ui);
+        ui.label(RichText::new(state).size(26.0).color(if app.model.power == Power::Off { pal().text } else { color }));
+        muted(ui, hint);
+        ui.add_space(12.0);
+    });
+    if app.model.reachable == Some(false) {
+        notice(
+            ui,
+            Icon::Warning,
+            pal().warn,
+            l.t(
+                "Servis, siteleri açan yetkili kısımdır. Uygulama kurulunca kendiliğinden çalışır.",
+                "The service is the privileged part that opens sites. It runs by itself once the app is installed.",
+            ),
+        );
+    }
+    if let Some(e) = &app.model.error {
+        notice(ui, Icon::Warning, pal().err, &names::error(e, l));
+    } else if let Some(log) = &app.model.crashed {
+        notice(ui, Icon::Warning, pal().err, &format!("{}\n{log}", l.t("Motor kendiliğinden kapandı.", "The engine stopped by itself.")));
+    }
+
+    if ui.available_width() >= 560.0 {
+        ui.spacing_mut().item_spacing.x = 12.0;
+        ui.columns(2, |c| {
+            home_sites(app, &mut c[0], l);
+            home_method(app, &mut c[1], l);
+        });
+    } else {
+        home_sites(app, ui, l);
+        home_method(app, ui, l);
+    }
+}
+
+/// Iki ana sayfa karti yan yanayken esit boyda dursun: baslik ve site satirlari kadar.
+fn home_card_height(app: &App) -> f32 {
+    35.0 + 33.0 * app.model.sites.len().max(3) as f32
+}
+
+fn home_sites(app: &mut App, ui: &mut Ui, l: Lang) {
+    card(ui, |ui| {
+        ui.set_min_height(home_card_height(app));
+        ui.horizontal(|ui| {
+            ui.with_layout(Layout::right_to_left(egui::Align::Center), |ui| {
+                ui.add_enabled_ui(!app.model.busy(), |ui| {
+                    if icon_button(ui, Icon::Refresh, l.t("Yeniden dene", "Check again"), pal().muted).clicked() {
+                        app.model.check_sites(&app.settings);
+                    }
+                });
+                ui.with_layout(Layout::left_to_right(egui::Align::Center), |ui| {
+                    ui.label(RichText::new(l.t("Siteler açılıyor mu?", "Do the sites open?")).size(15.0))
+                });
+            });
+        });
+        for (target, state) in &app.model.sites {
+            let (icon, color, text) = match state {
+                SiteState::Unknown => (Icon::Globe, pal().muted, l.t("Denenmedi", "Not checked")),
+                SiteState::Checking => (Icon::Refresh, pal().warn, l.t("Deneniyor…", "Checking…")),
+                SiteState::Open => (Icon::CheckCircle, pal().ok, l.t("Açılıyor", "Opens")),
+                SiteState::Dns => (Icon::Warning, pal().warn, l.t("DNS engeli", "DNS block")),
+                SiteState::Blocked => (Icon::Cancel, pal().err, l.t("Açılmıyor", "Blocked")),
+            };
+            ui.horizontal(|ui| {
+                ui.label(RichText::new(icon.text()).font(icon_font(19.0)).color(color));
+                ui.with_layout(Layout::right_to_left(egui::Align::Center), |ui| {
+                    ui.label(RichText::new(text).size(12.5).color(color));
+                    ui.with_layout(Layout::left_to_right(egui::Align::Center), |ui| {
+                        ui.add(egui::Label::new(&target.name).truncate()).on_hover_text(&target.host);
+                    });
+                });
+            });
+        }
+    });
+}
+
+fn home_method(app: &mut App, ui: &mut Ui, l: Lang) {
+    card(ui, |ui| {
+        ui.set_min_height(home_card_height(app));
+        let s = app.settings.strategy();
+        muted(ui, l.t("Kullanılan ayar", "Current setup"));
+        ui.label(RichText::new(names::strategy(s, l)).size(17.0));
+        muted(ui, names::description(s, l));
+        ui.add_space(4.0);
+        ui.add_enabled_ui(app.model.can_toggle() && !app.model.busy(), |ui| {
+            if pill(ui, Kind::Tonal, Some(Icon::Search), l.t("Bana uygun ayarı bul", "Find what works for me"), 0.0).clicked() {
+                app.page = Page::Strategies;
+                app.model.find(&app.settings, false);
+            }
+        });
+    });
+}
+
+fn sites(app: &mut App, ui: &mut Ui, l: Lang) {
+    heading(ui, l.t("Siteler", "Sites"), l.t("Hangi sitelerin engelden geçirileceğini seç.", "Choose which sites get unblocked."));
+    card(ui, |ui| {
+        segmented(
+            ui,
+            "mode",
+            &mut app.settings.list_mode,
+            &[(ListMode::Only, l.t("Yalnız bu siteler", "Only these sites")), (ListMode::Except, l.t("Bunlar hariç hepsi", "All except these"))],
+        );
+        muted(
+            ui,
+            match app.settings.list_mode {
+                ListMode::Only => l.t("Önerilen. Listede olmayan sitelere hiç dokunulmaz.", "Recommended. Sites not on the list are left alone."),
+                ListMode::Except => l.t("Bütün sitelere uygulanır. Bozulan bir site olursa buraya ekle.", "Applies to every site. If one breaks, add it here."),
+            },
+        );
+        let parsed = parse_domain(&app.new_site);
+        let list = match app.settings.list_mode {
+            ListMode::Only => &mut app.settings.sites,
+            ListMode::Except => &mut app.settings.except,
+        };
+        let already = parsed.as_ref().is_some_and(|d| list.contains(d));
+        let mut add = false;
+        ui.horizontal(|ui| {
+            let w = ui.available_width() - 108.0;
+            let r = text_field(ui, &mut app.new_site, l.t("Site adresi, örn. discord.com", "Site address, e.g. discord.com"), w);
+            add = r.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
+            ui.add_enabled_ui(parsed.is_some() && !already, |ui| add |= pill(ui, Kind::Filled, Some(Icon::Add), l.t("Ekle", "Add"), 92.0).clicked());
+        });
+        if already {
+            muted(ui, l.t("Bu site zaten listede.", "This site is already on the list."));
+        } else if !app.new_site.trim().is_empty() && parsed.is_none() {
+            ui.label(RichText::new(l.t("Geçerli bir site adresi yaz.", "Enter a valid site address.")).size(12.5).color(pal().warn));
+        }
+        if let (true, Some(d), false) = (add, parsed, already) {
+            list.insert(0, d);
+            app.new_site.clear();
+        }
+    });
+    let list = match app.settings.list_mode {
+        ListMode::Only => &mut app.settings.sites,
+        ListMode::Except => &mut app.settings.except,
+    };
+    card(ui, |ui| {
+        ui.label(RichText::new(l.t("Hazır gruplar", "Ready-made groups")).size(15.0));
+        ui.horizontal_wrapped(|ui| {
+            ui.spacing_mut().item_spacing = vec2(6.0, 6.0);
+            for p in PRESETS {
+                let on = p.complete(list);
+                let (kind, icon) = if on { (Kind::Filled, Icon::Check) } else { (Kind::Tonal, Icon::Add) };
+                if pill(ui, kind, Some(icon), p.name, 0.0).clicked() {
+                    if on {
+                        p.remove(list);
+                    } else {
+                        p.add(list);
+                    }
+                }
+            }
+        });
+    });
+    card(ui, |ui| {
+        ui.label(RichText::new(format!("{} {}", list.len(), l.t("site", if list.len() == 1 { "site" } else { "sites" }))).size(12.5).color(pal().muted));
+        if list.is_empty() {
+            ui.label(l.t("Liste boş.", "The list is empty."));
+        }
+        let mut remove = None;
+        for (i, d) in list.iter().enumerate() {
+            if i > 0 {
+                divider(ui);
+            }
+            ui.horizontal(|ui| {
+                ui.with_layout(Layout::right_to_left(egui::Align::Center), |ui| {
+                    if icon_button(ui, Icon::Delete, &format!("{}: {d}", l.t("Sil", "Remove")), pal().muted).clicked() {
+                        remove = Some(i);
+                    }
+                    ui.with_layout(Layout::left_to_right(egui::Align::Center), |ui| {
+                        ui.label(RichText::new(Icon::Globe.text()).font(icon_font(18.0)).color(pal().muted));
+                        ui.add(egui::Label::new(d).truncate());
+                    });
+                });
+            });
+        }
+        if let Some(i) = remove {
+            list.remove(i);
+        }
+    });
+}
+
+fn strategies(app: &mut App, ui: &mut Ui, l: Lang) {
+    heading(
+        ui,
+        l.t("Stratejiler", "Strategies"),
+        l.t("Her internet sağlayıcısında farklı bir yöntem işe yarar.", "Different methods work on different internet providers."),
+    );
+    let mut deep = app.model.finder.as_ref().is_some_and(|f| f.deep);
+    card(ui, |ui| {
+        let (title, desc, progress) = match &app.model.finder {
+            Some(f) if f.outcome.is_none() => {
+                let (i, n) = (f.results.len(), f.total());
+                (
+                    format!("{} {}/{n}", l.t("Deneniyor", "Trying"), (i + 1).min(n)),
+                    if app.model.cancelling() { l.t("Durduruluyor…", "Stopping…").to_owned() } else { names::strategy(f.current(), l) },
+                    Some(i as f32 / n as f32),
+                )
+            }
+            Some(Finder { outcome: Some(o), deep, .. }) => {
+                let (title, desc) = names::outcome(*o, *deep, l);
+                let found = format!("{}: {}", l.t("Seçilen", "Selected"), names::strategy(app.settings.strategy(), l));
+                (title.to_owned(), if desc.is_empty() { found } else { desc.to_owned() }, None)
+            }
+            _ => (
+                l.t("Bana uygun ayarı bul", "Find what works for me").to_owned(),
+                l.t("Yöntemleri senin sitelerinle dener, en iyisini seçer.", "Tries each method on your sites and picks the best one.").to_owned(),
+                None,
+            ),
+        };
+        let finding = progress.is_some();
+        setting(ui, &title, &desc, 170.0, |ui| {
+            if finding {
+                if pill(ui, Kind::Tonal, Some(Icon::Close), l.t("Vazgeç", "Cancel"), 0.0).clicked() {
+                    app.model.cancel_find();
+                }
+            } else {
+                let again = app.model.finder.is_some();
+                // Hizli liste yetmediyse sonraki adim derin aramadir
+                let offer = matches!(&app.model.finder, Some(f) if !f.deep && f.outcome == Some(Outcome::NoneWorked));
+                deep |= offer;
+                ui.add_enabled_ui(app.model.can_toggle() && !app.model.busy(), |ui| {
+                    if pill(
+                        ui,
+                        Kind::Filled,
+                        Some(Icon::Search),
+                        if offer {
+                            l.t("Derin ara", "Deep search")
+                        } else if again {
+                            l.t("Yeniden ara", "Search again")
+                        } else {
+                            l.t("Aramaya başla", "Start search")
+                        },
+                        0.0,
+                    )
+                    .clicked()
+                    {
+                        app.model.find(&app.settings, deep);
+                    }
+                });
+            }
+        });
+        if let Some(p) = progress {
+            let (r, _) = ui.allocate_exact_size(vec2(ui.available_width(), 6.0), Sense::hover());
+            let t = ui.ctx().animate_value_with_time(egui::Id::unique("progress"), p, 0.3);
+            ui.painter().rect_filled(r, PILL, pal().raised);
+            ui.painter().rect_filled(egui::Rect::from_min_size(r.min, vec2((r.width() * t).max(6.0), 6.0)), PILL, pal().accent);
+        }
+    });
+    for f in &app.model.conflicts {
+        notice(ui, Icon::Warning, pal().warn, &f.text(l));
+    }
+    card(ui, |ui| {
+        // Derin aramaninkiler yalniz secildiyse ya da denendiyse gorunur
+        let finder = app.model.finder.as_ref();
+        let chosen = app.settings.strategy().id;
+        let extra = strategy::all()[STRATEGIES.len()..].iter().filter(|s| s.id == chosen || finder.is_some_and(|f| f.result(s.id).is_some()));
+        for (i, s) in extra.chain(STRATEGIES).enumerate() {
+            if i > 0 {
+                divider(ui);
+            }
+            let selected = chosen == s.id;
+            let result = finder.and_then(|f| f.result(s.id));
+            setting(ui, &names::strategy(s, l), names::description(s, l), 190.0, |ui| {
+                ui.horizontal(|ui| {
+                    if selected {
+                        chip(ui, l.t("Seçili", "Selected"), pal().accent);
+                    } else {
+                        ui.add_enabled_ui(!app.model.finding(), |ui| {
+                            if pill(ui, Kind::Outline, None, l.t("Seç", "Select"), 0.0).clicked() {
+                                app.settings.strategy = s.id.into();
+                            }
+                        });
+                    }
+                    if let Some(t) = result {
+                        let color = if t.opened == t.of {
+                            pal().ok
+                        } else if t.opened > 0 {
+                            pal().warn
+                        } else {
+                            pal().err
+                        };
+                        chip(ui, &format!("{}/{} {}", t.opened, t.of, l.t("açıldı", "opened")), color);
+                    }
+                });
+            });
+        }
+    });
+}
+
+fn settings(app: &mut App, ui: &mut Ui, l: Lang) {
+    heading(ui, l.t("Ayarlar", "Settings"), l.t("Değişiklikler kendiliğinden kaydedilir.", "Changes are saved automatically."));
+    let s = &mut app.settings;
+    card(ui, |ui| {
+        let row = |ui: &mut Ui, v: &mut bool, title: &str, desc: &str| {
+            setting(ui, title, desc, 50.0, |ui| toggle(ui, v, title));
+        };
+        let mut autostart = app.model.autostart;
+        ui.add_enabled_ui(app.model.reachable == Some(true), |ui| {
+            row(
+                ui,
+                &mut autostart,
+                l.t("Bilgisayar açılınca başlat", "Start with the computer"),
+                l.t("Siteler sen bir şey yapmadan açılır.", "Sites open without you doing anything."),
+            );
+        });
+        if autostart != app.model.autostart {
+            app.model.set_autostart(autostart);
+        }
+        divider(ui);
+        row(
+            ui,
+            &mut s.adapt,
+            l.t("Ağ değişince uyum sağla", "Adapt when the network changes"),
+            l.t(
+                "Yeni ağda siteler açılmazsa uygun ayarı kendisi bulur ve hatırlar.",
+                "If sites stop opening on a new network, it finds and remembers a setup that works.",
+            ),
+        );
+        divider(ui);
+        row(
+            ui,
+            &mut s.dns,
+            l.t("Şifreli DNS", "Encrypted DNS"),
+            l.t(
+                "Site adresleri Cloudflare'e şifreli sorulur; sağlayıcı yanlış adres veremez.",
+                "Site addresses are asked from Cloudflare over encryption, so your provider cannot fake them.",
+            ),
+        );
+        divider(ui);
+        row(
+            ui,
+            &mut s.tray,
+            l.t("Saatin yanındaki simge", "Tray icon"),
+            l.t("Pencere kapalıyken durumu gösterir, oradan açıp kapatırsın.", "Shows the status and lets you turn it on or off while the window is closed."),
+        );
+        divider(ui);
+        // macOS'taki motor yalniz TCP tasir
+        if cfg!(not(target_os = "macos")) {
+            row(ui, &mut s.voice, l.t("Discord sesli sohbet", "Discord voice chat"), l.t("Ses bağlantısını da açar.", "Unblocks voice connections too."));
+            divider(ui);
+        }
+        setting(ui, l.t("Dil", "Language"), "", 200.0, |ui| segmented(ui, "lang", &mut s.lang, &[(Lang::Tr, "Türkçe"), (Lang::En, "English")]));
+    });
+}
+
+fn appearance(app: &mut App, ui: &mut Ui, l: Lang) {
+    heading(ui, l.t("Görünüm", "Appearance"), l.t("Uygulamanın rengini seç.", "Choose the app's color."));
+    let s = &mut app.settings;
+    let current = s.palette();
+    const GAP: f32 = 8.0;
+    card(ui, |ui| {
+        ui.label(RichText::new(l.t("Hazır renkler", "Ready-made colors")).size(15.0));
+        ui.spacing_mut().item_spacing = vec2(GAP, GAP);
+        let (cols, w) = columns_for(ui, 150.0, 4, GAP);
+        for row in MonetPaletteKind::ALL.chunks(cols) {
+            ui.horizontal(|ui| {
+                for kind in row {
+                    if swatch(ui, w, Some(kind.swatch_color()), kind.display_name(l), "", current == *kind).clicked() {
+                        s.set_palette(*kind);
+                    }
+                }
+            });
+        }
+    });
+
+    const PICK: &str = "theme_wallpaper_pick";
+    if let Some(picked) = file_pick::take(PICK) {
+        s.theme_wallpaper = picked.to_string_lossy().into_owned();
+        system_color::set_picked(&s.theme_wallpaper);
+        s.set_palette(MonetPaletteKind::Wallpaper);
+    }
+    card(ui, |ui| {
+        ui.label(RichText::new(l.t("Kendiliğinden değişen", "Changes by itself")).size(15.0));
+        let picture = std::path::Path::new(&s.theme_wallpaper).file_name().map(|n| format!("{} {}", l.t("Resim:", "Picture:"), n.to_string_lossy()));
+        let missing = l.t("Bu bilgisayarda henüz bulunamadı.", "Not found on this computer yet.");
+        let (wall, accent) = (system_color::wallpaper(), system_color::accent());
+        let wall_note = match &picture {
+            Some(p) => p.as_str(),
+            None if wall.is_some() => l.t("Duvar kâğıdının ana rengini izler.", "Follows the main color of your wallpaper."),
+            None => missing,
+        };
+        let accent_note = if accent.is_some() { l.t("Sistemde seçtiğin rengi izler.", "Follows the color set in your system.") } else { missing };
+        ui.spacing_mut().item_spacing = vec2(GAP, GAP);
+        let (cols, w) = columns_for(ui, 240.0, 2, GAP);
+        let options = [(MonetPaletteKind::Wallpaper, wall, wall_note), (MonetPaletteKind::System, accent, accent_note)];
+        for row in options.chunks(cols) {
+            ui.horizontal_top(|ui| {
+                for (kind, color, note) in row {
+                    if swatch(ui, w, *color, kind.display_name(l), note, current == *kind).clicked() {
+                        s.set_palette(*kind);
+                    }
+                }
+            });
+        }
+        // Duvar kagidi bulunamiyorsa yerine resim secilebilir
+        if picture.is_some() || wall.is_none() {
+            ui.horizontal_wrapped(|ui| {
+                if pill(ui, Kind::Tonal, None, l.t("Resim seç…", "Choose picture…"), 0.0).clicked() {
+                    file_pick::open(ui.ctx(), PICK, move || {
+                        rfd::FileDialog::new()
+                            .set_title(l.t("Duvar kâğıdını seç", "Choose your wallpaper"))
+                            .add_filter(l.t("Resimler", "Images"), &["png", "PNG", "jpg", "JPG", "jpeg", "JPEG", "webp", "WEBP", "bmp", "BMP"])
+                            .pick_file()
+                    });
+                }
+                if picture.is_some() && pill(ui, Kind::Outline, None, l.t("Kendiliğinden bul", "Find automatically"), 0.0).clicked() {
+                    s.theme_wallpaper.clear();
+                    system_color::set_picked("");
+                }
+            });
+        }
+    });
+
+    card(ui, |ui| custom_color(ui, s, l));
+}
+
+/// Renk secici ve kod kutusu; ikisi de degisince kendi rengine gecer.
+fn custom_color(ui: &mut Ui, s: &mut Settings, l: Lang) {
+    let selected = s.palette() == MonetPaletteKind::Custom;
+    let current = parse_hex(&s.theme_custom_color).unwrap_or(MonetPaletteKind::Custom.swatch_color());
+    // Yazilan, gecerli bir renk olana kadar oldugu gibi durur
+    let text_id = egui::Id::unique("custom_theme_hex");
+    let mut text: String = ui.data(|d| d.get_temp(text_id)).unwrap_or_else(|| to_hex(current));
+    let desc = l.t("Bir renk seç ya da kodunu yaz, örn. #4C9BFF.", "Pick a color or type its code, e.g. #4C9BFF.");
+    setting(ui, MonetPaletteKind::Custom.display_name(l), desc, 250.0, |ui| {
+        ui.horizontal(|ui| {
+            let mut color = current;
+            ui.spacing_mut().interact_size = vec2(36.0, 32.0);
+            let button = egui::color_picker::color_edit_button_srgba(ui, &mut color, egui::color_picker::Alpha::Opaque);
+            let typed = text_field(ui, &mut text, "#4C9BFF", 100.0);
+            let valid = parse_hex(&text);
+            if valid.is_none() {
+                ui.painter().rect_stroke(typed.rect, 12, egui::Stroke::new(1.0, pal().err), egui::StrokeKind::Outside);
+            }
+            if selected {
+                chip(ui, l.t("Seçili", "Selected"), pal().accent);
+            } else if pill(ui, Kind::Outline, None, l.t("Kullan", "Use"), 0.0).clicked() {
+                s.set_palette(MonetPaletteKind::Custom);
+            }
+            if button.changed() {
+                text = to_hex(color);
+                s.theme_custom_color = text.clone();
+                s.set_palette(MonetPaletteKind::Custom);
+            } else if let (true, Some(c)) = (typed.changed(), valid) {
+                s.theme_custom_color = to_hex(c);
+                s.set_palette(MonetPaletteKind::Custom);
+            } else if !typed.has_focus() && !typed.changed() {
+                text = to_hex(current); // yarim birakildi: kullanilan rengi goster
+            }
+        });
+    });
+    ui.data_mut(|d| d.insert_temp(text_id, text));
+}
+
+fn advanced(app: &mut App, ui: &mut Ui, l: Lang) {
+    heading(
+        ui,
+        l.t("Gelişmiş", "Advanced"),
+        l.t("Ne yaptığını biliyorsan değiştir. Bozulursa sıfırlayabilirsin.", "Change these only if you know what they do. You can always reset."),
+    );
+    let s = &mut app.settings;
+    card(ui, |ui| {
+        let current = s.strategy();
+        setting(ui, l.t("Motor parametreleri", "Engine parameters"), &names::strategy(current, l), 120.0, |ui| {
+            if pill(ui, Kind::Tonal, Some(Icon::Copy), l.t("Kopyala", "Copy"), 0.0).clicked() {
+                ui.ctx().copy_text(current.params.to_owned());
+            }
+        });
+        egui::Frame::new().fill(pal().bg).corner_radius(12).inner_margin(12).show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            ui.add(egui::Label::new(RichText::new(current.params).monospace().size(11.5).color(pal().muted)).wrap().selectable(true));
+        });
+    });
+    card(ui, |ui| {
+        let bad = l.t("Örnek: 443 ya da 50000-50100", "Example: 443 or 50000-50100");
+        for (v, title, desc) in [
+            (&mut s.tcp_ports, l.t("TCP portları", "TCP ports"), l.t("Web siteleri 443 kullanır.", "Websites use 443.")),
+            (&mut s.udp_ports, l.t("UDP portları", "UDP ports"), l.t("Discord sesli sohbet için.", "For Discord voice chat.")),
+        ] {
+            let ok = valid_ports(v);
+            setting(ui, title, if ok { desc } else { bad }, 180.0, |ui| {
+                let r = text_field(ui, v, "443", 170.0);
+                if !ok {
+                    ui.painter().rect_stroke(r.rect, 12, egui::Stroke::new(1.0, pal().err), egui::StrokeKind::Outside);
+                }
+            });
+            divider(ui);
+        }
+        setting(
+            ui,
+            l.t("Bekleme süresi", "Timeout"),
+            l.t("Bir sitenin yanıtı en çok bu kadar beklenir.", "How long to wait for a site to answer."),
+            200.0,
+            |ui| {
+                segmented(ui, "timeout", &mut s.timeout, &[(3, l.t("3 sn", "3 s")), (5, l.t("5 sn", "5 s")), (10, l.t("10 sn", "10 s"))]);
+            },
+        );
+    });
+    card(ui, |ui| {
+        setting(
+            ui,
+            l.t("Sorun raporu", "Problem report"),
+            l.t("Yardım isterken paylaş. IP adresin ve site listen içinde yok.", "Share it when asking for help. It has no IP address or site list."),
+            130.0,
+            |ui| {
+                if pill(ui, Kind::Tonal, Some(Icon::Copy), l.t("Kopyala", "Copy"), 0.0).clicked() {
+                    ui.ctx().copy_text(problem_report(s, &app.model));
+                }
+            },
+        );
+        divider(ui);
+        setting(
+            ui,
+            l.t("Ayarları sıfırla", "Reset settings"),
+            l.t("Site listeni de ilk haline döndürür.", "Also restores the original site list."),
+            130.0,
+            |ui| {
+                if pill(ui, Kind::Outline, Some(Icon::Refresh), l.t("Sıfırla", "Reset"), 0.0).clicked() {
+                    *s = Settings { lang: s.lang, ..Settings::default() };
+                }
+            },
+        );
+    });
+}
+
+fn about(app: &mut App, ui: &mut Ui, l: Lang) {
+    heading(ui, l.t("Hakkında", "About"), l.t("Engelli siteleri açan ücretsiz bir uygulama.", "A free app that opens blocked sites."));
+    card(ui, |ui| {
+        setting(ui, l.t("Sürüm", "Version"), "", 160.0, |ui| ui.label(RichText::new(unhush_core::VERSION).color(pal().muted)));
+        divider(ui);
+        setting(
+            ui,
+            l.t("Motor", "Engine"),
+            l.t("bol-van'ın resmî sürümü, MIT lisanslı.", "The official release by bol-van, MIT licensed."),
+            160.0,
+            |ui| ui.label(RichText::new(unhush_core::ENGINE_VERSION).color(pal().muted)),
+        );
+        divider(ui);
+        ui.hyperlink_to("github.com/bol-van/zapret2", "https://github.com/bol-van/zapret2");
+    });
+    if let Some(v) = app.update.get() {
+        notice(ui, Icon::Info, pal().accent, &format!("{} {v}", l.t("Yeni sürüm var:", "New version available:")));
+        ui.hyperlink(format!("https://github.com/{}/releases/latest", unhush_core::REPOSITORY));
+    }
+}

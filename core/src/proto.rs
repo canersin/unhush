@@ -1,0 +1,104 @@
+//! Arayuz ile servis arasindaki konusma: baglanti basina bir satir JSON istek, bir satir JSON yanit.
+use crate::config::{ConfigError, EngineConfig};
+use serde::{de::DeserializeOwned, Deserialize, Serialize};
+use std::io::{self, BufRead, BufReader, Read, Write};
+
+#[cfg(windows)]
+pub const PIPE: &str = r"\\.\pipe\unhush";
+
+/// Linux'ta servis root'tur ve tum oturumlara hizmet eder; macOS'ta kullanicinin kendi oturumunda calisir.
+#[cfg(unix)]
+pub fn socket() -> std::path::PathBuf {
+    if cfg!(target_os = "macos") {
+        std::path::PathBuf::from(std::env::var_os("HOME").unwrap_or_default()).join("Library/Application Support/unhush/service.sock")
+    } else {
+        "/run/unhush/service.sock".into()
+    }
+}
+
+/// macOS'ta motorun yerel SOCKS kapisi. Oteki sistemlerde trafik dogrudan yakalanir.
+pub const PROXY_PORT: Option<u16> = if cfg!(target_os = "macos") { Some(10818) } else { None };
+
+const MAX_LINE: u64 = 1 << 20;
+
+/// Servisin yapabildiklerinin tamami.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub enum Request {
+    Status,
+    Start(EngineConfig),
+    /// Arama icin gecici calistirma: ayar saklanmaz, sistem ayarina dokunulmaz
+    Try(EngineConfig),
+    Stop,
+    /// Bilgisayar acilinca son ayarla baslasin mi
+    Autostart(bool),
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct Status {
+    /// Calisan servisin surumu
+    pub version: String,
+    pub running: bool,
+    pub strategy: Option<String>,
+    pub autostart: bool,
+    /// Servis yeni aga uygun ayari ariyor
+    pub adapting: bool,
+    /// Motorun son satirlari
+    pub log: String,
+    /// Motor kendiliginden kapandiysa son satirlari
+    pub crashed: Option<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub enum ServiceError {
+    Config(ConfigError),
+    /// Istek anlasilmadi (arayuz ile servis farkli surum olabilir)
+    BadRequest,
+    EngineMissing(String),
+    /// Ag kurallari eklenemedi
+    Rules(String),
+    /// Motor baslayamadi; son satirlari
+    Engine(String),
+    /// Bu sirada kullanici baska bir sey istedi (servisin kendi aramasi icin)
+    Superseded,
+    Io(String),
+}
+
+impl From<io::Error> for ServiceError {
+    fn from(e: io::Error) -> Self {
+        Self::Io(e.to_string())
+    }
+}
+
+pub type Response = Result<Status, ServiceError>;
+
+pub fn read<T: DeserializeOwned>(from: impl Read) -> io::Result<T> {
+    let mut line = String::new();
+    BufReader::new(from.take(MAX_LINE)).read_line(&mut line)?;
+    if !line.ends_with('\n') {
+        return Err(io::ErrorKind::UnexpectedEof.into());
+    }
+    Ok(serde_json::from_str(&line)?)
+}
+
+pub fn write<T: Serialize>(mut to: impl Write, value: &T) -> io::Result<()> {
+    let mut line = serde_json::to_vec(value)?;
+    line.push(b'\n');
+    to.write_all(&line)?;
+    to.flush()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn round_trip_and_garbage() {
+        let r = Request::Start(crate::config::sample());
+        let mut buf = vec![];
+        write(&mut buf, &r).unwrap();
+        assert_eq!(read::<Request>(&buf[..]).unwrap(), r);
+        for bad in ["", "{\"Run\":\"sh\"}\n", "\"Status\"", "[]\n"] {
+            assert!(read::<Request>(bad.as_bytes()).is_err(), "{bad}");
+        }
+    }
+}

@@ -1,0 +1,263 @@
+//! Bir sitenin acilip acilmadigini gercek TLS baglantisiyla dener; engelli DNS'e karsi sifreli DNS ile IP bulur.
+use crate::dns;
+use rustls::{pki_types::ServerName, ClientConfig, ClientConnection, RootCertStore, StreamOwned};
+use std::io::{Read, Write};
+use std::net::{IpAddr, SocketAddr, TcpStream, ToSocketAddrs, UdpSocket};
+use std::sync::{Arc, OnceLock};
+use std::thread;
+use std::time::Duration;
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Site {
+    Open,
+    /// Yanlis IP veriliyor ya da ad bulunamiyor; dogru IP ile acilir
+    Dns,
+    /// Baglanti kuruluyor ya da kurulamiyor, site acilmiyor
+    Blocked,
+}
+
+/// Kucuk ClientHello tek pakete sigar; tarayicilarinki (kuantum anahtari yuzunden) iki pakete tasar.
+/// Ikisi DPI'da ve stratejilerde farkli davranir, o yuzden ikisi de denenir.
+#[derive(Clone, Copy)]
+enum Hello {
+    Small,
+    Browser,
+}
+
+fn tls(hello: Hello) -> Arc<ClientConfig> {
+    static CONFIGS: [OnceLock<Arc<ClientConfig>>; 2] = [const { OnceLock::new() }; 2];
+    CONFIGS[hello as usize]
+        .get_or_init(|| {
+            let roots = RootCertStore { roots: webpki_roots::TLS_SERVER_ROOTS.to_vec() };
+            // ring'de kuantum anahtari yok; tarayici boyutunu ALPN ile dolduruyoruz (Hello::Browser)
+            #[allow(deprecated)]
+            let provider = Arc::new(rustls::crypto::ring::default_provider());
+            let mut c = ClientConfig::builder_with_provider(provider)
+                .with_safe_default_protocol_versions()
+                .expect("ring")
+                .with_root_certificates(roots)
+                .with_no_client_auth();
+            c.resumption = rustls::client::Resumption::disabled(); // her deneme bastan, ad acikta
+            c.alpn_protocols = vec![b"http/1.1".to_vec()];
+            if let Hello::Browser = hello {
+                c.alpn_protocols.extend((0..7).map(|i| vec![b'a' + i; 200]));
+            }
+            Arc::new(c)
+        })
+        .clone()
+}
+
+pub type Tls = StreamOwned<ClientConnection, TcpStream>;
+
+/// `ip`:443'e baglanir; sertifika ilk yazmada `host` icin dogrulanir.
+pub fn connect(ip: IpAddr, host: &str, timeout: Duration) -> Option<Tls> {
+    open_tls(ip, host, Hello::Small, timeout, None)
+}
+
+fn open_tls(ip: IpAddr, host: &str, hello: Hello, timeout: Duration, proxy: Option<u16>) -> Option<Tls> {
+    let tcp = match proxy {
+        Some(port) => socks(port, ip, timeout)?,
+        None => TcpStream::connect_timeout(&SocketAddr::new(ip, 443), timeout).ok()?,
+    };
+    tcp.set_read_timeout(Some(timeout)).ok()?;
+    tcp.set_write_timeout(Some(timeout)).ok()?;
+    tcp.set_nodelay(true).ok()?;
+    let name = ServerName::try_from(host.to_owned()).ok()?;
+    Some(StreamOwned::new(ClientConnection::new(tls(hello), name).ok()?, tcp))
+}
+
+/// Istegi yollar, en cok `max` bayt okur.
+fn request(ip: IpAddr, host: &str, path: &str, hello: Hello, timeout: Duration, max: u64, proxy: Option<u16>) -> Option<Vec<u8>> {
+    let mut s = open_tls(ip, host, hello, timeout, proxy)?;
+    write!(s, "GET {path} HTTP/1.1\r\nHost: {host}\r\nUser-Agent: Mozilla/5.0\r\nAccept: */*\r\nConnection: close\r\n\r\n").ok()?;
+    let mut out = vec![];
+    // Sunucu TLS'i duzgun kapatmayabilir: okunan yeterlidir
+    let _ = s.take(max).read_to_end(&mut out);
+    out.starts_with(b"HTTP/").then_some(out)
+}
+
+/// 127.0.0.1:`port` SOCKS5 kapisindan `ip`:443
+fn socks(port: u16, ip: IpAddr, timeout: Duration) -> Option<TcpStream> {
+    let mut s = TcpStream::connect_timeout(&SocketAddr::from(([127, 0, 0, 1], port)), timeout).ok()?;
+    s.set_read_timeout(Some(timeout)).ok()?;
+    s.write_all(&[5, 1, 0]).ok()?;
+    let mut hi = [0; 2];
+    s.read_exact(&mut hi).ok()?;
+    let mut ask = vec![5, 1, 0];
+    match ip {
+        IpAddr::V4(ip) => ask.extend([&[1][..], &ip.octets()].concat()),
+        IpAddr::V6(ip) => ask.extend([&[4][..], &ip.octets()].concat()),
+    }
+    ask.extend(443u16.to_be_bytes());
+    s.write_all(&ask).ok()?;
+    let mut reply = [0; 4];
+    s.read_exact(&mut reply).ok()?;
+    let mut bound = vec![0; if reply[3] == 4 { 18 } else { 6 }];
+    s.read_exact(&mut bound).ok()?;
+    (hi == [5, 0] && reply[1] == 0).then_some(s)
+}
+
+fn opens(ip: IpAddr, host: &str, timeout: Duration, proxy: Option<u16>) -> bool {
+    thread::scope(|s| {
+        let small = s.spawn(|| request(ip, host, "/", Hello::Small, timeout, 16, proxy).is_some());
+        request(ip, host, "/", Hello::Browser, timeout, 16, proxy).is_some() && small.join().unwrap_or(false)
+    })
+}
+
+/// Yanitin govdesi; yalniz 200'de.
+pub fn get(ip: IpAddr, host: &str, path: &str) -> Option<Vec<u8>> {
+    body(&request(ip, host, path, Hello::Small, Duration::from_secs(4), 256 << 10, None)?)
+}
+
+fn body(response: &[u8]) -> Option<Vec<u8>> {
+    let end = response.windows(4).position(|w| w == b"\r\n\r\n")?;
+    let head = String::from_utf8_lossy(&response[..end]).to_lowercase();
+    if head.split(' ').nth(1) != Some("200") {
+        return None;
+    }
+    let mut rest = &response[end + 4..];
+    if !head.contains("transfer-encoding: chunked") {
+        return Some(rest.to_vec());
+    }
+    let mut out = vec![];
+    loop {
+        let line = rest.windows(2).position(|w| w == b"\r\n")?;
+        let size = usize::from_str_radix(std::str::from_utf8(&rest[..line]).ok()?.split(';').next()?.trim(), 16).ok()?;
+        if size == 0 {
+            return Some(out);
+        }
+        out.extend(rest.get(line + 2..)?.get(..size)?);
+        rest = rest.get(line + 2 + size + 2..)?;
+    }
+}
+
+/// Site listesindeki adreslerin (ve `www.` hallerinin) IP'leri.
+pub fn resolve_all(domains: &[String], extra: &[&str]) -> Vec<IpAddr> {
+    let listed = |h: &str| domains.iter().any(|d| h == d || h.strip_suffix(d.as_str()).is_some_and(|p| p.ends_with('.')));
+    let mut hosts: Vec<String> = domains.iter().flat_map(|d| [d.clone(), format!("www.{d}")]).collect();
+    hosts.extend(extra.iter().filter(|h| listed(h)).map(|h| h.to_string()));
+    let mut ips: Vec<IpAddr> = vec![];
+    for group in hosts.chunks(24) {
+        thread::scope(|s| {
+            let jobs: Vec<_> = group.iter().map(|h| s.spawn(|| dns::resolve(h))).collect();
+            ips.extend(jobs.into_iter().filter_map(|j| j.join().ok()).flatten());
+        });
+    }
+    ips.sort();
+    ips.dedup();
+    ips
+}
+
+fn resolve_system(host: &str) -> Vec<IpAddr> {
+    (host, 443).to_socket_addrs().map(|a| a.map(|a| a.ip()).collect()).unwrap_or_default()
+}
+
+/// Bu bilgisayarin IPv6 interneti var mi (paket gonderilmez, yalniz yol aranir)
+pub fn has_ipv6() -> bool {
+    UdpSocket::bind("[::]:0").and_then(|s| s.connect("[2606:4700:4700::1111]:443")).is_ok()
+}
+
+/// Bagli olunan agin izi: baska aga gecince degisir. None: ag yok.
+pub fn network() -> Option<String> {
+    let local = |bind: &str, to: &str| UdpSocket::bind(bind).and_then(|s| s.connect(to).and_then(|_| s.local_addr())).ok().map(|a| a.ip());
+    let v4 = local("0.0.0.0:0", "1.1.1.1:443");
+    // IPv6 adresinin sonu gizlilik icin surekli degisir: yalniz agin payi
+    let v6 = local("[::]:0", "[2606:4700:4700::1111]:443").and_then(|ip| match ip {
+        IpAddr::V6(ip) => Some(format!("{:x?}", &ip.segments()[..4])),
+        IpAddr::V4(_) => None,
+    });
+    (v4.is_some() || v6.is_some()).then(|| format!("{v4:?} {v6:?}"))
+}
+
+/// Tarayicinin kullanacagi adresler: ilk IPv4 ve varsa ilk IPv6. Tarayici ikisini de deneyebilir, ikisi de acilmali.
+pub fn used_by_browser(ips: &[IpAddr]) -> Vec<IpAddr> {
+    let v6 = has_ipv6();
+    ips.iter().find(|ip| ip.is_ipv4()).into_iter().chain(ips.iter().find(|ip| ip.is_ipv6() && v6)).copied().collect()
+}
+
+fn all_open(ips: &[IpAddr], host: &str, timeout: Duration, proxy: Option<u16>) -> bool {
+    let ips = used_by_browser(ips);
+    !ips.is_empty()
+        && thread::scope(|s| {
+            let jobs: Vec<_> = ips.iter().map(|ip| s.spawn(move || opens(*ip, host, timeout, proxy))).collect();
+            jobs.into_iter().all(|j| j.join().unwrap_or(false))
+        })
+}
+
+/// Kullanicinin tarayicisinin gorecegi sonuc.
+/// `proxy`: macOS'ta calisan motorun kapisi. `dns`: adlari o kapi sifreli DNS ile cozuyor.
+pub fn check(host: &str, timeout: Duration, proxy: Option<u16>, dns: bool) -> Site {
+    let used = if proxy.is_some() && dns { dns::resolve(host) } else { resolve_system(host) };
+    if all_open(&used, host, timeout, proxy) {
+        return Site::Open;
+    }
+    let right = dns::resolve(host);
+    if right.is_empty() || used.iter().any(|ip| is_one_of(*ip, &right)) {
+        return Site::Blocked;
+    }
+    if all_open(&right, host, timeout, proxy) {
+        Site::Dns
+    } else {
+        Site::Blocked
+    }
+}
+
+/// Buyuk siteler her sorguda baska IP verir: ayni /16'daki (IPv6'da /32'deki) adres dogru sayilir.
+fn is_one_of(ip: IpAddr, right: &[IpAddr]) -> bool {
+    right.iter().any(|r| match (ip, r) {
+        (IpAddr::V4(a), IpAddr::V4(b)) => a.octets()[..2] == b.octets()[..2],
+        (IpAddr::V6(a), IpAddr::V6(b)) => a.octets()[..4] == b.octets()[..4],
+        _ => false,
+    })
+}
+
+/// TCP kurulabiliyor mu: kurulamiyorsa IP engeli vardir, paket yontemleri bunu asamaz.
+pub fn reachable(ip: IpAddr, timeout: Duration) -> bool {
+    TcpStream::connect_timeout(&SocketAddr::new(ip, 443), timeout).is_ok()
+}
+
+/// Engeli asma yontemini dener: DNS'e takilmamak icin dogrudan dogru IP'ye.
+pub fn check_at(host: &str, ips: &[IpAddr], timeout: Duration, proxy: Option<u16>) -> bool {
+    all_open(ips, host, timeout, proxy)
+}
+
+/// Engellenmeyen iki adresle internet var mi
+pub fn online() -> bool {
+    let up = |ip: [u8; 4], h: &str| request(ip.into(), h, "/", Hello::Small, Duration::from_secs(5), 16, None).is_some();
+    up([1, 1, 1, 1], "one.one.one.one") || up([8, 8, 8, 8], "dns.google")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn rotating_addresses_are_not_a_dns_block() {
+        let right = [IpAddr::from([162, 159, 128, 233])];
+        assert!(is_one_of([162, 159, 137, 232].into(), &right));
+        assert!(!is_one_of([195, 175, 254, 2].into(), &right));
+    }
+
+    #[test]
+    fn reads_plain_and_chunked_bodies() {
+        assert_eq!(body(b"HTTP/1.1 200 OK\r\nA: b\r\n\r\nabc").unwrap(), b"abc");
+        assert_eq!(body(b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n3\r\nabc\r\n2;x\r\nde\r\n0\r\n\r\n").unwrap(), b"abcde");
+        assert!(body(b"HTTP/1.1 404 X\r\n\r\nabc").is_none());
+        assert!(body(b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\nff\r\nab").is_none());
+    }
+
+    /// Gercek internete cikar: `cargo test -p unhush-core live -- --ignored --nocapture`
+    #[test]
+    #[ignore]
+    fn live() {
+        assert!(online());
+        for h in ["discord.com", "www.roblox.com", "cdn.discordapp.com", "example.com"] {
+            let ips = dns::resolve(h);
+            println!("{h}: {ips:?} {:?}", check(h, Duration::from_secs(5), None, false));
+            assert!(!ips.is_empty());
+        }
+        println!("saglayici: {:?}, ipv6: {}", crate::isp::current(), has_ipv6());
+        println!("yanlis sertifika: {}", check_at("discord.com", &[[8, 8, 8, 8].into()], Duration::from_secs(5), None));
+        println!("{} ip", resolve_all(&["discord.com".into(), "roblox.com".into()], &["apis.roblox.com"]).len());
+    }
+}
