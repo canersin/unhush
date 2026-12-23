@@ -4,7 +4,7 @@ Unhush is licensed under the GPL-3.0-only. It ships or builds on:
 
 | Part | Used for | License |
 |---|---|---|
-| [zapret2](https://github.com/bol-van/zapret2) v1.0.9 (`nfqws2`, `winws2`, Lua scripts) | engine on Linux, Windows and rooted Android | MIT |
+| [zapret2](https://github.com/bol-van/zapret2) v1.0.9 (`nfqws2`, `dvtws2`, `winws2`, Lua scripts) | engine on Linux, routers, FreeBSD, Windows and rooted Android | MIT |
 | [zapret](https://github.com/bol-van/zapret) v72.13 (`tpws`) | engine on macOS | MIT |
 | [ByeDPI](https://github.com/hufrea/byedpi) v0.17.3 (`ciadpi`) | engine on Android without root | MIT |
 | [hev-socks5-tunnel](https://github.com/heiher/hev-socks5-tunnel), with hev-task-system, hev-socks5-core, lwIP and libyaml | VPN tunnel on Android | MIT, BSD-3-Clause |

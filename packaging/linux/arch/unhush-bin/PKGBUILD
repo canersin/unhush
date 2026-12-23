@@ -1,0 +1,30 @@
+# Maintainer: canersin <139127503+canersin@users.noreply.github.com>
+pkgname=unhush-bin
+pkgver=0.1.0
+pkgrel=1
+pkgdesc='Opens blocked sites with one button (ready-made binary)'
+arch=(x86_64 aarch64)
+url='https://github.com/canersin/unhush'
+license=(GPL-3.0-only MIT)
+depends=(gcc-libs glibc nftables)
+optdepends=('polkit: install the service from the app'
+            'libglvnd: desktop app' 'libxkbcommon: desktop app' 'libxkbcommon-x11: desktop app on X11'
+            'wayland: desktop app on Wayland' 'libxcursor: desktop app on X11' 'libxi: desktop app on X11')
+provides=(unhush)
+conflicts=(unhush)
+backup=(etc/xdg/autostart/unhush-tray.desktop)
+install=unhush.install
+options=(!strip !debug)
+source_x86_64=("$url/releases/download/v$pkgver/unhush_${pkgver}_amd64.deb")
+source_aarch64=("$url/releases/download/v$pkgver/unhush_${pkgver}_arm64.deb")
+# aur.sh fills these in from the release's SHA256SUMS
+sha256sums_x86_64=('SKIP')
+sha256sums_aarch64=('SKIP')
+
+package() {
+    tar xf data.tar.xz -C "$pkgdir"
+    install -d "$pkgdir/usr/share/licenses/$pkgname"
+    mv "$pkgdir/usr/share/doc/unhush/copyright" "$pkgdir/usr/share/licenses/$pkgname/LICENSE"
+    mv "$pkgdir/usr/share/doc/unhush/THIRD-PARTY.md" "$pkgdir/usr/share/licenses/$pkgname/"
+    rm -r "$pkgdir/usr/share/doc"
+}

@@ -1,72 +1,327 @@
-<img src="desktop/assets/icon.svg" width="72" alt="">
+<img src="desktop/assets/icon.svg" width="84" alt="">
 
 # Unhush
 
-İnternet sağlayıcının engellediği siteleri açar. Tek düğme; terminal, hesap ya da VPN sunucusu gerekmez.
+[English](README.md) | **Türkçe**
 
-[English](README.md)
+İnternet sağlayıcının engellediği siteleri açar. Tek düğme; hesap yok, VPN sunucusu yok.
 
-Birçok sağlayıcı, bağlantının ilk paketindeki site adını okuyarak engel koyar. Unhush o paketi filtrenin okuyamayacağı biçime sokar; trafiğin yine doğrudan siteye gider. Her sağlayıcı farklı olduğu için Unhush birçok yöntemi senin hattında dener ve işe yarayanı kullanır. Alttaki motor [zapret2](https://github.com/bol-van/zapret2)'dir.
+Sağlayıcıların çoğu, bağlantının ilk paketindeki site adını okuyarak engeller. Unhush o paketi filtrenin okuyamayacağı hale getirir; trafiğin yine doğrudan siteye, tam hızda gider. Her sağlayıcı farklı olduğu için Unhush kendi hattında birçok yöntemi dener ve çalışanı kullanır.
 
-## Neler yapar
+Linux, Windows, macOS, Android, OpenWrt ve Entware modemler ile FreeBSD'de çalışır. Alttaki motor [zapret2](https://github.com/bol-van/zapret2).
 
-- **Sana uygun yöntemi bulur.** Seçtiğin sitelerle dener, kazananı üç kez doğrular.
-- **Uyum sağlar.** Yeni bir ağda siteler açılmazsa kendisi yeniden arar ve sonucu o sağlayıcı için hatırlar.
-- **Şifreli DNS** kullanır; sağlayıcı yanlış adres veremez.
-- Sen istemedikçe **yalnızca listendeki sitelere** dokunur.
-- **Arkasını toplar.** Durunca, hatta çökünce bile ağ ayarlarını geri alır. Yeni bir ayar interneti keserse 15 saniye içinde eskisine döner.
-- Bize senin hakkında veri göndermez. Bkz. [Gizlilik](#gizlilik).
+![Unhush'ı açma ve sayfalar arasında gezinme](docs/screenshots/demo.gif)
 
-Sitenin IP adresi tamamen kapalıysa bir şey yapamaz; onu ancak VPN aşar ve Unhush bunu sana söyler. IP adresini gizlemez, seni anonim yapmaz.
+- [Özellikler](#özellikler)
+- [Ekran görüntüleri](#ekran-görüntüleri)
+- [Hangi dosyayı indireyim?](#hangi-dosyayı-indireyim)
+- [Kurulum](#kurulum)
+- [İlk açılış](#ilk-açılış)
+- [Terminalde](#terminalde)
+- [Ayarlar](#ayarlar)
+- [Nasıl çalışır](#nasıl-çalışır)
+- [Yapamadıkları](#yapamadıkları)
+- [Dosyalar ve klasörler](#dosyalar-ve-klasörler)
+- [Sorun çözme](#sorun-çözme)
+- [Sorun bildirme](#sorun-bildirme)
+- [Gizlilik](#gizlilik)
+- [Kaldırma](#kaldırma)
+- [Kaynaktan derleme](#kaynaktan-derleme)
+- [Lisans](#lisans)
+
+## Özellikler
+
+- **Sana uygun olanı bulur.** Yöntemleri seçtiğin sitelerle dener, kazananı üç kez sınar.
+- **Uyum sağlar.** Yeni bir ağda siteler açılmazsa kendiliğinden yeniden arar ve sonucu o sağlayıcı için hatırlar.
+- **Şifreli DNS**, sağlayıcı yanlış adres veremesin diye.
+- **Whitelist ya da blacklist.** Başta yalnız listendeki sitelere dokunur. Discord, Roblox, YouTube, Instagram, X, Reddit, Wikipedia ve başkaları için hazır gruplar var.
+- **Discord sesli sohbet**: Linux, Windows, FreeBSD ve root'lu Android'de.
+- **Arkasını toplar.** Durunca, hatta çökünce bile ağ ayarları eski haline döner. Yeni ayar interneti keserse 15 saniye içinde öncekine geçer.
+- **Üç kullanım yolu:** masaüstü uygulaması, kısayollu ve fareli tam ekran terminal arayüzü, betiklere uygun komut satırı. Üçü aynı ayarları kullanır.
+- **24 renk teması**, ya da duvar kâğıdının veya sistemin rengi. Türkçe ve İngilizce.
+- **Hafif.** Arka planda küçük bir Rust servisi var, içinde tarayıcı yok.
+
+## Ekran görüntüleri
+
+| | |
+|---|---|
+| ![Ana sayfa](docs/screenshots/home.png) | ![Yöntemler](docs/screenshots/methods.png) |
+| ![Siteler](docs/screenshots/sites.png) | ![Temalar](docs/screenshots/appearance.png) |
+
+`unhush tui`:
+
+![Terminal arayüzü](docs/screenshots/tui.png)
+
+## Hangi dosyayı indireyim?
+
+Hepsi [sürümler sayfasında](https://github.com/canersin/unhush/releases/latest).
+
+| Sistem | Dosya |
+|---|---|
+| Windows 10/11, 64 bit | `unhush-setup.exe` |
+| macOS 11+ | `unhush-macos.dmg` |
+| Android 8+ | `unhush-android.apk` |
+| Debian, Ubuntu, Mint, Pop!_OS | `unhush_<sürüm>_amd64.deb` ya da `_arm64.deb` |
+| Fedora, openSUSE, Nobara | `unhush-<sürüm>-1.x86_64.rpm` ya da `.aarch64.rpm` |
+| Arch ve türevleri | AUR: `unhush-bin` ya da `unhush-git` |
+| NixOS | bu depodaki flake |
+| Alpine, Gentoo, Void | [`packaging/linux`](packaging/linux) içindeki tarifler |
+| Diğer Linux'lar, sunucular | `unhush-linux-<mimari>.tar.gz` |
+| OpenWrt, Keenetic, Asus ve Entware'li diğer modemler | `unhush-router-<mimari>.tar.gz` |
+| FreeBSD 14 ve 15 | `unhush-freebsd-x86_64.tar.gz` |
+
+Aynı sayfadaki `SHA256SUMS.txt` ile indirdiğini denetleyebilirsin: `sha256sum -c SHA256SUMS.txt --ignore-missing`.
+
+Şimdiye kadar denenenler:
+
+| | Denendi | Henüz denenmedi |
+|---|---|---|
+| Linux | systemd, OpenRC, runit, s6, dinit ve sysvinit; nftables ve iptables | Nix ile derleme |
+| Android | root ile, engelli bir hatta | VPN modu, engelli bir hatta |
+| OpenWrt | 25.12, x86, sanal makinede | gerçek modemler, ARM |
+| Entware | x86 sürümü, kendi iptables'ıyla | gerçek Keenetic ve Asus modemler |
+| FreeBSD | 15.2, x86, sanal makinede | 14, başka cihazlara ağ geçidi olarak |
+
+Gerçek cihazlardan gelen sonuçlar çok işe yarar, bkz. [Sorun bildirme](#sorun-bildirme).
 
 ## Kurulum
 
-| Sistem | Dosya | Not |
-|---|---|---|
-| Windows 10/11, x64 | `unhush-setup.exe` | Henüz imzalı değil, SmartScreen uyarabilir |
-| macOS 11+ | `unhush-macos.dmg` | İlk açılışta Sistem Ayarları > Gizlilik ve Güvenlik'ten izin ver |
-| Debian, Ubuntu, Mint | `unhush_*.deb` | |
-| Fedora, openSUSE | `unhush-*.rpm` | |
-| Öteki Linux'lar | `unhush-linux-*.tar.gz` | `sudo ./install.sh` |
-| Android 8+ | `unhush-android.apk` | Root gerekmez; root modu isteğe bağlı |
+### Windows
 
-Linux'ta ilk açılışta uygulama arka plan servisini kurmak için izin ister (ya da `unhush setup` çalıştır). **Gelişmiş > Sistem kontrolü** neyin eksik olduğunu gösterir. `unhush setup --remove` her şeyi geri alır.
+`unhush-setup.exe`'yi çalıştır. Henüz kod imzası yok, SmartScreen uyarabilir: **Ek bilgi > Yine de çalıştır**. Bazı antivirüsler, motorun paketleri görmesini sağlayan WinDivert sürücüsünü işaretleyebilir.
 
-systemd, OpenRC, runit, s6, dinit ve sysvinit; nftables ya da iptables ile çalışır. Hazır masaüstü uygulaması glibc 2.35 ya da yenisini ister (Ubuntu 22.04, Debian 12); servis ve komut satırı aracı musl dahil her dağıtımda çalışır. Arch, Alpine, Void ve Gentoo için paket tarifleri `packaging/linux` içinde. Salt okunur sistemler ve NixOS henüz desteklenmiyor.
+### macOS
 
-Android'de iki mod var. Normal mod Android'in yerel VPN özelliğini kullanır; root istemez, hiçbir VPN sunucusuna bağlanmaz. Root modu Linux'takiyle aynı motoru kullanır ve VPN yerini boş bırakır.
+`.dmg`'yi aç, Unhush'ı Uygulamalar'a sürükle. İlk açılışta **Sistem Ayarları > Gizlilik ve Güvenlik**'ten izin ver. Burada motor yerel bir vekil sunucudur; yalnız sistemin vekil ayarına uyan programlarda çalışır, Discord sesini açamaz.
 
-macOS'ta motor yerel bir proxy'dir: yalnızca sistemin proxy ayarına uyan uygulamalar kapsanır, Discord sesi kapsanmaz.
+### Android
 
-## Sunucular ve betikler
+`.apk`'yı kur. İki modu var:
+
+- **Root'suz** mod Android'in yerel VPN yerini kullanır. Hiçbir VPN sunucusuna bir şey gitmez; "VPN" kendi telefonunda biter.
+- **Root'lu** mod Linux'takiyle aynı motoru kullanır ve VPN yerini boş bırakır. Unhush bunu ancak root izni verilince sunar.
+
+### Debian, Ubuntu, Linux Mint, Pop!_OS
 
 ```sh
-sudo ./install.sh --cli
-unhush tui               # hepsi tek ekranda, ok tuşlarıyla
-unhush find              # uygun yöntemi bulur ve açar
+sudo apt install ./unhush_<sürüm>_amd64.deb
+```
+
+### Fedora, openSUSE, Nobara
+
+```sh
+sudo dnf install ./unhush-<sürüm>-1.x86_64.rpm
+```
+
+openSUSE'de: `sudo zypper install --allow-unsigned-rpm ./unhush-<sürüm>-1.x86_64.rpm`.
+
+### Arch Linux ve türevleri (AUR)
+
+```sh
+yay -S unhush-bin    # hazır derlenmiş
+yay -S unhush-git    # son kaynaktan derlenir
+```
+
+### NixOS
+
+Flake'i ekle, servisi aç. `users` içindekiler root olmadan kullanabilir; her birinin sabit bir `uid`'si olmalı.
+
+```nix
+{
+  inputs.unhush.url = "github:canersin/unhush";
+
+  outputs = { nixpkgs, unhush, ... }: {
+    nixosConfigurations.makinem = nixpkgs.lib.nixosSystem {
+      modules = [
+        unhush.nixosModules.default
+        { services.unhush = { enable = true; users = [ "ben" ]; }; }
+      ];
+    };
+  };
+}
+```
+
+### Alpine, Gentoo, Void
+
+Dağıtımının tarifini `packaging/linux`'tan kendi overlay'ine ya da `void-packages` ağacına kopyala, her zamanki gibi derle (`abuild -r`, `emerge`, `./xbps-src pkg unhush`).
+
+### Diğer Linux'lar ve sunucular
+
+```sh
+tar xzf unhush-linux-x86_64.tar.gz
+cd unhush-linux-x86_64
+sudo ./install.sh          # masaüstü uygulaması olmadan: sudo ./install.sh --cli
+```
+
+Kurulum systemd, OpenRC, runit, s6, dinit ve sysvinit ile, nftables ya da iptables üzerinde çalışır. Masaüstü uygulaması glibc 2.35 ve üstünü ister (Ubuntu 22.04, Debian 12). Servis ve komut satırı musl'lı dağıtımlar dahil her yerde çalışır.
+
+Flatpak, Snap ve AppImage yok: Unhush root yetkili bir servis ve güvenlik duvarı kuralları ister, bu biçimler bunu sağlayamaz.
+
+### OpenWrt
+
+Modeme kurunca evdeki bütün cihazlar yararlanır: telefonlar, televizyonlar, konsollar. İşlemcine uygun dosyayı seç (`uname -m` gösterir: `aarch64` için `arm64`, `armv7l` için `armv7`). Yaklaşık 5 MB boş yer ister. MIPS modemler henüz desteklenmiyor.
+
+```sh
+scp -O unhush-router-arm64.tar.gz root@192.168.1.1:/tmp/
+ssh root@192.168.1.1
+cd /tmp && tar xzf unhush-router-arm64.tar.gz && cd unhush-router-arm64
+sh ./install.sh
+unhush find              # çalışanı bulur ve açar
+unhush set boot on       # modemle birlikte başlar
+```
+
+Kurulum, gereken tek çekirdek modülünü (`kmod-nft-queue`) kendisi ekler. Bilmen gerekenler:
+
+- Siteler modemde açılıp cihazlarında açılmıyorsa **flow offloading**'i kapat (Network > Firewall). Açıksa `unhush doctor` söyler.
+- Şifreli DNS, DNS sunucusu olarak modemi kullanan cihazlarda geçerlidir; varsayılan da budur.
+- Modemin yazılımını güncellersen ayarların kalır ama program silinir. Kurulumu bir kez daha çalıştır.
+
+### Entware (Keenetic, Asus ve diğerleri)
+
+USB bellekte Entware kurulu olmalı. Keenetic'te ayrıca **Netfilter altsistemi çekirdek modülleri** bileşenini kur. Adımlar OpenWrt'dekiyle aynı. Program bellekteki `/opt/unhush` klasöründe durur ve Entware ile başlar. Modem güvenlik duvarını yeniden yazarsa Unhush kendi kurallarını 20 saniye içinde geri koyar.
+
+### FreeBSD
+
+```sh
+tar xzf unhush-freebsd-x86_64.tar.gz
+cd unhush-freebsd-x86_64
+sudo sh ./install.sh
+unhush tui
+```
+
+Gerekince `ipfw` ve `ipdivert`'i yükler, yalnız 27 numaralı kural kümesini kullanır. `ipfw` önceden yüklü değilse varsayılanı "izin ver" olacak biçimde yüklenir; başka bir şey değişmez. Şifreli DNS açıkken `/etc/resolv.conf` yerel çözücüyü gösterir. Bu sürüm bilgisayarın kendisi içindir; `pf` ile birlikte ağ geçidi olarak (pfSense, OPNsense) desteklenmez.
+
+## İlk açılış
+
+1. Unhush'ı aç. Linux'ta arka plan servisini kurmak için bir kez izin ister (ya da `unhush setup`).
+2. **Siteler**'den sitelerini seç. Discord ve Roblox zaten var.
+3. **Bana uygun ayarı bul**'a bas. Bir iki dakika sürer, bitince kendisi açılır.
+4. Hiçbiri olmazsa **Derin ara**'yı dene; çok daha fazla yöntem dener.
+
+Bir sitede hâlâ engel sayfası çıkıyorsa tarayıcını yeniden aç: yanlış adresi bir süre hatırlar.
+
+## Terminalde
+
+`unhush tui` her şeyi tek ekranda gösterir. Ok tuşlarını, fareyi ya da şunları kullan:
+
+| Tuş | | Tuş | |
+|---|---|---|---|
+| `p` | aç ya da kapat | `m` | whitelist ya da blacklist |
+| `f` / `d` | ara / derin ara | `t` / `T` | sonraki / önceki tema |
+| `r` | siteleri dene | `l` | dil |
+| `a` | site ekle | `g` | sorun bildir |
+| `x`, `Del` | siteyi çıkar | `1`-`4`, `Tab` | panel değiştir |
+| `Enter` | seç | `?` / `q` | yardım / çık |
+
+Betikler için aynıları:
+
+```sh
+unhush find              # çalışanı bulur ve açar
+unhush on                # ya da: off
 unhush add youtube example.com
-unhush set boot on       # makineyle birlikte başlar
+unhush mode except       # listedekiler hariç hepsi
+unhush test              # yalnız bütün siteler açılırsa 0 ile çıkar
 unhush status --json
+unhush doctor            # ne eksik, ne çakışabilir
 unhush help
 ```
 
-`unhush test` yalnızca bütün siteler açılıyorsa 0 ile çıkar.
+## Ayarlar
+
+| Ayar | `unhush set` | Varsayılan | |
+|---|---|---|---|
+| Bilgisayar açılınca başlat | `boot on` | kapalı | en son çalışan ayarı kullanır |
+| Ağ değişince uyum sağla | `adapt off` | açık | yeni ağda siteler açılmazsa yeniden arar |
+| Şifreli DNS | `dns off` | açık | HTTPS ile Cloudflare'e, olmazsa Google'a sorar |
+| Discord sesli sohbet | `voice off` | açık | |
+| TCP ve UDP portları | `tcp-ports 80,443` | `443`, `50000-50100` | |
+| Bekleme süresi | `timeout 10` | 5 sn | yavaş hatlarda artır |
+| Animasyonlar | uygulamada, **Görünüm** | açık | |
+
+## Nasıl çalışır
+
+Unhush iki parçadır.
+
+**Servis** root olarak çalışır ve işi yapar. Güvenlik duvarı, seçilen portlardaki her bağlantının yalnız ilk paketlerini ona verir; motor onları değiştirir, gerisi normal akar. Hız kaybı bu yüzden olmaz. Servis yalnız izin verdiğin kullanıcılardan belirli komutları kabul eder, gelen hiçbir metni çalıştırmaz.
+
+**Uygulama, terminal arayüzü ve komut satırı** senin kullanıcınla çalışır ve servisle yerel bir soketten konuşur. Onları kapatmak hiçbir şeyi durdurmaz.
+
+| Sistem | Motor | Paketleri nasıl görür |
+|---|---|---|
+| Linux, modemler, root'lu Android | `nfqws2` | nftables ya da iptables, NFQUEUE |
+| Windows | `winws2` | WinDivert |
+| FreeBSD | `dvtws2` | ipfw divert |
+| macOS | `tpws` | yerel vekil sunucu |
+| Root'suz Android | ByeDPI | yerel VPN |
+
+Küçük ikinci bir süreç servisi izler. Servis öldürülürse güvenlik duvarı kurallarını siler ve DNS'i geri alır.
+
+## Yapamadıkları
+
+- Bir sitenin IP adresi engelliyse bu tür hiçbir araç açamaz. Yalnız VPN açar; durum buysa Unhush söyler.
+- IP adresini gizlemez, seni anonim yapmaz.
+- Açık bir VPN ile çakışır. İkisinden birini kapat.
+- Silverblue ve SteamOS gibi salt okunur sistemler henüz desteklenmiyor.
+
+## Dosyalar ve klasörler
+
+| | Linux | Windows | macOS |
+|---|---|---|---|
+| Senin ayarların | `~/.config/unhush` | `%APPDATA%\unhush` | `~/Library/Application Support/unhush` |
+| Servisin hatırladıkları | `/var/lib/unhush` | `%ProgramData%\unhush` | aynı klasör |
+
+İkincisi OpenWrt'de `/etc/unhush`, Entware'de `/opt/etc/unhush`, FreeBSD'de `/var/db/unhush` içindedir.
+
+## Sorun çözme
+
+`unhush doctor` ile ya da uygulamada **Gelişmiş > Sistem kontrolü** ile başla.
+
+- **Hiçbir şey açılmıyor:** aramayı, sonra derin aramayı çalıştır. Sağlayıcı filtresini değiştirince eski yöntem işe yaramaz olabilir.
+- **Yalnız bir tarayıcıda açılıyor:** öteki kendi DNS'ini kullanıyor ya da eski adresi hatırlıyor olabilir. Yeniden başlat.
+- **Blacklist modunda bir site bozuldu:** o siteyi listeye ekle ya da whitelist moduna dön.
+- **Discord açılıyor, ses gelmiyor:** Discord sesli sohbetin açık olduğuna bak. macOS ve root'suz Android bunu yapamaz.
+- **Başka bir zapret, GoodbyeDPI ya da VPN çalışıyor:** Unhush bulup söyler. Aynı anda birini kullan.
+- **Fedora'da servis başlamıyor:** `ausearch -m avc -c unhush-service`, SELinux'un durdurup durdurmadığını gösterir.
 
 ## Sorun bildirme
 
 **Gelişmiş > Sorun bildir**'i kullan, `unhush tui` içinde `g`'ye bas ya da `unhush report --github` çalıştır. Raporla dolu bir GitHub sayfası açılır; önce okursun, sen göndermeden hiçbir şey gitmez. Raporda IP adresin, site listen ve kullanıcı adın yoktur.
 
+Sende çalıştıysa onu da yaz: sağlayıcın, cihazın ve bulduğu yöntem işe yarar.
+
 ## Gizlilik
 
-Unhush şu servislerle, yalnızca kendi işi için konuşur:
+Kullanım verisi toplanmaz, hesap yoktur. Unhush şu servislerle, yalnızca kendi işi için konuşur:
 
 - Şifreli DNS ve internet kontrolü için Cloudflare (1.1.1.1), olmazsa Google (8.8.8.8)
 - Dış IP adresini öğrenmek için Cloudflare; ilk üç bölümünden sağlayıcı adını bulmak için Team Cymru'nun açık DNS kayıtları
+- Yeni sürüm var mı diye GitHub (yalnız masaüstü uygulaması)
 - Açılıp açılmadığını görmek için listendeki siteler
 
 "Ağ değişince uyum sağla" kapalıyken sağlayıcı yalnızca `unhush doctor` çalıştırınca sorulur.
 
-## Derleme
+## Kaldırma
+
+| | |
+|---|---|
+| Windows | **Ayarlar > Uygulamalar** |
+| macOS | `/Applications/Unhush.app/Contents/MacOS/unhush-service uninstall` çalıştır, sonra Uygulamalar'dan sil |
+| Debian, Fedora, Arch | paket yöneticin; servisi de kaldırır |
+| `install.sh`, modemler, FreeBSD | `sudo ./install.sh --remove` |
+
+Kendi ayarların yukarıdaki klasörde kalır.
+
+## Kaynaktan derleme
+
+Rust 1.95 ve üstü ile bir C derleyicisi gerekir.
+
+```sh
+git clone https://github.com/canersin/unhush && cd unhush
+make && sudo make install
+unhush setup
+```
+
+Kurmadan denemek için:
 
 ```sh
 cargo build --release
@@ -75,8 +330,20 @@ sudo target/release/unhush-service run --allow-uid $(id -u)
 target/release/unhush-app
 ```
 
-`core` ortak mantığı, `service` yetkili arka plan servisini, `cli` komut satırı aracını, `desktop` uygulamayı içerir. Servis yalnızca belirli komutları kabul eder, gelen metni hiçbir zaman çalıştırmaz.
+Öteki hedefler: `packaging/router/build.sh` (OpenWrt, Entware, FreeBSD); Android için `packaging/android/build-native.sh`, sonra `android` içinde `./gradlew assembleRelease`.
+
+| Klasör | |
+|---|---|
+| `core` | ortak mantık: yöntemler, arama, DNS, ayarlar |
+| `service` | yetkili arka plan servisi |
+| `cli` | komut satırı ve terminal arayüzü |
+| `desktop` | masaüstü uygulaması (egui) |
+| `android` | Android uygulaması (Kotlin, Compose) ve `core` köprüsü |
+| `palette` | renk temaları |
+| `packaging` | kurulum dosyaları ve paket tarifleri |
+
+`cargo test` testleri çalıştırır. `unhush-service check` her yöntemi motorun kendisine denetletir.
 
 ## Lisans
 
-GPL-3.0-only. İçindeki öteki parçalar [THIRD-PARTY.md](THIRD-PARTY.md) dosyasında. Kullanmadan önce bulunduğun yerin yasalarına bak.
+GPL-3.0-only. İçindeki parçalar [THIRD-PARTY.md](THIRD-PARTY.md)'de. Kullanmadan önce yaşadığın yerin yasalarına bak.

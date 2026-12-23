@@ -1,0 +1,27 @@
+name: Problem report
+description: Something does not open or does not work
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Easier: **Advanced > Report a problem** in the app, `g` in `unhush tui`, or `unhush report --github`. They fill this in for you.
+        Türkçe yazabilirsin.
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened, and what did you expect?
+    validations: { required: true }
+  - type: input
+    id: isp
+    attributes:
+      label: Internet provider and country
+      description: Methods differ between providers, so this matters most.
+    validations: { required: true }
+  - type: textarea
+    id: report
+    attributes:
+      label: Problem report
+      description: Paste what the app copies or what `unhush report` prints. It has no IP address, site list or user name.
+      render: text
+    validations: { required: true }

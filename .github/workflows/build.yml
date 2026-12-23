@@ -101,10 +101,22 @@ jobs:
       - uses: actions/upload-artifact@v4
         with: { name: android, path: dist/*.apk, if-no-files-found: error }
 
+  # OpenWrt, Entware and FreeBSD: command line and service only, small builds
+  router:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: sudo apt-get update && sudo apt-get install -y clang lld llvm musl-tools gcc-arm-linux-gnueabihf gcc-aarch64-linux-gnu
+      - run: |
+          rustup toolchain install stable --profile minimal -t x86_64-unknown-linux-musl -t aarch64-unknown-linux-musl -t armv7-unknown-linux-musleabihf -t x86_64-unknown-freebsd
+          for t in x86_64 arm64 armv7 freebsd-x86_64; do sh packaging/router/build.sh $t dist; done
+      - uses: actions/upload-artifact@v4
+        with: { name: router, path: dist/*.tar.gz, if-no-files-found: error }
+
   # A tag like v0.1.0 makes a draft release; it is published by hand.
   release:
     if: startsWith(github.ref, 'refs/tags/v')
-    needs: [linux, windows, macos, android]
+    needs: [linux, windows, macos, android, router]
     runs-on: ubuntu-latest
     permissions:
       contents: write

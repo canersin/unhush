@@ -453,3 +453,52 @@ fn motion_settles_and_can_be_turned_off() {
         h.step();
     }
 }
+
+/// UNHUSH_SHOTS ile: README'deki goruntuler (docs/screenshots) ve animasyonun kareleri.
+#[test]
+fn readme_pictures() {
+    if std::env::var("UNHUSH_SHOTS").is_err() {
+        return;
+    }
+    let mut h = Harness::builder().with_size(vec2(900.0, 660.0)).with_step_dt(1.0 / 30.0).with_context_setup(unhush_app::theme::install).build_ui_state(
+        |ui, app: &mut App| app.show(ui),
+        App::new(&egui::Context::default(), Settings { lang: Lang::En, ..Settings::default() }, false, Fake { works: &["record-sni"], ..Fake::default() }),
+    );
+    h.state_mut().settings.set_palette(unhush_app::theme::MonetPaletteKind::TokyoNight);
+    until(&mut h, |a| a.model.reachable.is_some() && !a.model.busy());
+    let rest = |h: &mut Harness<App>| (0..60).for_each(|_| h.step());
+    rest(&mut h);
+    h.state_mut().page = Page::Strategies;
+    rest(&mut h);
+    h.get_by_label("Start search").click();
+    h.step();
+    until(&mut h, |a| a.model.finder.as_ref().is_some_and(|f| f.outcome.is_some()) && !a.model.busy());
+    rest(&mut h);
+    shot(&mut h, "readme-methods");
+    for (page, name) in [(Page::Sites, "sites"), (Page::Appearance, "appearance")] {
+        h.state_mut().page = page;
+        rest(&mut h);
+        shot(&mut h, &format!("readme-{name}"));
+    }
+    h.state_mut().page = Page::Home;
+    rest(&mut h);
+    shot(&mut h, "readme-home");
+    // Animasyon: kapat, ac, sayfa degistir
+    h.state_mut().model.power = Power::Off;
+    rest(&mut h);
+    let mut n = 0;
+    let mut film = |h: &mut Harness<App>, frames: u32| {
+        for _ in 0..frames {
+            shot(h, &format!("film-{n:03}"));
+            n += 1;
+            h.step();
+        }
+    };
+    film(&mut h, 12);
+    h.state_mut().model.power = Power::On;
+    film(&mut h, 36);
+    for label in ["Sites", "Settings", "Home"] {
+        h.get_by_label(label).click();
+        film(&mut h, 26);
+    }
+}

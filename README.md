@@ -1,72 +1,327 @@
-<img src="desktop/assets/icon.svg" width="72" alt="">
+<img src="desktop/assets/icon.svg" width="84" alt="">
 
 # Unhush
 
-Opens sites your internet provider blocks. One button, no terminal, no account, no VPN server.
+**English** | [Türkçe](README.tr.md)
 
-[Türkçe](README.tr.md)
+Opens sites your internet provider blocks. One button, no account, no VPN server.
 
-Many providers block sites by reading the site name in the first packet of a connection. Unhush reshapes that packet so the filter cannot read it, and your traffic still goes straight to the site. Providers differ, so Unhush tries many methods on your own connection and keeps the one that works. The engine underneath is [zapret2](https://github.com/bol-van/zapret2).
+Many providers block sites by reading the site name in the first packet of a connection. Unhush reshapes that packet so the filter cannot read it, and your traffic still goes straight to the site at full speed. Providers differ, so Unhush tries many methods on your own connection and keeps the one that works.
 
-## What it does
+It runs on Linux, Windows, macOS, Android, OpenWrt and Entware routers, and FreeBSD. The engine underneath is [zapret2](https://github.com/bol-van/zapret2).
+
+![Turning Unhush on and moving between pages](docs/screenshots/demo.gif)
+
+- [Features](#features)
+- [Screenshots](#screenshots)
+- [Which package do I need?](#which-package-do-i-need)
+- [Installation](#installation)
+- [First start](#first-start)
+- [In the terminal](#in-the-terminal)
+- [Settings](#settings)
+- [How it works](#how-it-works)
+- [Limits](#limits)
+- [Files and folders](#files-and-folders)
+- [Troubleshooting](#troubleshooting)
+- [Reporting a problem](#reporting-a-problem)
+- [Privacy](#privacy)
+- [Uninstalling](#uninstalling)
+- [Building from source](#building-from-source)
+- [License](#license)
+
+## Features
 
 - **Finds what works for you.** Tests methods against the sites you chose and checks the winner three times.
 - **Adapts.** If sites stop opening on a new network, it searches again by itself and remembers the result for that provider.
 - **Encrypted DNS**, so the provider cannot hand out wrong addresses.
-- **Only touches the sites you list**, unless you ask otherwise.
+- **Whitelist or blacklist.** By default only the sites you list are touched. Ready-made groups for Discord, Roblox, YouTube, Instagram, X, Reddit, Wikipedia and more.
+- **Discord voice** on Linux, Windows, FreeBSD and Android with root.
 - **Cleans up after itself.** Network settings go back when it stops, even if it crashes. If a new setup cuts your internet, it returns to the old one within 15 seconds.
-- Sends no data about you to us. See [Privacy](#privacy).
+- **Three ways to use it:** a desktop app, a full-screen terminal interface with shortcuts and mouse, and a scriptable command line. All three share the same settings.
+- **24 color themes**, or the color of your wallpaper or system. English and Turkish.
+- **Light.** A small Rust service in the background and no web view.
 
-It cannot help when a site's IP address is fully blocked. Only a VPN can, and Unhush tells you when that is the case. It does not hide your IP address or make you anonymous.
+## Screenshots
 
-## Install
+| | |
+|---|---|
+| ![Home](docs/screenshots/home.png) | ![Methods](docs/screenshots/methods.png) |
+| ![Sites](docs/screenshots/sites.png) | ![Themes](docs/screenshots/appearance.png) |
 
-| System | File | Notes |
+`unhush tui`:
+
+![The terminal interface](docs/screenshots/tui.png)
+
+## Which package do I need?
+
+Everything is on the [releases page](https://github.com/canersin/unhush/releases/latest).
+
+| System | File |
+|---|---|
+| Windows 10/11, 64-bit | `unhush-setup.exe` |
+| macOS 11+ | `unhush-macos.dmg` |
+| Android 8+ | `unhush-android.apk` |
+| Debian, Ubuntu, Mint, Pop!_OS | `unhush_<version>_amd64.deb` or `_arm64.deb` |
+| Fedora, openSUSE, Nobara | `unhush-<version>-1.x86_64.rpm` or `.aarch64.rpm` |
+| Arch and derivatives | AUR: `unhush-bin` or `unhush-git` |
+| NixOS | flake in this repository |
+| Alpine, Gentoo, Void | recipes in [`packaging/linux`](packaging/linux) |
+| Any other Linux, servers | `unhush-linux-<arch>.tar.gz` |
+| OpenWrt, Keenetic, Asus and other Entware routers | `unhush-router-<arch>.tar.gz` |
+| FreeBSD 14 and 15 | `unhush-freebsd-x86_64.tar.gz` |
+
+`SHA256SUMS.txt` on the same page lets you check a download: `sha256sum -c SHA256SUMS.txt --ignore-missing`.
+
+What has been tried so far:
+
+| | Tried on | Not tried yet |
 |---|---|---|
-| Windows 10/11, x64 | `unhush-setup.exe` | Not code-signed yet, so SmartScreen may warn you |
-| macOS 11+ | `unhush-macos.dmg` | First launch: allow it in System Settings > Privacy & Security |
-| Debian, Ubuntu, Mint | `unhush_*.deb` | |
-| Fedora, openSUSE | `unhush-*.rpm` | |
-| Other Linux | `unhush-linux-*.tar.gz` | `sudo ./install.sh` |
-| Android 8+ | `unhush-android.apk` | No root needed; root mode is optional |
+| Linux | systemd, OpenRC, runit, s6, dinit and sysvinit; nftables and iptables | building with Nix |
+| Android | with root on a blocked line | the VPN mode on a blocked line |
+| OpenWrt | 25.12 on x86 in a virtual machine | real routers, ARM |
+| Entware | the x86 version with its own iptables | real Keenetic and Asus routers |
+| FreeBSD | 15.2 on x86 in a virtual machine | 14, a gateway for other devices |
 
-On Linux the app asks for permission to install its background service the first time (or run `unhush setup`). **Advanced > System check** shows what is missing. `unhush setup --remove` undoes everything.
+Reports from real devices are very welcome, see [Reporting a problem](#reporting-a-problem).
 
-It works with systemd, OpenRC, runit, s6, dinit and sysvinit, on nftables or iptables. The prebuilt desktop app needs glibc 2.35 or newer (Ubuntu 22.04, Debian 12); the service and the command line tool run on any distribution, including musl ones. Recipes for Arch, Alpine, Void and Gentoo are in `packaging/linux`. Read-only systems and NixOS are not supported yet.
+## Installation
 
-On Android it has two modes. The normal one uses Android's local VPN slot, needs no root and sends nothing to a VPN server. With root it uses the same engine as Linux and leaves the VPN slot free.
+### Windows
 
-On macOS the engine is a local proxy, so only apps that follow the system proxy setting are covered, and Discord voice is not.
+Run `unhush-setup.exe`. It is not code-signed yet, so SmartScreen may warn you: **More info > Run anyway**. Some antivirus programs flag WinDivert, the driver that lets the engine see packets.
 
-## Servers and scripts
+### macOS
+
+Open the `.dmg` and drag Unhush to Applications. On first launch allow it in **System Settings > Privacy & Security**. The engine is a local proxy there, so only apps that follow the system proxy setting are covered, and Discord voice is not.
+
+### Android
+
+Install the `.apk`. It has two modes:
+
+- **Without root** it uses Android's local VPN slot. Nothing is sent to a VPN server; the "VPN" ends on your own phone.
+- **With root** it uses the same engine as Linux and leaves the VPN slot free. Unhush offers this only once root access is granted.
+
+### Debian, Ubuntu, Linux Mint, Pop!_OS
 
 ```sh
-sudo ./install.sh --cli
-unhush tui               # everything on one screen, with the arrow keys
+sudo apt install ./unhush_<version>_amd64.deb
+```
+
+### Fedora, openSUSE, Nobara
+
+```sh
+sudo dnf install ./unhush-<version>-1.x86_64.rpm
+```
+
+On openSUSE: `sudo zypper install --allow-unsigned-rpm ./unhush-<version>-1.x86_64.rpm`.
+
+### Arch Linux and derivatives (AUR)
+
+```sh
+yay -S unhush-bin    # ready-made
+yay -S unhush-git    # compiled from the latest source
+```
+
+### NixOS
+
+Add the flake and turn the service on. `users` may control it without root, and each needs a fixed `uid`.
+
+```nix
+{
+  inputs.unhush.url = "github:canersin/unhush";
+
+  outputs = { nixpkgs, unhush, ... }: {
+    nixosConfigurations.myhost = nixpkgs.lib.nixosSystem {
+      modules = [
+        unhush.nixosModules.default
+        { services.unhush = { enable = true; users = [ "me" ]; }; }
+      ];
+    };
+  };
+}
+```
+
+### Alpine, Gentoo, Void
+
+Copy the recipe for your distribution from `packaging/linux` into your own overlay or `void-packages` tree and build it the usual way (`abuild -r`, `emerge`, `./xbps-src pkg unhush`).
+
+### Any other Linux, and servers
+
+```sh
+tar xzf unhush-linux-x86_64.tar.gz
+cd unhush-linux-x86_64
+sudo ./install.sh          # or: sudo ./install.sh --cli   without the desktop app
+```
+
+The installer works with systemd, OpenRC, runit, s6, dinit and sysvinit, on nftables or iptables. The desktop app needs glibc 2.35 or newer (Ubuntu 22.04, Debian 12). The service and the command line tool run everywhere, including musl distributions.
+
+There is no Flatpak, Snap or AppImage: Unhush needs a root service and firewall rules, which those formats cannot provide.
+
+### OpenWrt
+
+Installed on the router, Unhush covers every device in the house: phones, televisions and consoles. Pick the file for your processor (`uname -m` shows it: `aarch64` is `arm64`, `armv7l` is `armv7`). It needs about 5 MB of free space. MIPS routers are not supported yet.
+
+```sh
+scp -O unhush-router-arm64.tar.gz root@192.168.1.1:/tmp/
+ssh root@192.168.1.1
+cd /tmp && tar xzf unhush-router-arm64.tar.gz && cd unhush-router-arm64
+sh ./install.sh
 unhush find              # find what works and turn it on
+unhush set boot on       # start with the router
+```
+
+The installer adds the one kernel module it needs (`kmod-nft-queue`). Things to know:
+
+- Turn off **flow offloading** (Network > Firewall) if sites open on the router but not on your devices. `unhush doctor` tells you when it is on.
+- Encrypted DNS covers devices that use the router as their DNS server, which is the default.
+- A firmware upgrade keeps your settings but removes the program, so run the installer again.
+
+### Entware (Keenetic, Asus and others)
+
+You need Entware on a USB drive. On Keenetic also install the **Kernel modules for Netfilter** component. The steps are the same as for OpenWrt. The program lives in `/opt/unhush` on the drive and starts with Entware. When the router rewrites its firewall, Unhush puts its own rules back within 20 seconds.
+
+### FreeBSD
+
+```sh
+tar xzf unhush-freebsd-x86_64.tar.gz
+cd unhush-freebsd-x86_64
+sudo sh ./install.sh
+unhush tui
+```
+
+It loads `ipfw` and `ipdivert` when needed and uses rule set 27 only. If `ipfw` was not loaded before, it is loaded with "allow" as the default, so nothing else changes. Encrypted DNS points `/etc/resolv.conf` at a local resolver while it is on. This is for the machine itself; using it as a gateway next to `pf` (pfSense, OPNsense) is not supported.
+
+## First start
+
+1. Open Unhush. On Linux it asks for permission once to install its background service (or run `unhush setup`).
+2. Pick your sites under **Sites**. Discord and Roblox are there already.
+3. Press **Find what works for me**. It takes a minute or two and turns itself on when done.
+4. If nothing works, try **Deep search**, which goes through many more methods.
+
+Restart your browser if a site still shows the block page: it remembers the wrong address for a while.
+
+## In the terminal
+
+`unhush tui` shows everything on one screen. Use the arrow keys, the mouse, or:
+
+| Key | | Key | |
+|---|---|---|---|
+| `p` | turn on or off | `m` | whitelist or blacklist |
+| `f` / `d` | search / deep search | `t` / `T` | next / previous theme |
+| `r` | check the sites | `l` | language |
+| `a` | add a site | `g` | report a problem |
+| `x`, `Del` | remove a site | `1`-`4`, `Tab` | switch panel |
+| `Enter` | select | `?` / `q` | help / quit |
+
+The same from scripts:
+
+```sh
+unhush find              # find what works and turn it on
+unhush on                # or: off
 unhush add youtube example.com
-unhush set boot on       # start with the machine
+unhush mode except       # everything except the listed sites
+unhush test              # exits with 0 only if every site opens
 unhush status --json
+unhush doctor            # what is missing, what may conflict
 unhush help
 ```
 
-`unhush test` exits with 0 only if every site opens.
+## Settings
+
+| Setting | `unhush set` | Default | |
+|---|---|---|---|
+| Start with the computer | `boot on` | off | uses the last setup that worked |
+| Adapt when the network changes | `adapt off` | on | searches again on a new network when sites do not open |
+| Encrypted DNS | `dns off` | on | asks Cloudflare over HTTPS, then Google |
+| Discord voice | `voice off` | on | |
+| TCP and UDP ports | `tcp-ports 80,443` | `443`, `50000-50100` | |
+| Timeout | `timeout 10` | 5 s | raise it on slow connections |
+| Animations | in the app, **Appearance** | on | |
+
+## How it works
+
+Unhush has two parts.
+
+**The service** runs as root and does the work. The firewall hands it only the first packets of each connection on the chosen ports, the engine changes those, and everything after flows normally. That is why there is no speed loss. It accepts a fixed set of commands from the users you allow and never runs text it receives.
+
+**The app, the terminal interface and the command line** run as you and talk to the service over a local socket. Closing them does not stop anything.
+
+| System | Engine | How it sees packets |
+|---|---|---|
+| Linux, routers, Android with root | `nfqws2` | nftables or iptables, NFQUEUE |
+| Windows | `winws2` | WinDivert |
+| FreeBSD | `dvtws2` | ipfw divert |
+| macOS | `tpws` | local proxy |
+| Android without root | ByeDPI | local VPN |
+
+A second small process watches the service. If the service is killed, it removes the firewall rules and restores DNS.
+
+## Limits
+
+- When a site's IP address itself is blocked, no such tool can help. Only a VPN can, and Unhush tells you when that is the case.
+- It does not hide your IP address or make you anonymous.
+- It gets in the way of an active VPN. Turn one of them off.
+- Read-only systems such as Silverblue or SteamOS are not supported yet.
+
+## Files and folders
+
+| | Linux | Windows | macOS |
+|---|---|---|---|
+| Your settings | `~/.config/unhush` | `%APPDATA%\unhush` | `~/Library/Application Support/unhush` |
+| What the service remembers | `/var/lib/unhush` | `%ProgramData%\unhush` | same folder |
+
+OpenWrt keeps the second one in `/etc/unhush`, Entware in `/opt/etc/unhush` and FreeBSD in `/var/db/unhush`.
+
+## Troubleshooting
+
+Start with `unhush doctor`, or **Advanced > System check** in the app.
+
+- **Nothing opens:** run the search again, then the deep search. Methods stop working when a provider changes its filter.
+- **It opens in one browser only:** the other one may use its own DNS or still remember the old address. Restart it.
+- **A site broke in blacklist mode:** add that site to the list, or go back to whitelist mode.
+- **Discord opens but voice does not:** check that Discord voice is on. macOS and Android without root cannot do it.
+- **Another zapret, GoodbyeDPI or VPN is running:** Unhush finds it and tells you. Use one at a time.
+- **The service does not start on Fedora:** `ausearch -m avc -c unhush-service` shows whether SELinux stopped it.
 
 ## Reporting a problem
 
 Use **Advanced > Report a problem**, press `g` in `unhush tui`, or run `unhush report --github`. It opens a GitHub page filled with a report you can read first; nothing is sent until you submit it. The report leaves out your IP address, site list and user name.
 
+If it works for you, that is worth reporting too: your provider, your device and the method it found.
+
 ## Privacy
 
-Unhush talks to these services, and only for its own work:
+There is no telemetry and no account. Unhush talks to these services, and only for its own work:
 
 - Cloudflare (1.1.1.1), or Google (8.8.8.8) if that fails, for encrypted DNS and to see whether you are online
 - Cloudflare for your public IP address, then Team Cymru's public DNS records to turn its first three parts into a provider name
+- GitHub, to see whether there is a newer version (desktop app only)
 - The sites on your list, to test whether they open
 
 With "Adapt when the network changes" off, the provider is looked up only when you run `unhush doctor`.
 
-## Build
+## Uninstalling
+
+| | |
+|---|---|
+| Windows | **Settings > Apps** |
+| macOS | run `/Applications/Unhush.app/Contents/MacOS/unhush-service uninstall`, then delete it from Applications |
+| Debian, Fedora, Arch | your package manager; it also removes the service |
+| `install.sh`, routers, FreeBSD | `sudo ./install.sh --remove` |
+
+Your own settings stay in the folder above.
+
+## Building from source
+
+You need Rust 1.95 or newer and a C compiler.
+
+```sh
+git clone https://github.com/canersin/unhush && cd unhush
+make && sudo make install
+unhush setup
+```
+
+To try it without installing:
 
 ```sh
 cargo build --release
@@ -75,7 +330,19 @@ sudo target/release/unhush-service run --allow-uid $(id -u)
 target/release/unhush-app
 ```
 
-`core` holds the shared logic, `service` the privileged background service, `cli` the command line tool and `desktop` the app. The service accepts a fixed set of commands and never runs text it receives.
+Other targets: `packaging/router/build.sh` (OpenWrt, Entware, FreeBSD), `packaging/android/build-native.sh` followed by `./gradlew assembleRelease` in `android`.
+
+| Folder | |
+|---|---|
+| `core` | shared logic: methods, search, DNS, settings |
+| `service` | the privileged background service |
+| `cli` | command line and terminal interface |
+| `desktop` | the desktop app (egui) |
+| `android` | the Android app (Kotlin, Compose) and its bridge to `core` |
+| `palette` | color themes |
+| `packaging` | installers and package recipes |
+
+`cargo test` runs the tests. `unhush-service check` lets the engine itself validate every method.
 
 ## License
 

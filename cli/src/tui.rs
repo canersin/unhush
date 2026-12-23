@@ -1329,6 +1329,7 @@ mod tests {
         let works = quick()[2].id;
         for (name, theme, (w, h), lang) in [
             ("genis", "TokyoNight", (150, 44), Lang::Tr),
+            ("readme", "TokyoNight", (130, 38), Lang::En),
             ("orta", "Midnight", (100, 36), Lang::Tr),
             ("kucuk", "Dracula", (80, 24), Lang::En),
             ("dar", "Gruvbox", (50, 20), Lang::Tr),

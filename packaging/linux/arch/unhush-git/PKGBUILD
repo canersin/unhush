@@ -1,0 +1,46 @@
+# Maintainer: canersin <139127503+canersin@users.noreply.github.com>
+pkgname=unhush-git
+pkgver=0.1.0
+pkgrel=1
+pkgdesc='Opens blocked sites with one button (latest source)'
+arch=(x86_64 aarch64)
+url='https://github.com/canersin/unhush'
+license=(GPL-3.0-only MIT)
+depends=(gcc-libs glibc nftables)
+makedepends=(cargo git)
+optdepends=('polkit: install the service from the app'
+            'libglvnd: desktop app' 'libxkbcommon: desktop app' 'libxkbcommon-x11: desktop app on X11'
+            'wayland: desktop app on Wayland' 'libxcursor: desktop app on X11' 'libxi: desktop app on X11')
+provides=(unhush)
+conflicts=(unhush)
+backup=(etc/xdg/autostart/unhush-tray.desktop)
+install=unhush.install
+options=(!strip !debug !lto) # ring does not link with makepkg's LTO flags
+_zapret=1.0.9
+source=("unhush::git+$url.git"
+        "https://github.com/bol-van/zapret2/releases/download/v$_zapret/zapret2-v$_zapret.tar.gz")
+sha256sums=('SKIP'
+            '00144e38f19ad1a82e5671310fcf854f0a27a7af3a17e2038b027336eb8caac6')
+
+pkgver() {
+    cd unhush
+    printf '%s.r%s.g%s' "$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)" "$(git rev-list --count HEAD)" "$(git rev-parse --short HEAD)"
+}
+
+prepare() {
+    cd unhush
+    cargo fetch --locked
+}
+
+build() {
+    cd unhush
+    CARGO_TARGET_DIR=target cargo build --frozen --release
+}
+
+package() {
+    cd unhush
+    local engine=linux-x86_64
+    [[ $CARCH == aarch64 ]] && engine=linux-arm64
+    ENGINE_ARCHIVE="$srcdir/zapret2-v$_zapret.tar.gz" sh packaging/fetch-engine.sh "$engine" "$srcdir/engine"
+    sh packaging/linux/stage.sh "$pkgdir" /usr/lib/unhush target/release target/release "$srcdir/engine"
+}
