@@ -8,12 +8,12 @@ use unhush_core::{
     backend::{self, candidates, Command, Event, Real},
     config::*,
     presets,
-    strategy::STRATEGIES,
+    strategy::quick,
 };
 
 fn main() {
     let config = EngineConfig {
-        strategy: STRATEGIES[0].id.into(),
+        strategy: quick()[0].id.into(),
         list_mode: ListMode::Only,
         sites: ["discord.com", "discordapp.com", "roblox.com"].map(String::from).to_vec(),
         except: vec![],

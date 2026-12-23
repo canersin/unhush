@@ -1,5 +1,8 @@
 //! Arayuz ile servis arasindaki konusma: baglanti basina bir satir JSON istek, bir satir JSON yanit.
-use crate::config::{ConfigError, EngineConfig};
+use crate::{
+    config::{ConfigError, EngineConfig},
+    strategy::{self, Engine},
+};
 use serde::{de::DeserializeOwned, Deserialize, Serialize};
 use std::io::{self, BufRead, BufReader, Read, Write};
 
@@ -16,8 +19,12 @@ pub fn socket() -> std::path::PathBuf {
     }
 }
 
-/// macOS'ta motorun yerel SOCKS kapisi. Oteki sistemlerde trafik dogrudan yakalanir.
-pub const PROXY_PORT: Option<u16> = if cfg!(target_os = "macos") { Some(10818) } else { None };
+/// Yerel SOCKS kapisi (macOS ve root'suz Android). Oteki sistemlerde trafik dogrudan yakalanir.
+pub const GATE: u16 = 10818;
+
+pub fn proxy_port() -> Option<u16> {
+    (strategy::engine() != Engine::Zapret2).then_some(GATE)
+}
 
 const MAX_LINE: u64 = 1 << 20;
 

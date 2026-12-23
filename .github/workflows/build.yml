@@ -25,7 +25,8 @@ jobs:
       - run: cargo build --locked --release -p unhush -p unhush-service --target ${{ matrix.rust }}-unknown-linux-musl
       - run: mkdir dist && sh packaging/linux/build.sh ${{ matrix.arch }} dist target/${{ matrix.rust }}-unknown-linux-musl/release target/release
       # The engine itself validates every method's parameters
-      - run: sudo dist/unhush-linux-${{ matrix.arch }}/files/unhush-service check
+      # (from /opt: the engine drops its privileges and could not read the runner's home)
+      - run: sudo cp -r dist/unhush-linux-${{ matrix.arch }}/files /opt/unhush && sudo /opt/unhush/unhush-service check
       - uses: actions/upload-artifact@v4
         with: { name: "linux-${{ matrix.arch }}", path: dist/*.tar.gz, if-no-files-found: error }
 

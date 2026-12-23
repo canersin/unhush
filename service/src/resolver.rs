@@ -4,7 +4,7 @@ use crate::platform::MARK;
 use std::{
     fs, io,
     io::{Read, Write},
-    net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr, TcpListener, TcpStream, UdpSocket},
+    net::{IpAddr, Ipv4Addr, Ipv6Addr, TcpListener, TcpStream, UdpSocket},
     os::fd::AsRawFd,
     sync::{
         atomic::{AtomicUsize, Ordering::SeqCst},
@@ -56,7 +56,7 @@ fn serve_udp(socket: UdpSocket) {
             let Ok((n, from)) = socket.recv_from(&mut buf) else { continue };
             let (query, Ok(socket)) = (buf[..n].to_vec(), socket.try_clone()) else { continue };
             spawn(move || {
-                let _ = socket.send_to(&fit(&query, answer(&query)), from);
+                let _ = socket.send_to(&dns::fit_udp(&query, answer(&query)), from);
             });
         }
     });
@@ -87,42 +87,7 @@ fn talk(mut peer: TcpStream) -> io::Result<()> {
 }
 
 fn answer(query: &[u8]) -> Vec<u8> {
-    if query.len() < 12 {
-        return vec![];
-    }
-    if let Some(a) = CACHE.get(query) {
-        return a;
-    }
-    let secure = dns::ask(query);
-    let a = match secure {
-        Some(a) if !dns::is_missing(&a) => a,
-        missing => match ask_network(query).filter(|a| missing.is_none() || !dns::is_missing(a)).or(missing) {
-            Some(a) => a,
-            None => return failed(query),
-        },
-    };
-    CACHE.put(query, &a);
-    a
-}
-
-/// SERVFAIL
-fn failed(query: &[u8]) -> Vec<u8> {
-    let mut a = query.to_vec();
-    a[2] |= 0x80;
-    a[3] = a[3] & 0xf0 | 2;
-    a
-}
-
-/// UDP'ye sigmayan yanit yerine "TCP ile sor" isareti
-fn fit(query: &[u8], answer: Vec<u8>) -> Vec<u8> {
-    let extended = query.get(10..12).is_some_and(|n| n != [0, 0]); // EDNS
-    if answer.len() <= if extended { 1232 } else { 512 } {
-        return answer;
-    }
-    let mut a = query.to_vec();
-    a[2] = answer[2] | 2;
-    a[3] = answer[3];
-    a
+    dns::answer(&CACHE, query, ask_network)
 }
 
 /// Agin kendi DNS sunuculari
@@ -152,27 +117,6 @@ fn ask_network(query: &[u8]) -> Option<Vec<u8>> {
         if r != 0 {
             return None;
         }
-        s.connect(SocketAddr::new(ip, 53)).ok()?;
-        s.set_read_timeout(Some(Duration::from_secs(2))).ok()?;
-        s.send(query).ok()?;
-        let mut buf = [0; 4096];
-        let n = s.recv(&mut buf).ok()?;
-        (n >= 12 && buf[..2] == query[..2]).then(|| buf[..n].to_vec())
+        dns::ask_plain(&s, ip, query)
     })
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn long_answers_ask_for_tcp_and_failures_are_marked() {
-        let q = [7, 7, 1, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 1];
-        let short = fit(&q, vec![0x80; 600]);
-        assert_eq!((short.len(), short[2] & 2, short[..2].to_vec()), (q.len(), 2, vec![7, 7]));
-        assert_eq!(fit(&q, vec![1; 512]).len(), 512);
-        let f = failed(&q);
-        assert_eq!((f[2] & 0x80, f[3] & 15), (0x80, 2));
-        assert!(answer(&[1, 2, 3]).is_empty());
-    }
 }

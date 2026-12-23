@@ -1,6 +1,6 @@
 //! Motorla cakisabilecek programlari bulur. Hicbirine dokunmaz, yalniz soyler.
 use crate::i18n::Lang;
-#[cfg(not(target_os = "linux"))]
+#[cfg(not(any(target_os = "linux", target_os = "android")))]
 use std::process::Command;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -74,7 +74,7 @@ fn find(processes: &[String]) -> Vec<Finding> {
     out
 }
 
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", target_os = "android"))]
 fn processes() -> Vec<String> {
     let dirs = std::fs::read_dir("/proc").into_iter().flatten().flatten();
     dirs.filter_map(|d| Some(std::fs::read_to_string(d.path().join("comm")).ok()?.trim().to_owned())).collect()
@@ -94,7 +94,7 @@ fn processes() -> Vec<String> {
     lines(Command::new("tasklist").args(["/fo", "csv", "/nh"]).creation_flags(CREATE_NO_WINDOW)).into_iter().map(first).collect()
 }
 
-#[cfg(not(target_os = "linux"))]
+#[cfg(not(any(target_os = "linux", target_os = "android")))]
 fn lines(c: &mut Command) -> Vec<String> {
     c.output().map(|o| String::from_utf8_lossy(&o.stdout).lines().map(|l| l.trim().to_owned()).collect()).unwrap_or_default()
 }

@@ -141,11 +141,61 @@ fn parse(m: &[u8], kind: u16) -> Vec<Vec<u8>> {
 }
 
 /// Ad yok (NXDOMAIN): yerel agdaki bir cihazin adi olabilir.
-pub fn is_missing(answer: &[u8]) -> bool {
+fn is_missing(answer: &[u8]) -> bool {
     answer.get(3).is_some_and(|f| f & 15 == 3)
 }
 
 type Answers = HashMap<Vec<u8>, (Instant, Vec<u8>)>;
+
+/// Bir programin DNS sorusunu yanitlar: once onbellek, sonra sifreli DNS.
+/// Ulasilamazsa ya da ad yalniz yerel agda biliniyorsa `network` (agin kendi sunucusu) denenir.
+pub fn answer(cache: &Cache, query: &[u8], network: impl Fn(&[u8]) -> Option<Vec<u8>>) -> Vec<u8> {
+    if query.len() < 12 {
+        return vec![];
+    }
+    if let Some(a) = cache.get(query) {
+        return a;
+    }
+    let a = match ask(query) {
+        Some(a) if !is_missing(&a) => a,
+        missing => match network(query).filter(|a| missing.is_none() || !is_missing(a)).or(missing) {
+            Some(a) => a,
+            None => return failed(query),
+        },
+    };
+    cache.put(query, &a);
+    a
+}
+
+/// SERVFAIL
+fn failed(query: &[u8]) -> Vec<u8> {
+    let mut a = query.to_vec();
+    a[2] |= 0x80;
+    a[3] = a[3] & 0xf0 | 2;
+    a
+}
+
+/// UDP'ye sigmayan yanit yerine "TCP ile sor" isareti
+pub fn fit_udp(query: &[u8], answer: Vec<u8>) -> Vec<u8> {
+    let extended = query.get(10..12).is_some_and(|n| n != [0, 0]); // EDNS
+    if answer.len() <= if extended { 1232 } else { 512 } {
+        return answer;
+    }
+    let mut a = query.to_vec();
+    a[2] = answer[2] | 2;
+    a[3] = answer[3];
+    a
+}
+
+/// `socket` ile sunucuya duz (sifresiz) sorar.
+pub fn ask_plain(socket: &std::net::UdpSocket, server: IpAddr, query: &[u8]) -> Option<Vec<u8>> {
+    socket.connect((server, 53)).ok()?;
+    socket.set_read_timeout(Some(Duration::from_secs(2))).ok()?;
+    socket.send(query).ok()?;
+    let mut buf = [0; 4096];
+    let n = socket.recv(&mut buf).ok()?;
+    (n >= 12 && buf[..2] == query[..2]).then(|| buf[..n].to_vec())
+}
 
 /// Kisa omurlu onbellek: ayni ad ust uste sorulunca yeniden sorulmaz.
 #[derive(Default)]
@@ -189,6 +239,17 @@ mod tests {
             parse(&m[..cut], A);
         }
         assert!(question("a..b", A).is_none());
+    }
+
+    #[test]
+    fn long_answers_ask_for_tcp_and_failures_are_marked() {
+        let q = [7, 7, 1, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 1];
+        let short = fit_udp(&q, vec![0x80; 600]);
+        assert_eq!((short.len(), short[2] & 2, short[..2].to_vec()), (q.len(), 2, vec![7, 7]));
+        assert_eq!(fit_udp(&q, vec![1; 512]).len(), 512);
+        let f = failed(&q);
+        assert_eq!((f[2] & 0x80, f[3] & 15), (0x80, 2));
+        assert!(answer(&Cache::default(), &[1, 2, 3], |_| None).is_empty());
     }
 
     #[test]

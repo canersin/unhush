@@ -2,32 +2,31 @@
 use crate::{engine::Log, guard, resolver};
 use std::{
     fs, io,
-    io::Write,
     os::unix::{fs::PermissionsExt, process::CommandExt},
     path::{Path, PathBuf},
-    process::{Child, Command, Stdio},
+    process::{Child, Command},
 };
-use unhush_core::{
-    config::{format_ports, parse_ports, EngineConfig},
-    strategy::{Strategy, VOICE},
-};
+use unhush_core::{config::EngineConfig, strategy::VOICE};
 
 pub const ENGINE: &str = "nfqws2";
 pub const SOCKET_MODE: u32 = 0o666; // kimin komut verebilecegini peer_uid denetler
-const QUEUE: u16 = 210;
+pub const QUEUE: u16 = 210;
+#[cfg(not(target_os = "android"))]
 const TABLE: &str = "unhush";
 /// nfqws2 kendi paketlerini bu bitle isaretler (varsayilani)
 pub const MARK: u32 = 0x4000_0000;
+#[cfg(not(target_os = "android"))]
 const DNS_TABLE: &str = "unhush_dns";
 
 pub use crate::socket::run;
 
 pub fn run_dir() -> PathBuf {
-    "/run/unhush".into()
+    // Android'de /run yok; motor yetkisini biraktigi icin herkesin okuyabildigi bir yer gerekir
+    if cfg!(target_os = "android") { "/dev/unhush" } else { "/run/unhush" }.into()
 }
 
 pub fn state_dir() -> PathBuf {
-    "/var/lib/unhush".into()
+    if cfg!(target_os = "android") { "/data/adb/unhush" } else { "/var/lib/unhush" }.into()
 }
 
 /// Root disinda komut verebilecek kullanicilar
@@ -35,6 +34,7 @@ pub fn allowed_users() -> Vec<u32> {
     fs::read(state_dir().join("users.json")).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default()
 }
 
+#[cfg(not(target_os = "android"))]
 pub fn allow_users(new: &[u32]) -> io::Result<()> {
     let mut all = allowed_users();
     all.extend(new);
@@ -56,13 +56,18 @@ pub fn recover() {
     secure_dns(false);
 }
 
-pub fn arguments(c: &mut Command, lua: &dyn Fn(&str) -> String, strategy: &Strategy, config: &EngineConfig) {
+pub fn arguments(c: &mut Command, lua: &dyn Fn(&str) -> String, config: &EngineConfig) {
     c.arg(format!("--qnum={QUEUE}"));
     for file in ["zapret-lib.lua", "zapret-antidpi.lua", "zapret-gui.lua"] {
         c.arg(format!("--lua-init=@{}", lua(file)));
     }
-    c.arg(format!("--filter-tcp={}", config.tcp_ports)).args(strategy.arguments());
+    c.arg(format!("--filter-tcp={}", config.tcp_ports));
 }
+
+pub use crate::engine::zapret_method as method;
+
+/// Yalniz Android'in VPN tuneli icin
+pub fn active(_: bool) {}
 
 pub fn voice_arguments(c: &mut Command, config: &EngineConfig) {
     if config.voice {
@@ -103,9 +108,18 @@ pub fn terminate(child: &mut Child) {
 
 pub fn attach(config: &EngineConfig, _temporary: bool) -> Result<(), String> {
     guard::start();
+    #[cfg(target_os = "android")]
+    return crate::iptables::attach(config);
+    #[cfg(not(target_os = "android"))]
     apply(&ruleset(config))
 }
 
+#[cfg(not(target_os = "android"))]
+use std::{io::Write, process::Stdio};
+#[cfg(not(target_os = "android"))]
+use unhush_core::config::{format_ports, parse_ports};
+
+#[cfg(not(target_os = "android"))]
 fn apply(rules: &str) -> Result<(), String> {
     let mut nft =
         Command::new(nft()?).args(["-f", "-"]).stdin(Stdio::piped()).stderr(Stdio::piped()).stdout(Stdio::null()).spawn().map_err(|e| e.to_string())?;
@@ -120,8 +134,14 @@ fn apply(rules: &str) -> Result<(), String> {
     }
 }
 
+#[cfg(target_os = "android")]
+pub fn secure_dns(on: bool) {
+    crate::iptables::secure_dns(Some(on).filter(|on| *on).and_then(|_| resolver::port().ok()));
+}
+
 /// Giden DNS sorularini sifreli DNS'e soran kendi kapimiza yonlendirir; sistemin DNS ayarina dokunmaz.
 /// Eski cekirdekte kural eklenemezse yalniz bu ozellik calismaz.
+#[cfg(not(target_os = "android"))]
 pub fn secure_dns(on: bool) {
     let Some(port) = Some(on).filter(|on| *on).and_then(|_| resolver::port().ok()) else { return delete(DNS_TABLE) };
     let out = format!("oifname != \"lo\" meta mark & {MARK:#x} == 0");
@@ -143,21 +163,27 @@ table inet {DNS_TABLE} {{
 }
 
 pub fn detach() {
+    #[cfg(target_os = "android")]
+    crate::iptables::detach();
+    #[cfg(not(target_os = "android"))]
     delete(TABLE);
 }
 
+#[cfg(not(target_os = "android"))]
 fn delete(table: &str) {
     if let Ok(nft) = nft() {
         let _ = Command::new(nft).args(["delete", "table", "inet", table]).stdout(Stdio::null()).stderr(Stdio::null()).status();
     }
 }
 
+#[cfg(not(target_os = "android"))]
 fn nft() -> Result<&'static str, String> {
     ["/usr/sbin/nft", "/sbin/nft", "/usr/bin/nft"].into_iter().find(|p| Path::new(p).exists()).ok_or_else(|| "nftables (nft) yok".to_owned())
 }
 
 /// zapret2 belgesindeki kurallar: giden baglantilarin ilk paketleri ve gelen SYN-ACK/FIN/RST motora gider.
 /// `bypass`: motor calismiyorsa paketler normal gecer, internet kesilmez.
+#[cfg(not(target_os = "android"))]
 fn ruleset(config: &EngineConfig) -> String {
     // Kurala metin degil, cozulmus sayilar girer
     let ports = |s: &str| format!("{{ {} }}", format_ports(&parse_ports(s).unwrap_or_default(), ", "));

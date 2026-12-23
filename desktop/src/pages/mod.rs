@@ -304,8 +304,8 @@ fn strategies(app: &mut App, ui: &mut Ui, l: Lang) {
         // Derin aramaninkiler yalniz secildiyse ya da denendiyse gorunur
         let finder = app.model.finder.as_ref();
         let chosen = app.settings.strategy().id;
-        let extra = strategy::all()[STRATEGIES.len()..].iter().filter(|s| s.id == chosen || finder.is_some_and(|f| f.result(s.id).is_some()));
-        for (i, s) in extra.chain(STRATEGIES).enumerate() {
+        let extra = strategy::all()[quick().len()..].iter().filter(|s| s.id == chosen || finder.is_some_and(|f| f.result(s.id).is_some()));
+        for (i, s) in extra.chain(quick()).enumerate() {
             if i > 0 {
                 divider(ui);
             }
@@ -584,7 +584,7 @@ fn about(app: &mut App, ui: &mut Ui, l: Lang) {
             l.t("Motor", "Engine"),
             l.t("bol-van'ın resmî sürümü, MIT lisanslı.", "The official release by bol-van, MIT licensed."),
             160.0,
-            |ui| ui.label(RichText::new(unhush_core::ENGINE_VERSION).color(pal().muted)),
+            |ui| ui.label(RichText::new(unhush_core::engine_version()).color(pal().muted)),
         );
         divider(ui);
         ui.hyperlink_to("github.com/bol-van/zapret2", "https://github.com/bol-van/zapret2");

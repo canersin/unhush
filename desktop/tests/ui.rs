@@ -148,7 +148,7 @@ fn every_page_fits(size: (f32, f32)) {
                     app.page = page;
                     app.settings.sites.push(format!("{}.example.com", "cok-uzun-bir-alan-adi".repeat(3)));
                     if page == Page::Strategies {
-                        let results = STRATEGIES[..9].iter().enumerate().map(|(i, s)| Tried { id: s.id, opened: (i % 4) as u8, of: 3 }).collect();
+                        let results = quick()[..9].iter().enumerate().map(|(i, s)| Tried { id: s.id, opened: (i % 4) as u8, of: 3 }).collect();
                         app.model.finder = Some(Finder { deep: false, results, outcome: Some(Outcome::NoneWorked) });
                         app.model.conflicts = vec![Finding { kind: Kind::Vpn, name: "Cloudflare WARP" }];
                     }

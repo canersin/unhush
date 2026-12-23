@@ -20,7 +20,7 @@ use std::{
 use unhush_core::{
     config::EngineConfig,
     proto::{self, Response, ServiceError},
-    strategy::{Strategy, VOICE},
+    strategy::VOICE,
 };
 use windows_service::{
     define_windows_service,
@@ -66,7 +66,7 @@ pub fn recover() {
     secure_dns(false);
 }
 
-pub fn arguments(c: &mut Command, lua: &dyn Fn(&str) -> String, strategy: &Strategy, config: &EngineConfig) {
+pub fn arguments(c: &mut Command, lua: &dyn Fn(&str) -> String, config: &EngineConfig) {
     c.arg(format!("--wf-tcp-out={}", config.tcp_ports));
     if config.voice {
         c.arg(format!("--wf-udp-out={}", config.udp_ports));
@@ -74,8 +74,13 @@ pub fn arguments(c: &mut Command, lua: &dyn Fn(&str) -> String, strategy: &Strat
     for file in ["zapret-lib.lua", "zapret-antidpi.lua", "zapret-gui.lua"] {
         c.arg(format!("--lua-init=@{}", lua(file)));
     }
-    c.arg(format!("--filter-tcp={}", config.tcp_ports)).args(strategy.arguments());
+    c.arg(format!("--filter-tcp={}", config.tcp_ports));
 }
+
+pub use crate::engine::zapret_method as method;
+
+/// Yalniz Android'in VPN tuneli icin
+pub fn active(_: bool) {}
 
 pub fn voice_arguments(c: &mut Command, config: &EngineConfig) {
     if config.voice {
@@ -258,11 +263,7 @@ fn listen(tx: Sender<Msg>) -> io::Result<()> {
 fn answer(peer: File, tx: Sender<Msg>) {
     let response: Response = match proto::read(&peer) {
         Ok(request) => {
-            let (reply, wait) = mpsc::channel();
-            if tx.send(Msg::Request { request, adapting: None, reply }).is_err() {
-                return;
-            }
-            let Ok(r) = wait.recv() else { return };
+            let Ok(r) = engine::ask(&tx, request, None) else { return };
             r
         }
         Err(e) if e.kind() == io::ErrorKind::InvalidData => Err(ServiceError::BadRequest),

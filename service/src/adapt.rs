@@ -1,13 +1,16 @@
 //! Ag degisince ya da siteler acilmaz olunca yeni ayari kendisi bulur ve saglayiciya gore hatirlar.
 //! Kullanici bu sirada bir sey isterse arama birakilir: onun istegi onceliklidir.
-use crate::{engine::Msg, platform};
+use crate::{
+    engine::{self, Msg},
+    platform,
+};
 use serde::{Deserialize, Serialize};
 use std::{
     collections::BTreeMap,
     fs, io,
     sync::{
         atomic::{AtomicBool, AtomicU64, Ordering::SeqCst},
-        mpsc::{self, Sender},
+        mpsc::Sender,
         Arc, Mutex,
     },
     thread,
@@ -18,7 +21,7 @@ use unhush_core::{
     config::EngineConfig,
     isp, net, presets,
     proto::{Request, Response},
-    strategy::{self, Strategy, STRATEGIES},
+    strategy::{self, quick, Strategy},
 };
 
 /// Motorun durumunu tutan is parcacigi ile paylasilanlar
@@ -87,7 +90,7 @@ impl Memory {
         let here = asn.and_then(|a| self.0.get(&a)).into_iter().flatten();
         let known = here.chain(self.0.values().flatten()).map(|w| w.strategy.as_str()).chain([current]);
         let mut out: Vec<&'static Strategy> = vec![];
-        for s in known.filter_map(strategy::find).chain(STRATEGIES) {
+        for s in known.filter_map(strategy::find).chain(quick()) {
             if !out.iter().any(|o| o.id == s.id) {
                 out.push(s);
             }
@@ -104,10 +107,7 @@ struct Own {
 
 impl World for Own {
     fn call(&self, request: &Request) -> io::Result<Response> {
-        let (reply, wait) = mpsc::channel();
-        let gone = |_| io::Error::from(io::ErrorKind::BrokenPipe);
-        self.engine.send(Msg::Request { request: request.clone(), adapting: Some(self.generation), reply }).map_err(|_| gone(()))?;
-        wait.recv().map_err(|_| gone(()))
+        engine::ask(&self.engine, request.clone(), Some(self.generation))
     }
 }
 
@@ -220,7 +220,7 @@ mod tests {
 
     #[test]
     fn known_strategies_are_tried_first() {
-        let ids: Vec<_> = STRATEGIES.iter().map(|s| s.id).collect();
+        let ids: Vec<_> = quick().iter().map(|s| s.id).collect();
         let worked = |i: usize| Worked { strategy: ids[i].into(), opened: 3 };
         let m = Memory([(1, vec![worked(5)]), (2, vec![worked(4), worked(5), Worked { strategy: "silinmis".into(), opened: 1 }])].into());
         let order: Vec<_> = m.order(Some(2), ids[7]).iter().map(|s| s.id).collect();

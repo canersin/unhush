@@ -3,7 +3,7 @@ use crate::{
     config::{EngineConfig, ListMode},
     i18n::Lang,
     presets::{self, Target, PRESETS},
-    strategy::{self, Strategy, STRATEGIES},
+    strategy::{self, quick, Strategy},
 };
 use serde::{Deserialize, Serialize};
 use std::{path::PathBuf, time::Duration};
@@ -46,7 +46,7 @@ impl Default for Settings {
             list_mode: ListMode::Only,
             sites,
             except: vec![],
-            strategy: STRATEGIES[0].id.into(),
+            strategy: quick()[0].id.into(),
             tcp_ports: "443".into(),
             udp_ports: "50000-50100".into(),
             timeout: 5,
@@ -88,7 +88,7 @@ impl Settings {
     }
 
     pub fn strategy(&self) -> &'static Strategy {
-        strategy::find(&self.strategy).unwrap_or(&STRATEGIES[0])
+        strategy::find(&self.strategy).unwrap_or(&quick()[0])
     }
 
     pub fn engine_config(&self) -> EngineConfig {

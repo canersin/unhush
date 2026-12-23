@@ -5,8 +5,8 @@ use crate::{
     diagnose::{self, Finding},
     net::{self, Site},
     presets::{self, Target},
-    proto::{Request, Response, ServiceError, Status, PROXY_PORT},
-    strategy::{self, Strategy, STRATEGIES},
+    proto::{proxy_port, Request, Response, ServiceError, Status},
+    strategy::{self, quick, Strategy},
 };
 use std::{
     io,
@@ -33,10 +33,10 @@ pub trait World: Send + Sync + 'static {
         net::resolve_all(domains, &["cdn.discordapp.com", "gateway.discord.gg", "apis.roblox.com"])
     }
     fn check(&self, host: &str, timeout: Duration, engine_on: bool, dns: bool) -> Site {
-        net::check(host, timeout, PROXY_PORT.filter(|_| engine_on), dns)
+        net::check(host, timeout, proxy_port().filter(|_| engine_on), dns)
     }
     fn check_at(&self, host: &str, ips: &[IpAddr], timeout: Duration, engine_on: bool) -> bool {
-        net::check_at(host, ips, timeout, PROXY_PORT.filter(|_| engine_on))
+        net::check_at(host, ips, timeout, proxy_port().filter(|_| engine_on))
     }
     fn conflicts(&self) -> Vec<Finding> {
         diagnose::conflicts()
@@ -109,9 +109,9 @@ pub struct Tried {
 /// Sirayla denenecekler
 pub fn candidates(deep: bool) -> &'static [Strategy] {
     if deep {
-        &strategy::all()[STRATEGIES.len()..]
+        &strategy::all()[quick().len()..]
     } else {
-        STRATEGIES
+        quick()
     }
 }
 

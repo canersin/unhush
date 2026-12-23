@@ -73,6 +73,8 @@ impl App {
         install(ctx);
         apply(ctx, &settings.theme());
         let saved = serde_json::to_vec(&settings).unwrap_or_default();
+        let repaint = ctx.clone();
+        let wake = move || repaint.request_repaint();
         let update = Arc::new(OnceLock::new());
         if persist {
             if settings.tray {
@@ -86,7 +88,7 @@ impl App {
                 }
             });
         }
-        Self { page: Page::Home, settings, model: Model::new(ctx, world), update, new_site: String::new(), save_error: None, theme: None, saved, persist }
+        Self { page: Page::Home, settings, model: Model::new(wake, world), update, new_site: String::new(), save_error: None, theme: None, saved, persist }
     }
 
     fn save_if_changed(&mut self) {

@@ -9,11 +9,11 @@ use std::{
     path::{Path, PathBuf},
     process::{Child, Command},
 };
-use unhush_core::{config::EngineConfig, proto::PROXY_PORT, strategy::Strategy};
+use unhush_core::{config::EngineConfig, proto::GATE};
 
 pub const ENGINE: &str = "tpws";
 pub const SOCKET_MODE: u32 = 0o600;
-const PORT: u16 = PROXY_PORT.unwrap();
+const PORT: u16 = GATE;
 /// Motorun kendi kapisi; programlar oraya `relay` uzerinden ulasir
 const ENGINE_PORT: u16 = PORT + 1;
 
@@ -53,9 +53,14 @@ pub fn recover() {
     detach();
 }
 
-pub fn arguments(c: &mut Command, _lua: &dyn Fn(&str) -> String, strategy: &Strategy, _: &EngineConfig) {
-    c.args(["--socks", "--bind-addr=127.0.0.1"]).arg(format!("--port={ENGINE_PORT}")).args(strategy.arguments());
+pub fn arguments(c: &mut Command, _lua: &dyn Fn(&str) -> String, _: &EngineConfig) {
+    c.args(["--socks", "--bind-addr=127.0.0.1"]).arg(format!("--port={ENGINE_PORT}"));
 }
+
+pub use crate::engine::zapret_method as method;
+
+/// Yalniz Android'in VPN tuneli icin
+pub fn active(_: bool) {}
 
 /// tpws yalniz TCP tasir.
 pub fn voice_arguments(_: &mut Command, _: &EngineConfig) {}

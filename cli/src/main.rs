@@ -9,14 +9,14 @@ use unhush_core::{
     backend::{self, candidates, Command, Event, Outcome, Real},
     client,
     config::{parse_domain, parse_ports, ListMode},
-    diagnose,
+    diagnose, engine_version,
     i18n::Lang,
     isp, names,
     net::Site,
     presets::{Preset, PRESETS},
     proto::{Request, Status},
     settings::Settings,
-    strategy, ENGINE_VERSION, VERSION,
+    strategy, VERSION,
 };
 
 const HELP_EN: &str = "Opens blocked sites.
@@ -105,7 +105,7 @@ impl Cli {
                 Ok(())
             }
             ["version" | "-V" | "--version"] => {
-                say(format!("unhush {VERSION}, {ENGINE_VERSION}"));
+                say(format!("unhush {VERSION}, {}", engine_version()));
                 Ok(())
             }
             ["status"] => self.status(),
@@ -300,7 +300,7 @@ impl Cli {
 
     fn doctor(&self) -> Done {
         let l = self.l;
-        say(format!("unhush {VERSION}, {ENGINE_VERSION}, {} {}", std::env::consts::OS, std::env::consts::ARCH));
+        say(format!("unhush {VERSION}, {}, {} {}", engine_version(), std::env::consts::OS, std::env::consts::ARCH));
         match self.call(&Request::Status) {
             Ok(st) => say(format!("{}: {}", l.t("Servis", "Service"), if st.running { l.t("açık", "on") } else { l.t("kapalı", "off") })),
             Err(e) => say(e),

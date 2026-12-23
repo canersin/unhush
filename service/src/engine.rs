@@ -21,17 +21,41 @@ use std::{
 use unhush_core::{
     config::{EngineConfig, ListMode},
     proto::{Request, Response, ServiceError, Status},
-    strategy::{all, Strategy},
+    strategy::Strategy,
 };
 
 pub enum Msg {
     /// `adapting`: istek kullanicidan degil, servisin kendi aramasindan; aramanin basladigi andaki sayac
-    Request {
-        request: Request,
-        adapting: Option<u64>,
-        reply: Sender<Response>,
-    },
+    Request { request: Request, adapting: Option<u64>, reply: Sender<Response> },
+    #[cfg(not(feature = "vpn"))]
     Shutdown,
+}
+
+/// Bir istegi motorun is parcacigina yollar, yanitini bekler.
+pub fn ask(engine: &Sender<Msg>, request: Request, adapting: Option<u64>) -> io::Result<Response> {
+    let (reply, wait) = std::sync::mpsc::channel();
+    engine.send(Msg::Request { request, adapting, reply }).map_err(|_| io::ErrorKind::BrokenPipe)?;
+    wait.recv().map_err(|_| io::ErrorKind::BrokenPipe.into())
+}
+
+/// Stratejinin uygulanacagi baglantilar; dosya yollariyla
+pub enum Filter {
+    Only(String),
+    Except(String),
+    Ips(String),
+    Everything,
+}
+
+/// zapret ailesinin (nfqws2, winws2, tpws) ortak yazimi
+#[cfg(not(feature = "vpn"))]
+pub fn zapret_method(c: &mut Command, strategy: &Strategy, filter: Filter) {
+    c.args(strategy.arguments());
+    match filter {
+        Filter::Only(f) => c.arg(format!("--hostlist={f}")),
+        Filter::Except(f) => c.arg(format!("--hostlist-exclude={f}")),
+        Filter::Ips(f) => c.arg(format!("--ipset={f}")),
+        Filter::Everything => c,
+    };
 }
 
 pub type Log = Arc<Mutex<VecDeque<String>>>;
@@ -84,11 +108,14 @@ pub fn serve(options: &Options, tx: Sender<Msg>, inbox: Receiver<Msg>) {
                 s.watch();
                 let _ = reply.send(s.handle(request, adapting));
             }
-            Ok(Msg::Shutdown) | Err(RecvTimeoutError::Disconnected) => break,
+            #[cfg(not(feature = "vpn"))]
+            Ok(Msg::Shutdown) => break,
+            Err(RecvTimeoutError::Disconnected) => break,
             Err(RecvTimeoutError::Timeout) => s.watch(),
         }
     }
     s.stop();
+    platform::active(false);
     platform::secure_dns(false);
 }
 
@@ -100,6 +127,7 @@ impl Service {
     /// Kalici olarak calisiyor: DNS ayari uygulanir, ag degisimi izlenir.
     fn settled(&mut self, config: EngineConfig) {
         platform::secure_dns(config.dns);
+        platform::active(true);
         self.shared.watch(Some(config));
     }
 
@@ -126,6 +154,7 @@ impl Service {
             Request::Stop => {
                 self.stop();
                 if adapting.is_none() {
+                    platform::active(false);
                     platform::secure_dns(false);
                 }
             }
@@ -250,27 +279,28 @@ fn command(engine: &Path, strategy: &Strategy, config: &EngineConfig) -> Result<
         Ok(path(dir.join(name)))
     };
     let filter = if strategy.needs_ips {
-        Some(format!("--ipset={}", list("ips.txt", &config.ip_lines())?))
+        Filter::Ips(list("ips.txt", &config.ip_lines())?)
     } else {
         match config.list_mode {
-            ListMode::Only => Some(format!("--hostlist={}", list("sites.txt", &config.sites)?)),
-            ListMode::Except if !config.except.is_empty() => Some(format!("--hostlist-exclude={}", list("except.txt", &config.except)?)),
-            ListMode::Except => None,
+            ListMode::Only => Filter::Only(list("sites.txt", &config.sites)?),
+            ListMode::Except if !config.except.is_empty() => Filter::Except(list("except.txt", &config.except)?),
+            ListMode::Except => Filter::Everything,
         }
     };
     let mut c = Command::new(&exe);
     c.current_dir(engine);
-    platform::arguments(&mut c, &|name| path(engine.join("lua").join(name)), strategy, config);
+    platform::arguments(&mut c, &|name| path(engine.join("lua").join(name)), config);
     // Filtre ilk (TLS) profile aittir: ses profili `voice_arguments` ile sonra eklenir
-    c.args(filter);
+    platform::method(&mut c, strategy, filter);
     platform::voice_arguments(&mut c, config);
     Ok(c)
 }
 
+#[cfg(not(feature = "vpn"))]
 /// Her stratejinin komutunu motorun `--dry-run` secenegiyle denetler; hicbir sey calistirmaz.
 pub fn check(options: Options) -> io::Result<()> {
     let mut commands = vec![];
-    for s in all() {
+    for s in unhush_core::strategy::all() {
         for list_mode in [ListMode::Only, ListMode::Except] {
             let config = EngineConfig {
                 strategy: s.id.into(),
@@ -302,7 +332,7 @@ pub fn check(options: Options) -> io::Result<()> {
             }
         }
     }
-    println!("{} strateji, {bad} hata", all().len());
+    println!("{} strateji, {bad} hata", unhush_core::strategy::all().len());
     if bad > 0 {
         Err(io::Error::other("bazi stratejiler gecersiz"))
     } else {

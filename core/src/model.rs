@@ -1,0 +1,316 @@
+//! Arayuzun gosterdigi durum. Isi `backend` yapar; burasi komut yollar ve gelen olaylari isler.
+pub use crate::{
+    backend::Outcome,
+    config::{parse_domain, ListMode},
+    settings::Settings,
+    strategy::quick,
+};
+use crate::{
+    backend::{self, candidates, Command, Event, Tried, World},
+    config::{parse_ports, EngineConfig},
+    diagnose::Finding,
+    net::Site,
+    presets::Target,
+    proto::ServiceError,
+    strategy::{self, Strategy},
+};
+use std::sync::{
+    atomic::{AtomicBool, Ordering},
+    mpsc::{self, Receiver, Sender},
+    Arc,
+};
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Power {
+    Off,
+    Starting,
+    On,
+    Stopping,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum SiteState {
+    Unknown,
+    Checking,
+    Open,
+    /// Adres yanlis veriliyor; motor bunu duzeltemez
+    Dns,
+    Blocked,
+}
+
+/// "443" ya da "80,443,50000-50100"
+pub fn valid_ports(s: &str) -> bool {
+    parse_ports(s).is_some()
+}
+
+#[derive(Default)]
+pub struct Finder {
+    pub deep: bool,
+    /// Denenme sirasiyla
+    pub results: Vec<Tried>,
+    pub outcome: Option<Outcome>,
+}
+
+impl Finder {
+    pub fn total(&self) -> usize {
+        candidates(self.deep).len()
+    }
+
+    /// Su an denenen
+    pub fn current(&self) -> &'static Strategy {
+        let all = candidates(self.deep);
+        &all[self.results.len().min(all.len() - 1)]
+    }
+
+    pub fn result(&self, id: &str) -> Option<Tried> {
+        self.results.iter().find(|t| t.id == id).copied()
+    }
+}
+
+pub struct Model {
+    pub power: Power,
+    /// Sinanan siteler ve son durumlari
+    pub sites: Vec<(Target, SiteState)>,
+    pub finder: Option<Finder>,
+    /// None: ilk yanit bekleniyor
+    pub reachable: Option<bool>,
+    pub autostart: bool,
+    /// Servis yeni aga uygun ayari ariyor
+    pub adapting: bool,
+    /// Motorun son satirlari
+    pub log: String,
+    /// Son aramada bulunan, sonucu etkilemis olabilecek programlar
+    pub conflicts: Vec<Finding>,
+    pub error: Option<ServiceError>,
+    /// Motor kendiliginden kapandi
+    pub crashed: Option<String>,
+    commands: Sender<Command>,
+    events: Receiver<Event>,
+    cancel: Arc<AtomicBool>,
+    /// Calisan ayar; ekrandakiyle farkliysa yenisi uygulanir
+    applied: Option<EngineConfig>,
+    changed_at: Option<f64>,
+}
+
+/// Ayar degisince servise gitmeden once bu kadar beklenir (yazarken her harfte yeniden baslamasin).
+const SETTLE: f64 = 0.8;
+
+impl Model {
+    /// `wake`: yeni bir olay gelince cagrilir; arayuz `tick` ile isler.
+    pub fn new(wake: impl Fn() + Send + 'static, world: impl World) -> Self {
+        let (commands, inbox) = mpsc::channel();
+        let (outbox, events) = mpsc::channel();
+        let cancel = Arc::new(AtomicBool::new(false));
+        let stop = cancel.clone();
+        std::thread::spawn(move || {
+            backend::run(world, inbox, stop, |event| {
+                let _ = outbox.send(event);
+                wake();
+            })
+        });
+        Self {
+            power: Power::Off,
+            sites: vec![],
+            finder: None,
+            reachable: None,
+            autostart: false,
+            adapting: false,
+            log: String::new(),
+            conflicts: vec![],
+            error: None,
+            crashed: None,
+            commands,
+            events,
+            cancel,
+            applied: None,
+            changed_at: None,
+        }
+    }
+
+    fn send(&self, command: Command) {
+        let _ = self.commands.send(command);
+    }
+
+    pub fn busy(&self) -> bool {
+        matches!(self.power, Power::Starting | Power::Stopping) || self.finding() || self.any(SiteState::Checking)
+    }
+
+    pub fn any(&self, state: SiteState) -> bool {
+        self.sites.iter().any(|(_, s)| *s == state)
+    }
+
+    pub fn finding(&self) -> bool {
+        self.finder.as_ref().is_some_and(|f| f.outcome.is_none())
+    }
+
+    pub fn can_toggle(&self) -> bool {
+        matches!(self.power, Power::On | Power::Off) && !self.finding() && self.reachable == Some(true)
+    }
+
+    pub fn toggle_power(&mut self, settings: &Settings) {
+        self.error = None;
+        self.crashed = None;
+        if self.power == Power::On {
+            self.power = Power::Stopping;
+            self.applied = None;
+            self.send(Command::Stop);
+        } else {
+            self.apply(settings);
+        }
+        self.check_sites(settings);
+    }
+
+    fn apply(&mut self, settings: &Settings) {
+        let config = settings.engine_config();
+        self.power = Power::Starting;
+        self.applied = Some(config.clone());
+        self.send(Command::Start(config));
+    }
+
+    pub fn check_sites(&mut self, settings: &Settings) {
+        let targets = settings.targets();
+        self.sites = targets.iter().map(|t| (t.clone(), SiteState::Checking)).collect();
+        self.send(Command::Check { targets, timeout: settings.timeout(), dns: settings.dns });
+    }
+
+    pub fn set_autostart(&mut self, on: bool) {
+        self.autostart = on;
+        self.send(Command::Autostart(on));
+    }
+
+    pub fn find(&mut self, settings: &Settings, deep: bool) {
+        self.error = None;
+        self.crashed = None;
+        self.cancel.store(false, Ordering::Relaxed);
+        self.conflicts.clear();
+        self.finder = Some(Finder { deep, ..Finder::default() });
+        self.sites.iter_mut().for_each(|(_, s)| *s = SiteState::Unknown);
+        self.send(Command::Find { config: settings.engine_config(), timeout: settings.timeout(), was_on: self.power == Power::On, deep });
+    }
+
+    /// Denenmekte olan strateji bitince durur.
+    pub fn cancel_find(&mut self) {
+        self.cancel.store(true, Ordering::Relaxed);
+    }
+
+    pub fn cancelling(&self) -> bool {
+        self.finding() && self.cancel.load(Ordering::Relaxed)
+    }
+
+    /// Gelen olaylari isler; ayar degistiyse calisan motora uygular.
+    pub fn tick(&mut self, now: f64, settings: &mut Settings) {
+        while let Ok(event) = self.events.try_recv() {
+            self.handle(event, settings);
+        }
+        // Site listesi degisince ana sayfa yenilerini gostersin
+        let targets = settings.targets();
+        if !self.busy() && !self.sites.iter().map(|(t, _)| t).eq(&targets) {
+            self.sites = targets.into_iter().map(|t| (t, SiteState::Unknown)).collect();
+        }
+        let stale = self.power == Power::On && !self.busy() && !self.adapting && self.applied.as_ref().is_some_and(|a| *a != settings.engine_config());
+        let valid = settings.engine_config().validate().is_ok();
+        if !(stale && valid) {
+            self.changed_at = None;
+        } else if now - *self.changed_at.get_or_insert(now) >= SETTLE {
+            self.changed_at = None;
+            self.apply(settings);
+            self.check_sites(settings);
+        }
+    }
+
+    /// Ayar bekliyor: arayuz o sirada da cizilmeli
+    pub fn settling(&self) -> bool {
+        self.changed_at.is_some()
+    }
+
+    fn handle(&mut self, event: Event, settings: &mut Settings) {
+        match event {
+            Event::Service(None) => {
+                self.reachable = Some(false);
+                self.power = Power::Off;
+                self.applied = None;
+            }
+            Event::Service(Some(status)) => {
+                let first = self.reachable.replace(true).is_none();
+                self.autostart = status.autostart;
+                self.power = if status.running || status.adapting { Power::On } else { Power::Off };
+                self.crashed = status.crashed;
+                self.log = status.log;
+                self.adapting = status.adapting;
+                let chosen = self.applied.as_ref().map(|a| a.strategy.as_str());
+                if !status.running {
+                    if !status.adapting {
+                        self.applied = None;
+                    }
+                } else if !status.adapting && chosen != status.strategy.as_deref() {
+                    // Arayuz acilmadan once calisiyordu ya da servis yeni aga gore degistirdi: onun secimi gecerli
+                    if let Some(s) = status.strategy.as_deref().and_then(strategy::find) {
+                        settings.strategy = s.id.into();
+                    }
+                    self.applied = Some(settings.engine_config());
+                    if !self.finding() {
+                        self.check_sites(settings);
+                    }
+                } else if first {
+                    self.check_sites(settings);
+                }
+            }
+            Event::Failed(e) => {
+                self.power = Power::Off;
+                self.applied = None;
+                self.error = Some(e);
+            }
+            Event::Site(i, state) => {
+                if let Some((_, s)) = self.sites.get_mut(i) {
+                    *s = match state {
+                        Site::Open => SiteState::Open,
+                        Site::Dns => SiteState::Dns,
+                        Site::Blocked => SiteState::Blocked,
+                    };
+                }
+            }
+            Event::Tried(t) => self.finder.iter_mut().for_each(|f| f.results.push(t)),
+            Event::Conflicts(found) => self.conflicts = found,
+            Event::Finished(outcome, best) => {
+                if let Some(id) = best {
+                    settings.strategy = id.into();
+                    self.applied = Some(settings.engine_config());
+                }
+                match outcome {
+                    Outcome::Cancelled => self.finder = None,
+                    _ => self.finder.iter_mut().for_each(|f| f.outcome = Some(outcome)),
+                }
+                self.check_sites(settings);
+            }
+        }
+    }
+}
+
+/// Yardim isterken paylasilacak metin. IP adresi, site listesi, kullanici ya da bilgisayar adi bilerek yoktur.
+pub fn problem_report(settings: &Settings, model: &Model) -> String {
+    let s = settings;
+    let tried = model.finder.iter().flat_map(|f| &f.results).map(|t| format!("{} {}/{}", t.id, t.opened, t.of)).collect::<Vec<_>>().join(", ");
+    let conflicts = crate::diagnose::conflicts().iter().map(|f| f.name).collect::<Vec<_>>().join(", ");
+    let sites = model.sites.iter().map(|(_, s)| format!("{s:?}")).collect::<Vec<_>>().join(", ");
+    format!(
+        "{} {} | {} | {} {}\nservice: {:?}, power: {:?}, adapting: {}\nmethod: {}, mode: {:?}, dns: {}, adapt: {}, voice: {}, ports: {} / {}\nsites: {sites}\ntried: {tried}\nother programs: {conflicts}\nerror: {:?}\ncrash: {}\n--- engine\n{}\n",
+        crate::NAME,
+        crate::VERSION,
+        crate::engine_version(),
+        std::env::consts::OS,
+        std::env::consts::ARCH,
+        model.reachable,
+        model.power,
+        model.adapting,
+        s.strategy,
+        s.list_mode,
+        s.dns,
+        s.adapt,
+        s.voice,
+        s.tcp_ports,
+        s.udp_ports,
+        model.error,
+        model.crashed.as_deref().unwrap_or("-"),
+        model.log,
+    )
+}
