@@ -1,9 +1,10 @@
 //! Yeni surum var mi? Yalniz haber verir; indirip kurmaz.
 use crate::{dns, net, REPOSITORY, VERSION};
+use std::path::Path;
 
 /// Daha yeni bir surum varsa numarasi
 pub fn newer() -> Option<String> {
-    if REPOSITORY.is_empty() {
+    if REPOSITORY.is_empty() || from_pacman() {
         return None;
     }
     let host = "api.github.com";
@@ -11,6 +12,13 @@ pub fn newer() -> Option<String> {
     let body = net::get(ip, host, &format!("/repos/{REPOSITORY}/releases/latest"))?;
     let tag = serde_json::from_slice::<serde_json::Value>(&body).ok()?.get("tag_name")?.as_str()?.trim_start_matches('v').to_owned();
     (parse(&tag)? > parse(VERSION)?).then_some(tag)
+}
+
+/// Pacman kurduysa guncellemeyi de o yapar
+fn from_pacman() -> bool {
+    let ours = std::env::current_exe().is_ok_and(|p| p.starts_with("/usr/lib/unhush"));
+    let has = |dir: &Path| std::fs::read_dir(dir).is_ok_and(|d| d.flatten().any(|e| e.file_name().to_string_lossy().starts_with("unhush-")));
+    ours && has(Path::new("/var/lib/pacman/local"))
 }
 
 fn parse(v: &str) -> Option<[u32; 3]> {

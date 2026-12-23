@@ -47,8 +47,9 @@ mod linux {
         thread::sleep,
         time::Duration,
     };
-    use unhush_core::system::{init, program, registered, Init};
+    use unhush_core::system::{init, program, registered, Init, PACKAGED_EXE, PACKAGED_UNIT};
 
+    const UNIT: &str = "/etc/systemd/system/unhush.service";
     const ENTWARE_SCRIPT: &str = "/opt/etc/init.d/S95unhush";
 
     /// Eklenen dosyalar; kaldirirken yalniz bunlar silinir
@@ -157,10 +158,11 @@ mod linux {
         let exe = exe()?;
         match init {
             Init::Systemd => {
-                let unit = format!(
-                    "[Unit]\nDescription={DESC}\nAfter=network.target\n\n[Service]\nExecStart={exe} run\nRestart=always\nRestartSec=2\n\n[Install]\nWantedBy=multi-user.target\n"
-                );
-                write("/etc/systemd/system/unhush.service", &unit, 0o644)?;
+                if exe == PACKAGED_EXE && Path::new(PACKAGED_UNIT).exists() {
+                    let _ = fs::remove_file(UNIT); // eski kurulumdan kalan paketinkini golgeler
+                } else {
+                    write(UNIT, &include_str!("../../packaging/linux/unhush.service").replace(PACKAGED_EXE, &exe), 0o644)?;
+                }
                 run("systemctl", &["daemon-reload"])?;
                 run("systemctl", &["enable", NAME])?;
                 run("systemctl", &["restart", NAME])?;
@@ -249,9 +251,9 @@ mod linux {
     /// Kurulu ne varsa kaldirir; init sistemi sonradan degismis olabilir, o yuzden dosyalara bakilir.
     pub fn uninstall() -> Done {
         let has = |p: &str| Path::new(p).symlink_metadata().is_ok();
-        if has("/etc/systemd/system/unhush.service") {
+        if has(UNIT) || has(PACKAGED_UNIT) {
             quiet("systemctl", &["disable", "--now", NAME]);
-            let _ = fs::remove_file("/etc/systemd/system/unhush.service");
+            let _ = fs::remove_file(UNIT);
             quiet("systemctl", &["daemon-reload"]);
         }
         if has(ENTWARE_SCRIPT) {

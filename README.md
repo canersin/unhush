@@ -76,7 +76,7 @@ What has been tried so far:
 
 | | Tried on | Not tried yet |
 |---|---|---|
-| Linux | systemd, OpenRC, runit, s6, dinit and sysvinit; nftables and iptables | building with Nix, `unhush-git` from the AUR |
+| Linux | systemd, OpenRC, runit, s6, dinit and sysvinit; nftables and iptables | building with Nix |
 | Android | with root on a blocked line | the VPN mode on a blocked line |
 | OpenWrt | 25.12 on x86 in a virtual machine | real routers, ARM |
 | Entware | the x86 version with its own iptables | real Keenetic and Asus routers |
@@ -120,7 +120,10 @@ On openSUSE: `sudo zypper install --allow-unsigned-rpm ./unhush-<version>-1.x86_
 ```sh
 yay -S unhush-bin    # ready-made
 yay -S unhush-git    # compiled from the latest source
+unhush setup         # starts the service and lets your user control it
 ```
+
+The engine comes from the AUR package `zapret2` or `zapret2-bin`. Do not enable its own `zapret2.service` at the same time.
 
 ### NixOS
 

@@ -76,7 +76,7 @@ Aynı sayfadaki `SHA256SUMS.txt` ile indirdiğini denetleyebilirsin: `sha256sum 
 
 | | Denendi | Henüz denenmedi |
 |---|---|---|
-| Linux | systemd, OpenRC, runit, s6, dinit ve sysvinit; nftables ve iptables | Nix ile derleme, AUR'daki `unhush-git` |
+| Linux | systemd, OpenRC, runit, s6, dinit ve sysvinit; nftables ve iptables | Nix ile derleme |
 | Android | root ile, engelli bir hatta | VPN modu, engelli bir hatta |
 | OpenWrt | 25.12, x86, sanal makinede | gerçek modemler, ARM |
 | Entware | x86 sürümü, kendi iptables'ıyla | gerçek Keenetic ve Asus modemler |
@@ -120,7 +120,10 @@ openSUSE'de: `sudo zypper install --allow-unsigned-rpm ./unhush-<sürüm>-1.x86_
 ```sh
 yay -S unhush-bin    # hazır derlenmiş
 yay -S unhush-git    # son kaynaktan derlenir
+unhush setup         # servisi başlatır, kullanıcına izin verir
 ```
+
+Motor, AUR'daki `zapret2` ya da `zapret2-bin` paketinden gelir. Onun kendi `zapret2.service` servisini aynı anda açma.
 
 ### NixOS
 

@@ -97,9 +97,15 @@ fn read(path: &str) -> String {
     fs::read_to_string(path).unwrap_or_default()
 }
 
+/// Dagitim paketinin koydugu systemd servisi ve calistirdigi program
+pub const PACKAGED_UNIT: &str = "/usr/lib/systemd/system/unhush.service";
+pub const PACKAGED_EXE: &str = "/usr/lib/unhush/unhush-service";
+
 /// Servisin kayitli oldugu dosyalar
-const REGISTERED: [&str; 9] = [
+const REGISTERED: [&str; 10] = [
     "/etc/systemd/system/unhush.service",
+    // Servis dosyasi paketten geliyorsa: acilista baslamasi istenmis
+    "/etc/systemd/system/multi-user.target.wants/unhush.service",
     "/etc/init.d/unhush",
     "/etc/sv/unhush",
     "/etc/runit/sv/unhush",
@@ -121,10 +127,14 @@ pub fn service_exe() -> Option<PathBuf> {
 
 /// Sistemde kurulu baska bir zapret. Dokunulmaz, yalniz soylenir.
 pub fn other_zapret() -> Option<&'static str> {
+    // Arch paketinde motorumuz zapret2 paketindendir: kurulu olmasi degil, kendi servisinin acik olmasi cakisir
+    let shared = service_exe().is_some_and(|p| p.with_file_name("engine").join("nfqws2").is_symlink());
+    let harmless = |p: &str| shared && ["/opt/zapret2", "/usr/lib/systemd/system/zapret2.service"].contains(&p);
     let known = [
         "/opt/zapret2",
         "/opt/zapret",
         "/etc/systemd/system/zapret2.service",
+        "/etc/systemd/system/multi-user.target.wants/zapret2.service",
         "/etc/systemd/system/zapret.service",
         "/usr/lib/systemd/system/zapret2.service",
         "/usr/lib/systemd/system/zapret.service",
@@ -133,7 +143,7 @@ pub fn other_zapret() -> Option<&'static str> {
         "/etc/sv/zapret2",
         "/etc/sv/zapret",
     ];
-    known.into_iter().find(|p| Path::new(p).exists())
+    known.into_iter().find(|p| !harmless(p) && Path::new(p).exists())
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -287,19 +297,22 @@ fn package(name: &str) -> Option<Vec<String>> {
     Some([exe.display().to_string()].into_iter().chain(args.iter().map(|a| a.to_string())).chain([name]).collect())
 }
 
+fn service_file(init: Init) -> &'static str {
+    match init {
+        Init::Systemd if Path::new(PACKAGED_UNIT).exists() => PACKAGED_UNIT,
+        Init::Systemd => "/etc/systemd/system/unhush.service",
+        Init::OpenRc | Init::Sysv | Init::Procd => "/etc/init.d/unhush",
+        Init::Runit => "/etc/sv/unhush",
+        Init::S6 => "/etc/s6/sv/unhush",
+        Init::Dinit => "/etc/dinit.d/unhush",
+        Init::Entware => "/opt/etc/init.d/S95unhush",
+        Init::Rc => "/usr/local/etc/rc.d/unhush",
+    }
+}
+
 /// Kurulum neyi degistirecek
 pub fn changes(l: Lang) -> Vec<String> {
-    let file = match init() {
-        Ok(Init::Systemd) => REGISTERED[0],
-        Ok(Init::OpenRc | Init::Sysv) => REGISTERED[1],
-        Ok(Init::Runit) => "/etc/sv/unhush",
-        Ok(Init::S6) => "/etc/s6/sv/unhush",
-        Ok(Init::Dinit) => REGISTERED[5],
-        Ok(Init::Procd) => REGISTERED[1],
-        Ok(Init::Entware) => REGISTERED[7],
-        Ok(Init::Rc) => REGISTERED[8],
-        Err(_) => "?",
-    };
+    let file = init().map_or("?", service_file);
     let table = if cfg!(target_os = "freebsd") {
         "ipfw: set 27"
     } else if program("nft").is_some() {
@@ -425,6 +438,14 @@ impl Check {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn announced_service_file_is_a_registered_one() {
+        for i in [Init::Systemd, Init::OpenRc, Init::Sysv, Init::Procd, Init::Runit, Init::S6, Init::Dinit, Init::Entware, Init::Rc] {
+            let file = service_file(i);
+            assert!(REGISTERED.contains(&file) || file == PACKAGED_UNIT, "{i:?}: {file}");
+        }
+    }
 
     #[test]
     fn checks_cover_the_basics() {
