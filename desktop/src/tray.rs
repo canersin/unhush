@@ -210,7 +210,11 @@ pub fn run() {
             let [switch, open, quit] = [v.switch(), v.open(), v.quit()].map(|t| MenuItem::new(t, true, None));
             let menu = Menu::with_items(&[&status, &switch, &PredefinedMenuItem::separator(), &open, &quit]).ok()?;
             let builder = TrayIconBuilder::new().with_menu(Box::new(menu)).with_menu_on_left_click(cfg!(target_os = "macos")).with_tooltip(v.title());
-            Some(Parts { icon: builder.with_icon_templated(icon(v)?).build().ok()?, status, switch, open, quit })
+            #[cfg(target_os = "macos")]
+            let builder = builder.with_icon_templated(icon(v)?);
+            #[cfg(not(target_os = "macos"))]
+            let builder = builder.with_icon(icon(v)?);
+            Some(Parts { icon: builder.build().ok()?, status, switch, open, quit })
         }
 
         fn refresh(&mut self, view: View) {
@@ -222,7 +226,11 @@ pub fn run() {
             p.open.set_text(view.open());
             p.quit.set_text(view.quit());
             let _ = p.icon.set_tooltip(Some(view.title()));
+            // macOS simgeyi cubugun rengine boyar; oteki sistemlerde bu cagri yok
+            #[cfg(target_os = "macos")]
             let _ = p.icon.set_icon_templated(icon(view));
+            #[cfg(not(target_os = "macos"))]
+            let _ = p.icon.set_icon(icon(view));
         }
     }
 
