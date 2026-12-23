@@ -1,21 +1,24 @@
-//! Linux: nfqws2 + nftables. Paketler NFQUEUE ile motora gider; kurallar servis durunca silinir.
-use crate::{engine::Log, guard, resolver};
+//! Linux ve root'lu Android: nfqws2. Paketler NFQUEUE ile motora gider; kurallar servis durunca silinir.
+//! Kurallar nftables ile, o yoksa ya da cekirdek desteklemiyorsa `iptables` ile kurulur.
+use crate::{engine::Log, guard, iptables, resolver};
 use std::{
     fs, io,
+    io::Write,
     os::unix::{fs::PermissionsExt, process::CommandExt},
     path::{Path, PathBuf},
-    process::{Child, Command},
+    process::{Child, Command, Stdio},
 };
-use unhush_core::{config::EngineConfig, strategy::VOICE};
+use unhush_core::{
+    config::{format_ports, parse_ports, EngineConfig},
+    strategy::VOICE,
+};
 
 pub const ENGINE: &str = "nfqws2";
 pub const SOCKET_MODE: u32 = 0o666; // kimin komut verebilecegini peer_uid denetler
 pub const QUEUE: u16 = 210;
-#[cfg(not(target_os = "android"))]
 const TABLE: &str = "unhush";
 /// nfqws2 kendi paketlerini bu bitle isaretler (varsayilani)
 pub const MARK: u32 = 0x4000_0000;
-#[cfg(not(target_os = "android"))]
 const DNS_TABLE: &str = "unhush_dns";
 
 pub use crate::socket::run;
@@ -34,7 +37,7 @@ pub fn allowed_users() -> Vec<u32> {
     fs::read(state_dir().join("users.json")).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default()
 }
 
-#[cfg(not(target_os = "android"))]
+#[cfg_attr(target_os = "android", allow(dead_code))]
 pub fn allow_users(new: &[u32]) -> io::Result<()> {
     let mut all = allowed_users();
     all.extend(new);
@@ -50,10 +53,36 @@ pub fn create_run_dir(dir: &Path) -> io::Result<()> {
     fs::set_permissions(dir, fs::Permissions::from_mode(0o755))
 }
 
-/// Servis oldurulmusse kurallar kalmis olabilir.
+/// Servis oldurulmusse kurallar ve motor kalmis olabilir.
 pub fn recover() {
     detach();
     secure_dns(false);
+    kill_leftover();
+}
+
+/// Bizim kuyruga bagli kalan motor yenisinin acilmasini engeller. (Motor yetki birakinca cekirdek
+/// `before_spawn`daki "servisle birlikte ol" istegini siler; systemd disinda kimse onu kapatmaz.)
+fn kill_leftover() {
+    let ours = || {
+        fs::read_dir("/proc").into_iter().flatten().flatten().filter_map(|d| {
+            let pid: i32 = d.file_name().to_str()?.parse().ok()?;
+            let line = fs::read(d.path().join("cmdline")).ok()?;
+            let mut args = line.split(|b| *b == 0);
+            let engine = args.next()?.ends_with(format!("/{ENGINE}").as_bytes());
+            (engine && args.next()? == format!("--qnum={QUEUE}").as_bytes()).then_some(pid)
+        })
+    };
+    for _ in 0..40 {
+        let mut any = false;
+        ours().for_each(|pid| {
+            any = true;
+            unsafe { libc::kill(pid, libc::SIGKILL) };
+        });
+        if !any {
+            return;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
 }
 
 pub fn arguments(c: &mut Command, lua: &dyn Fn(&str) -> String, config: &EngineConfig) {
@@ -76,7 +105,7 @@ pub fn voice_arguments(c: &mut Command, config: &EngineConfig) {
 }
 
 pub fn before_spawn(c: &mut Command) {
-    // Servis olurse motor da olsun. Bu cagri servisin ana is parcaciginda yapilir, o da surekli yasar.
+    // Servis motor daha acilirken olurse motor da olsun; sonrasi `kill_leftover`in isi. Bu cagri servisin ana is parcaciginda yapilir, o da surekli yasar.
     unsafe {
         c.pre_exec(|| {
             libc::prctl(libc::PR_SET_PDEATHSIG, libc::SIGTERM);
@@ -108,18 +137,22 @@ pub fn terminate(child: &mut Child) {
 
 pub fn attach(config: &EngineConfig, _temporary: bool) -> Result<(), String> {
     guard::start();
-    #[cfg(target_os = "android")]
-    return crate::iptables::attach(config);
-    #[cfg(not(target_os = "android"))]
-    apply(&ruleset(config))
+    match apply(&ruleset(config)) {
+        Err(_) if iptables::available() => iptables::attach(config),
+        r => r,
+    }
 }
 
-#[cfg(not(target_os = "android"))]
-use std::{io::Write, process::Stdio};
-#[cfg(not(target_os = "android"))]
-use unhush_core::config::{format_ports, parse_ports};
+/// Kurallarimiz hala yerinde mi
+pub fn attached() -> bool {
+    match nft() {
+        Ok(nft) if !iptables::used() => {
+            Command::new(nft).args(["list", "table", "inet", TABLE]).stdout(Stdio::null()).stderr(Stdio::null()).status().map_or(true, |s| s.success())
+        }
+        _ => iptables::attached(),
+    }
+}
 
-#[cfg(not(target_os = "android"))]
 fn apply(rules: &str) -> Result<(), String> {
     let mut nft =
         Command::new(nft()?).args(["-f", "-"]).stdin(Stdio::piped()).stderr(Stdio::piped()).stdout(Stdio::null()).spawn().map_err(|e| e.to_string())?;
@@ -134,16 +167,13 @@ fn apply(rules: &str) -> Result<(), String> {
     }
 }
 
-#[cfg(target_os = "android")]
-pub fn secure_dns(on: bool) {
-    crate::iptables::secure_dns(Some(on).filter(|on| *on).and_then(|_| resolver::port().ok()));
-}
-
 /// Giden DNS sorularini sifreli DNS'e soran kendi kapimiza yonlendirir; sistemin DNS ayarina dokunmaz.
 /// Eski cekirdekte kural eklenemezse yalniz bu ozellik calismaz.
-#[cfg(not(target_os = "android"))]
 pub fn secure_dns(on: bool) {
-    let Some(port) = Some(on).filter(|on| *on).and_then(|_| resolver::port().ok()) else { return delete(DNS_TABLE) };
+    let Some(port) = Some(on).filter(|on| *on).and_then(|_| resolver::port().ok()) else {
+        delete(DNS_TABLE);
+        return iptables::secure_dns(None);
+    };
     let out = format!("oifname != \"lo\" meta mark & {MARK:#x} == 0");
     let rules = format!(
         "add table inet {DNS_TABLE}
@@ -157,33 +187,33 @@ table inet {DNS_TABLE} {{
 }}
 "
     );
-    if let Err(e) = apply(&rules) {
-        eprintln!("sifreli DNS acilamadi: {e}");
+    match apply(&rules) {
+        Err(_) if iptables::available() => iptables::secure_dns(Some(port)),
+        Err(e) => eprintln!("sifreli DNS acilamadi: {e}"),
+        Ok(()) => {}
     }
 }
 
 pub fn detach() {
-    #[cfg(target_os = "android")]
-    crate::iptables::detach();
-    #[cfg(not(target_os = "android"))]
     delete(TABLE);
+    iptables::detach();
 }
 
-#[cfg(not(target_os = "android"))]
 fn delete(table: &str) {
     if let Ok(nft) = nft() {
         let _ = Command::new(nft).args(["delete", "table", "inet", table]).stdout(Stdio::null()).stderr(Stdio::null()).status();
     }
 }
 
-#[cfg(not(target_os = "android"))]
 fn nft() -> Result<&'static str, String> {
-    ["/usr/sbin/nft", "/sbin/nft", "/usr/bin/nft"].into_iter().find(|p| Path::new(p).exists()).ok_or_else(|| "nftables (nft) yok".to_owned())
+    ["/usr/sbin/nft", "/sbin/nft", "/usr/bin/nft", "/run/current-system/sw/bin/nft"]
+        .into_iter()
+        .find(|p| Path::new(p).exists())
+        .ok_or_else(|| "nftables (nft) yok".to_owned())
 }
 
 /// zapret2 belgesindeki kurallar: giden baglantilarin ilk paketleri ve gelen SYN-ACK/FIN/RST motora gider.
 /// `bypass`: motor calismiyorsa paketler normal gecer, internet kesilmez.
-#[cfg(not(target_os = "android"))]
 fn ruleset(config: &EngineConfig) -> String {
     // Kurala metin degil, cozulmus sayilar girer
     let ports = |s: &str| format!("{{ {} }}", format_ports(&parse_ports(s).unwrap_or_default(), ", "));

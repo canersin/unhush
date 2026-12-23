@@ -22,6 +22,7 @@ use unhush_core::{
     net::Site,
     presets::Target,
     proto::{Request, Response, ServiceError, Status},
+    system::{Check, Item, RootError, State},
 };
 
 /// Sahte servis ve ag: `works` stratejileri engeli asar.
@@ -138,12 +139,43 @@ fn shot(h: &mut Harness<App>, name: &str) {
     }
 }
 
+fn missing_checks() -> Vec<Check> {
+    let check = |item, state, fix: &[&str]| Check {
+        item,
+        state,
+        detail: "ayrinti".into(),
+        fix: (!fix.is_empty()).then(|| fix.iter().map(|s| s.to_string()).collect()),
+    };
+    vec![
+        check(Item::Service, State::Missing, &["/yok/unhush-service", "install"]),
+        check(Item::Init, State::Ok, &[]),
+        check(Item::Firewall, State::Missing, &["/yok/apt-get", "install", "-y", "nftables"]),
+        check(Item::Kernel, State::Warn, &[]),
+    ]
+}
+
+/// Kur'a basmak hemen calistirmaz: once ne degisecegi gosterilir.
+#[test]
+fn installing_shows_the_changes_first() {
+    let mut h = with(Fake { no_service: true, ..Fake::default() }, (640.0, 1400.0), Lang::Tr);
+    h.state_mut().page = Page::System;
+    h.state_mut().system.checks = missing_checks();
+    h.run();
+    h.get_by_label("Kur").click();
+    h.run();
+    assert!(h.state().system.confirm.is_some());
+    h.get_by_label("Kurulunca ne değişecek?");
+    h.get_by_label("Vazgeç").click();
+    h.run();
+    assert!(h.state().system.confirm.is_none() && h.state().system.error.is_none());
+}
+
 fn every_page_fits(size: (f32, f32)) {
     {
         for lang in [Lang::Tr, Lang::En] {
             for page in Page::ALL {
                 {
-                    let mut h = harness(size, lang);
+                    let mut h = with(Fake { no_service: page == Page::System, ..Fake::default() }, size, lang);
                     let app = h.state_mut();
                     app.page = page;
                     app.settings.sites.push(format!("{}.example.com", "cok-uzun-bir-alan-adi".repeat(3)));
@@ -151,6 +183,11 @@ fn every_page_fits(size: (f32, f32)) {
                         let results = quick()[..9].iter().enumerate().map(|(i, s)| Tried { id: s.id, opened: (i % 4) as u8, of: 3 }).collect();
                         app.model.finder = Some(Finder { deep: false, results, outcome: Some(Outcome::NoneWorked) });
                         app.model.conflicts = vec![Finding { kind: Kind::Vpn, name: "Cloudflare WARP" }];
+                    }
+                    if page == Page::System {
+                        app.system.checks = missing_checks();
+                        app.system.confirm = Some(vec!["/usr/lib/unhush/unhush-service".into(), "install".into()]);
+                        app.system.error = Some(RootError::Manual("sudo /usr/lib/unhush/unhush-service install".into()));
                     }
                     if page == Page::Home && lang == Lang::Tr {
                         app.model.power = Power::On;
@@ -280,7 +317,8 @@ fn empty_list_is_explained() {
 fn every_tab_opens_its_page() {
     let mut h = harness((400.0, 480.0), Lang::Tr);
     h.run();
-    for page in Page::ALL {
+    // Sistem kontrolu bir sekme degil, Gelismis sayfasindan acilir
+    for page in Page::ALL.into_iter().filter(|p| *p != Page::System) {
         h.get_by_label(page.title(Lang::Tr)).click();
         h.run();
         assert_eq!(h.state().page, page);

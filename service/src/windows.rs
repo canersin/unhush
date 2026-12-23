@@ -116,6 +116,11 @@ pub fn terminate(child: &mut Child) {
 }
 
 /// WinDivert'i winws2 kendisi acip kapatir.
+/// Kurallari baskasi silebilir mi: yalniz Linux'ta
+pub fn attached() -> bool {
+    true
+}
+
 pub fn attach(_: &EngineConfig, _temporary: bool) -> Result<(), String> {
     Ok(())
 }

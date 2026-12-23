@@ -41,6 +41,7 @@ pub enum Request {
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
 pub struct Status {
     /// Calisan servisin surumu
     pub version: String,
@@ -53,6 +54,8 @@ pub struct Status {
     pub log: String,
     /// Motor kendiliginden kapandiysa son satirlari
     pub crashed: Option<String>,
+    /// Son ayar interneti kestigi icin geri alindi
+    pub reverted: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]

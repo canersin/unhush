@@ -97,6 +97,11 @@ fn networksetup(args: &[&str]) -> String {
     out.map(|o| String::from_utf8_lossy(&o.stdout).into_owned() + &String::from_utf8_lossy(&o.stderr)).unwrap_or_else(|e| format!("Error: {e}"))
 }
 
+/// Kurallari baskasi silebilir mi: yalniz Linux'ta
+pub fn attached() -> bool {
+    true
+}
+
 pub fn attach(_: &EngineConfig, temporary: bool) -> Result<(), String> {
     relay::start(PORT, ENGINE_PORT).map_err(|e| format!("127.0.0.1:{PORT}: {e}"))?;
     if temporary {

@@ -1,0 +1,31 @@
+# Template file for 'unhush'   (void-packages/srcpkgs/unhush/template)
+pkgname=unhush
+version=0.1.0
+revision=1
+_zapret=1.0.9
+archs="x86_64* aarch64*"
+build_style=cargo
+hostmakedepends="pkg-config"
+depends="nftables"
+short_desc="Opens blocked sites with one button (GUI, CLI and service around zapret2)"
+maintainer="canersin <139127503+canersin@users.noreply.github.com>"
+license="GPL-3.0-only, MIT"
+homepage="https://github.com/canersin/unhush"
+distfiles="https://github.com/canersin/unhush/archive/refs/tags/v${version}.tar.gz
+ https://github.com/bol-van/zapret2/releases/download/v${_zapret}/zapret2-v${_zapret}.tar.gz"
+checksum="0000000000000000000000000000000000000000000000000000000000000000
+ 00144e38f19ad1a82e5671310fcf854f0a27a7af3a17e2038b027336eb8caac6"
+skip_extraction="zapret2-v${_zapret}.tar.gz"
+nostrip=yes
+
+do_build() {
+	cargo auditable build --release --locked --target ${RUST_TARGET}
+}
+
+do_install() {
+	local engine=linux-x86_64
+	case "$XBPS_TARGET_MACHINE" in aarch64*) engine=linux-arm64 ;; esac
+	ENGINE_ARCHIVE="${XBPS_SRCDISTDIR}/${pkgname}-${version}/zapret2-v${_zapret}.tar.gz" \
+		sh packaging/fetch-engine.sh $engine "${wrksrc}/engine"
+	sh packaging/linux/stage.sh "${DESTDIR}" /usr/lib/unhush target/${RUST_TARGET}/release target/${RUST_TARGET}/release "${wrksrc}/engine"
+}

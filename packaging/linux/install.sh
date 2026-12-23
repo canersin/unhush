@@ -26,14 +26,19 @@ if [ "$(od -An -tx1 -j18 -N1 "$SRC/unhush-service" | tr -d ' ')" != "$ELF" ]; th
     tr_ "Bu paket bu işlemci için değil ($(uname -m))." "This package is not for this processor ($(uname -m))."; exit 1
 fi
 
-if ! command -v nft >/dev/null 2>&1 && [ ! -x /usr/sbin/nft ] && [ ! -x /sbin/nft ]; then
+has() { command -v "$1" >/dev/null 2>&1 || [ -x "/usr/sbin/$1" ] || [ -x "/sbin/$1" ]; }
+if ! has nft && ! has iptables; then
     tr_ "nftables gerekli. Şununla kur, sonra yeniden çalıştır:" "nftables is needed. Install it, then run this again:"
     for p in "apt-get:apt-get install nftables" "dnf:dnf install nftables" "pacman:pacman -S nftables" "zypper:zypper install nftables" \
         "apk:apk add nftables" "xbps-install:xbps-install nftables" "emerge:emerge net-firewall/nftables"; do
-        command -v "${p%%:*}" >/dev/null 2>&1 && echo "  sudo ${p#*:}"
+        has "${p%%:*}" && echo "  ${p#*:}"
     done
     exit 1
 fi
+
+for z in /opt/zapret2 /opt/zapret; do
+    [ ! -e "$z" ] || tr_ "Not: $z kurulu. Dokunulmayacak; ikisini birlikte çalıştırma." "Note: $z is installed. It is left alone; do not run both."
+done
 
 GUI=1
 if [ "${1:-}" = --cli ] || [ ! -f "$SRC/unhush-app" ]; then GUI=0; fi
@@ -47,10 +52,11 @@ rm -rf "$DEST.old"
 [ ! -d "$DEST" ] || mv "$DEST" "$DEST.old"
 mv "$DEST.new" "$DEST"
 
-# Arayuzu ve komutu parolasiz kullanabilecek kisi: kurulumu baslatan
-WHO=${SUDO_UID:-${PKEXEC_UID:-}}
-[ -n "$WHO" ] || { [ -z "${DOAS_USER:-}" ] || WHO=$(id -u "$DOAS_USER"); }
-if ! "$DEST/unhush-service" install ${WHO:+--allow-uid "$WHO"}; then
+# SELinux: servisin /opt'tan baslatilabilmesi icin
+[ ! -e /sys/fs/selinux/enforce ] || chcon -t bin_t "$DEST"/unhush* "$DEST/engine/nfqws2" 2>/dev/null || true
+
+# Kurulumu baslatan kisi (sudo/doas/pkexec bildirir) arayuzu ve komutu parolasiz kullanabilir
+if ! "$DEST/unhush-service" install; then
     tr_ "Servis kurulamadı." "The service could not be installed."; exit 1
 fi
 rm -rf "$DEST.old"

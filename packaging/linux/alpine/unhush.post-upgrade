@@ -1,0 +1,2 @@
+#!/bin/sh
+/usr/lib/unhush/unhush-service refresh || true

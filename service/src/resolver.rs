@@ -103,6 +103,13 @@ fn network_servers() -> Vec<IpAddr> {
             }
         });
     }
+    if cfg!(target_os = "android") {
+        // "DnsAddresses: [ /192.168.1.1,/fe80::1 ]"
+        let text = std::process::Command::new("/system/bin/dumpsys").arg("connectivity").output().map(|o| String::from_utf8_lossy(&o.stdout).into_owned());
+        let text = text.unwrap_or_default();
+        let list = text.split("DnsAddresses: [").nth(1).and_then(|t| t.split(']').next()).unwrap_or_default();
+        out = list.split(',').filter_map(|a| a.trim().trim_start_matches('/').parse().ok()).collect();
+    }
     out.truncate(2);
     out
 }

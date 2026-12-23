@@ -1,0 +1,3 @@
+case "$ACTION" in
+pre) [ "$UPDATE" = yes ] || usr/lib/unhush/unhush-service uninstall || true ;;
+esac

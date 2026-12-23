@@ -34,41 +34,45 @@ fn exe() -> Result<String, String> {
 }
 
 #[cfg(target_os = "linux")]
-pub use linux::{install, uninstall};
+pub use linux::{install, refresh, uninstall};
 
 #[cfg(target_os = "linux")]
 mod linux {
     use super::*;
     use crate::platform;
     use std::{
-        os::unix::fs::{symlink, PermissionsExt},
+        os::unix::fs::{symlink, MetadataExt, PermissionsExt},
         path::PathBuf,
+        sync::Mutex,
         thread::sleep,
         time::Duration,
     };
+    use unhush_core::system::{init, program, registered, Init};
 
-    #[derive(Clone, Copy, PartialEq, Debug)]
-    enum Init {
-        Systemd,
-        OpenRc,
-        Runit,
-        S6,
-        Dinit,
-        Sysv,
+    /// Eklenen dosyalar; kaldirirken yalniz bunlar silinir
+    static ADDED: Mutex<Vec<PathBuf>> = Mutex::new(vec![]);
+
+    fn record() -> PathBuf {
+        platform::state_dir().join("installed.json")
+    }
+
+    fn added(path: &Path) {
+        ADDED.lock().unwrap_or_else(|e| e.into_inner()).push(path.into());
     }
 
     fn quiet(program: &str, args: &[&str]) -> bool {
         run(program, args).is_ok()
     }
 
-    fn found(program: &str) -> bool {
-        ["/usr/bin", "/usr/sbin", "/bin", "/sbin", "/usr/local/bin", "/command"].iter().any(|d| Path::new(d).join(program).exists())
+    fn found(name: &str) -> bool {
+        program(name).is_some()
     }
 
     fn write(path: impl AsRef<Path>, text: &str, mode: u32) -> Done {
         let path = path.as_ref();
         let e = |e: io::Error| format!("{}: {e}", path.display());
         fs::create_dir_all(path.parent().unwrap_or(Path::new("/"))).map_err(e)?;
+        added(path);
         fs::write(path, text).map_err(e)?;
         fs::set_permissions(path, fs::Permissions::from_mode(mode)).map_err(e)
     }
@@ -77,6 +81,7 @@ mod linux {
         if at.symlink_metadata().is_ok() {
             return Ok(());
         }
+        added(at);
         symlink(target, at).map_err(|e| format!("{}: {e}", at.display()))
     }
 
@@ -95,31 +100,58 @@ mod linux {
         })
     }
 
-    fn detect() -> Result<Init, String> {
-        let pid1 = fs::read_to_string("/proc/1/comm").unwrap_or_default();
-        let pid1 = pid1.trim();
-        let dir = |d: &str| Path::new(d).is_dir();
-        Ok(if dir("/run/systemd/system") {
-            Init::Systemd
-        } else if pid1 == "dinit" {
-            Init::Dinit
-        } else if pid1.starts_with("runit") || dir("/run/runit") {
-            Init::Runit
-        } else if pid1.starts_with("s6-svscan") || dir("/run/s6-rc") || dir("/run/s6") {
-            Init::S6
-        } else if dir("/run/openrc") || pid1 == "openrc-init" {
-            Init::OpenRc
-        } else if dir("/etc/init.d") {
-            Init::Sysv
-        } else {
-            return Err(format!("init sistemi taninmadi (PID 1: {pid1})"));
+    /// Servisi root calistiracak: baska biri degistirebiliyorsa kurulmaz.
+    fn owned_by_root(exe: &Path) -> Done {
+        for p in exe.ancestors() {
+            let m = fs::metadata(p).map_err(|e| format!("{}: {e}", p.display()))?;
+            let mode = m.mode();
+            if m.uid() != 0 || mode & 0o002 != 0 || (mode & 0o020 != 0 && m.gid() != 0) {
+                return Err(format!("{}: root disinda biri degistirebilir / can be changed by someone other than root", p.display()));
+            }
+        }
+        Ok(())
+    }
+
+    /// Kurulumu baslatan kisi parolasiz kullanabilsin. Bu degiskenleri sudo, pkexec ve doas kendisi yazar.
+    fn caller() -> Option<u32> {
+        let var = |k: &str| std::env::var(k).ok();
+        let id = var("PKEXEC_UID").or_else(|| var("SUDO_UID")).and_then(|v| v.parse().ok());
+        id.or_else(|| {
+            let user = var("DOAS_USER")?;
+            let users = fs::read_to_string("/etc/passwd").ok()?;
+            users.lines().map(|l| l.split(':').collect::<Vec<_>>()).find(|f| f.first() == Some(&user.as_str()))?.get(2)?.parse().ok()
         })
     }
 
-    /// Komut verebilecek kullanicilar saklanir; yeniden kurmak oncekileri silmez.
+    /// Paket guncellendi: servis kayitliysa yeni surumle yeniden baslar.
+    pub fn refresh() -> Done {
+        if registered() {
+            install(&[])
+        } else {
+            Ok(())
+        }
+    }
+
     pub fn install(allow: &[u32]) -> Done {
+        owned_by_root(Path::new(&exe()?))?;
+        let new = !registered();
+        let before = fs::read(record()).ok().and_then(|b| serde_json::from_slice::<Vec<PathBuf>>(&b).ok());
+        ADDED.lock().unwrap_or_else(|e| e.into_inner()).extend(before.into_iter().flatten());
+        let done = register(&allow.iter().copied().chain(caller()).collect::<Vec<_>>());
+        let mut files = ADDED.lock().unwrap_or_else(|e| e.into_inner()).clone();
+        files.sort();
+        files.dedup();
+        let _ = fs::create_dir_all(platform::state_dir()).and_then(|_| fs::write(record(), serde_json::to_vec_pretty(&files)?));
+        if done.is_err() && new {
+            let _ = uninstall(); // yarim kurulum kalmasin
+        }
+        done
+    }
+
+    /// Komut verebilecek kullanicilar saklanir; yeniden kurmak oncekileri silmez.
+    fn register(allow: &[u32]) -> Done {
         platform::allow_users(allow).map_err(|e| e.to_string())?;
-        let init = detect()?;
+        let init = init().map_err(|p| format!("init sistemi taninmadi / unknown init system (PID 1: {p})"))?;
         let exe = exe()?;
         match init {
             Init::Systemd => {
@@ -239,6 +271,12 @@ mod linux {
             let _ = fs::remove_file("/etc/dinit.d/unhush");
         }
         platform::recover();
+        let files = fs::read(record()).ok().and_then(|b| serde_json::from_slice::<Vec<PathBuf>>(&b).ok()).unwrap_or_default();
+        for f in files.iter().filter(|f| f.to_string_lossy().contains(NAME)) {
+            let _ = fs::remove_file(f);
+        }
+        let _ = fs::remove_dir_all(platform::state_dir());
+        let _ = fs::remove_dir_all(platform::run_dir());
         Ok(())
     }
 

@@ -1,17 +1,43 @@
-//! Root'lu Android: cogu telefonda nftables komutu yoktur, ayni kurallar iptables ile kurulur.
+//! nftables olmayan Linux'ta ve root'lu Android'de ayni kurallar iptables ile kurulur.
 //! Her sey kendi zincirlerimizdedir; silmek otekilerin kurallarina dokunmaz.
-use crate::linux::{MARK, QUEUE};
-use std::process::{Command, Stdio};
+use crate::linux::{run_dir, MARK, QUEUE};
+use std::{
+    fs,
+    path::Path,
+    process::{Command, Stdio},
+};
 use unhush_core::config::{format_ports, parse_ports, EngineConfig};
 
 const POST: &str = "unhush_post";
 const PRE: &str = "unhush_pre";
 const DNS: &str = "unhush_dns";
-const FAMILIES: [&str; 2] = ["/system/bin/iptables", "/system/bin/ip6tables"];
+const FAMILIES: [&str; 2] = ["iptables", "ip6tables"];
+
+fn find(program: &str) -> Option<String> {
+    ["/system/bin", "/usr/sbin", "/sbin", "/usr/bin"].iter().map(|d| format!("{d}/{program}")).find(|p| Path::new(p).exists())
+}
+
+pub fn available() -> bool {
+    find(FAMILIES[0]).is_some()
+}
+
+/// Kullanildiysa iz birakir: kullanilmadiysa silmek icin de calistirilmaz (cekirdege bosuna modul yukletir).
+pub fn used() -> bool {
+    run_dir().join("iptables").exists()
+}
+
+fn mark_used() {
+    let _ = fs::create_dir_all(run_dir()).and_then(|_| fs::write(run_dir().join("iptables"), ""));
+}
+
+pub fn attached() -> bool {
+    run(FAMILIES[0], &format!("-t mangle -C POSTROUTING -j {POST}")).is_ok()
+}
 
 fn run(program: &str, args: &str) -> Result<(), String> {
     // Argumanlar burada, sabit metin ve cozulmus sayilardan kurulur; kabuk kullanilmaz
-    let out = Command::new(program).arg("-w").args(args.split(' ')).stdin(Stdio::null()).output().map_err(|e| format!("{program}: {e}"))?;
+    let exe = find(program).ok_or_else(|| format!("{program} yok"))?;
+    let out = Command::new(exe).arg("-w").args(args.split(' ')).stdin(Stdio::null()).output().map_err(|e| format!("{program}: {e}"))?;
     if out.status.success() {
         Ok(())
     } else {
@@ -33,6 +59,7 @@ fn drop_chain(program: &str, table: &str, name: &str, hook: &str) {
 }
 
 pub fn attach(config: &EngineConfig) -> Result<(), String> {
+    mark_used();
     rules(FAMILIES[0], config)?;
     // IPv6 kurallari bazi cekirdeklerde yok; IPv4 yine calisir
     if rules(FAMILIES[1], config).is_err() {
@@ -58,7 +85,13 @@ fn rules(program: &str, config: &EngineConfig) -> Result<(), String> {
     if config.voice {
         add(POST, &format!("! -o lo {ours} -p udp -m multiport --dports {udp}"), "original", 9)?;
     }
-    add(PRE, &format!("! -i lo -p tcp -m multiport --sports {tcp}"), "reply", 3)
+    add(PRE, &format!("! -i lo -p tcp -m multiport --sports {tcp}"), "reply", 3)?;
+    // Baglantinin kapanisi: motor izlemeyi biraksin (zapret2 belgesindeki kurallar)
+    for flag in ["FIN", "RST"] {
+        run(program, &format!("-t mangle -A {POST} ! -o lo {ours} -p tcp -m multiport --dports {tcp} --tcp-flags {flag} {flag} {queue}"))?;
+        run(program, &format!("-t mangle -A {PRE} ! -i lo -p tcp -m multiport --sports {tcp} --tcp-flags {flag} {flag} {queue}"))?;
+    }
+    Ok(())
 }
 
 fn drop_both(program: &str) {
@@ -67,10 +100,17 @@ fn drop_both(program: &str) {
 }
 
 pub fn detach() {
-    FAMILIES.iter().for_each(|p| drop_both(p));
+    if used() {
+        FAMILIES.iter().for_each(|p| drop_both(p));
+    }
 }
 
 pub fn secure_dns(port: Option<u16>) {
+    if port.is_some() {
+        mark_used();
+    } else if !used() {
+        return;
+    }
     for program in FAMILIES {
         drop_chain(program, "nat", DNS, "OUTPUT");
         let Some(port) = port else { continue };

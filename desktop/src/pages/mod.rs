@@ -1,3 +1,6 @@
+//! Sayfalar
+pub mod system;
+
 use crate::{
     app::{App, Page},
     file_pick,
@@ -25,6 +28,22 @@ pub fn show(app: &mut App, ui: &mut Ui) {
         Page::Appearance => appearance(app, ui, l),
         Page::Advanced => advanced(app, ui, l),
         Page::About => about(app, ui, l),
+        Page::System => system::show(app, ui, l),
+    }
+}
+
+/// Ne oldu, ne yapmali; ilk satirdan sonrasi "Ayrintilar" altinda.
+fn problem(ui: &mut Ui, l: Lang, id: &str, text: &str) {
+    let (head, rest) = text.split_once('\n').unwrap_or((text, ""));
+    notice(ui, Icon::Warning, pal().err, head);
+    details(ui, l, id, rest);
+}
+
+fn details(ui: &mut Ui, l: Lang, id: &str, text: &str) {
+    if !text.is_empty() {
+        egui::CollapsingHeader::new(RichText::new(l.t("Ayrıntılar", "Details")).size(12.5).color(pal().muted)).id_salt(id).show(ui, |ui| {
+            ui.add(egui::Label::new(RichText::new(text).monospace().size(11.5).color(pal().muted)).wrap().selectable(true));
+        });
     }
 }
 
@@ -65,11 +84,22 @@ fn home(app: &mut App, ui: &mut Ui, l: Lang) {
                 "The service is the privileged part that opens sites. It runs by itself once the app is installed.",
             ),
         );
+        if cfg!(target_os = "linux") {
+            ui.vertical_centered(|ui| {
+                if pill(ui, Kind::Filled, None, l.t("Eksikleri göster ve kur", "See what is missing and install"), 0.0).clicked() {
+                    app.page = Page::System;
+                }
+            });
+        }
     }
     if let Some(e) = &app.model.error {
-        notice(ui, Icon::Warning, pal().err, &names::error(e, l));
+        problem(ui, l, "error", &names::error(e, l));
     } else if let Some(log) = &app.model.crashed {
-        notice(ui, Icon::Warning, pal().err, &format!("{}\n{log}", l.t("Motor kendiliğinden kapandı.", "The engine stopped by itself.")));
+        problem(ui, l, "crash", &format!("{}\n{log}", l.t("Motor kendiliğinden kapandı.", "The engine stopped by itself.")));
+    } else if app.model.reverted {
+        let text = l
+            .t("Son ayar interneti kestiği için geri alındı. Başka bir yöntem dene.", "The last setup cut the internet, so it was undone. Try another method.");
+        notice(ui, Icon::Warning, pal().warn, text);
     }
 
     if ui.available_width() >= 560.0 {
@@ -548,6 +578,15 @@ fn advanced(app: &mut App, ui: &mut Ui, l: Lang) {
         );
     });
     card(ui, |ui| {
+        if cfg!(target_os = "linux") {
+            let desc = l.t("Eksikleri gösterir, servisi kurar ya da kaldırır.", "Shows what is missing; installs or removes the service.");
+            setting(ui, l.t("Sistem kontrolü", "System check"), desc, 130.0, |ui| {
+                if pill(ui, Kind::Tonal, None, l.t("Aç", "Open"), 0.0).clicked() {
+                    app.page = Page::System;
+                }
+            });
+            divider(ui);
+        }
         setting(
             ui,
             l.t("Sorun raporu", "Problem report"),

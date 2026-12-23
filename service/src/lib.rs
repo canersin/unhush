@@ -6,8 +6,7 @@ mod engine;
 mod guard;
 #[cfg(not(any(target_os = "android", feature = "vpn")))]
 mod install;
-#[cfg(target_os = "android")]
-#[cfg(not(feature = "vpn"))]
+#[cfg(all(any(target_os = "linux", target_os = "android"), not(feature = "vpn")))]
 mod iptables;
 #[cfg(any(target_os = "macos", feature = "vpn"))]
 pub mod relay;
@@ -60,7 +59,7 @@ impl Embedded {
 }
 
 #[cfg(not(feature = "vpn"))]
-const USAGE: &str = "unhush-service run [--engine KLASOR] [--allow-uid UID]...   servisi on planda calistirir\nunhush-service check [--engine KLASOR]                       butun stratejileri motora dogrulatir\nunhush-service install [--allow-uid UID]...                 acilista baslayacak bicimde kaydeder\nunhush-service uninstall                                    kaydi siler, ag ayarlarini geri alir";
+const USAGE: &str = "unhush-service run [--engine KLASOR] [--allow-uid UID]...   servisi on planda calistirir\nunhush-service check [--engine KLASOR]                       butun stratejileri motora dogrulatir\nunhush-service install [--allow-uid UID]...                 acilista baslayacak bicimde kaydeder\nunhush-service refresh                                      (Linux) paket guncellenince: kayitliysa yeni surumu baslatir\nunhush-service uninstall                                    kaydi siler, ag ayarlarini geri alir";
 
 #[cfg(not(feature = "vpn"))]
 pub fn main() {
@@ -85,6 +84,8 @@ pub fn main() {
         "install" => install::install(&options.allow).map_err(std::io::Error::other),
         #[cfg(not(target_os = "android"))]
         "uninstall" => install::uninstall().map_err(std::io::Error::other),
+        #[cfg(target_os = "linux")]
+        "refresh" => install::refresh().map_err(std::io::Error::other),
         #[cfg(unix)]
         "guard" => {
             guard::run();

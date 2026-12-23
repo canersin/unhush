@@ -80,6 +80,11 @@ pub fn terminate(child: &mut Child) {
     let _ = child.kill();
 }
 
+/// Kurallari baskasi silebilir mi: yalniz Linux'ta
+pub fn attached() -> bool {
+    true
+}
+
 pub fn attach(config: &EngineConfig, _temporary: bool) -> Result<(), String> {
     relay::set_voice(config);
     relay::start(GATE, ENGINE_PORT).map_err(|e| format!("127.0.0.1:{GATE}: {e}"))

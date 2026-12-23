@@ -30,6 +30,8 @@ pub struct Shared {
     /// Kullanicinin her baslat/durdur isteginde artar
     pub generation: AtomicU64,
     pub adapting: AtomicBool,
+    /// Son ayar interneti kestigi icin geri alindi
+    pub reverted: AtomicBool,
     /// Kalici olarak calisan ayar
     pub watched: Mutex<Option<EngineConfig>>,
 }
@@ -177,6 +179,39 @@ pub fn run(engine: Sender<Msg>, shared: Arc<Shared>) {
             }
             None => next = Instant::now() + GIVE_UP,
         }
+    }
+}
+
+/// Kullanicinin yeni ayari interneti kestiyse 15 saniye icinde oncekine (yoksa kapaliya) doner.
+/// Donunce de internet gelmiyorsa suc ayarda degildir: yeni ayar geri konur.
+pub fn probation(engine: Sender<Msg>, shared: Arc<Shared>, old: Option<EngineConfig>, new: EngineConfig) {
+    const LOOK: Duration = Duration::from_millis(2500);
+    let mut generation = shared.generation.load(SeqCst);
+    let mut before = [false; 2];
+    for _ in 0..3 {
+        before = net::alive(LOOK);
+        if before == [true; 2] {
+            return;
+        }
+        thread::sleep(Duration::from_millis(300));
+    }
+    if shared.generation.load(SeqCst) != generation {
+        return;
+    }
+    let done = match old.filter(|o| *o != new) {
+        Some(old) => engine::ask(&engine, Request::Start(old), Some(generation)),
+        None => {
+            let r = engine::ask(&engine, Request::Stop, None);
+            generation = shared.generation.load(SeqCst);
+            r
+        }
+    };
+    // Kesik olanlardan biri bile duzeldiyse suc yeni ayardaydi (sistemin DNS'i gec toparlanabilir)
+    let better = || net::alive(LOOK).iter().zip(before).any(|(now, was)| *now && !was);
+    if !matches!(done, Ok(Ok(_))) || better() || better() {
+        shared.reverted.store(true, SeqCst);
+    } else {
+        let _ = engine::ask(&engine, Request::Start(new), Some(generation));
     }
 }
 

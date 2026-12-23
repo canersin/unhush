@@ -1,0 +1,44 @@
+# Maintainer: canersin <139127503+canersin@users.noreply.github.com>
+pkgname=unhush
+pkgver=0.1.0
+pkgrel=1
+pkgdesc='Opens blocked sites with one button (GUI, CLI and service around zapret2)'
+arch=(x86_64 aarch64)
+url='https://github.com/canersin/unhush'
+license=(GPL-3.0-only MIT)
+depends=(gcc-libs glibc nftables)
+makedepends=(cargo)
+optdepends=('polkit: install the service from the app'
+            'libglvnd: desktop app' 'libxkbcommon: desktop app' 'libxkbcommon-x11: desktop app on X11'
+            'wayland: desktop app on Wayland' 'libxcursor: desktop app on X11' 'libxi: desktop app on X11')
+install=unhush.install
+_zapret=1.0.9
+source=("$pkgname-$pkgver.tar.gz::$url/archive/refs/tags/v$pkgver.tar.gz"
+        "https://github.com/bol-van/zapret2/releases/download/v$_zapret/zapret2-v$_zapret.tar.gz")
+sha256sums=('SKIP' # set when the tag exists
+            '00144e38f19ad1a82e5671310fcf854f0a27a7af3a17e2038b027336eb8caac6')
+options=(!strip !debug !lto) # ring does not link with makepkg's LTO flags
+
+prepare() {
+    cd "$pkgname-$pkgver"
+    cargo fetch --locked
+}
+
+build() {
+    cd "$pkgname-$pkgver"
+    export CARGO_TARGET_DIR=target
+    cargo build --frozen --release
+}
+
+check() {
+    cd "$pkgname-$pkgver"
+    CARGO_TARGET_DIR=target cargo test --frozen --release -p unhush-core -p unhush-service
+}
+
+package() {
+    cd "$pkgname-$pkgver"
+    local engine=linux-x86_64
+    [[ $CARCH == aarch64 ]] && engine=linux-arm64
+    ENGINE_ARCHIVE="$srcdir/zapret2-v$_zapret.tar.gz" sh packaging/fetch-engine.sh "$engine" "$srcdir/engine"
+    sh packaging/linux/stage.sh "$pkgdir" /usr/lib/unhush target/release target/release "$srcdir/engine"
+}

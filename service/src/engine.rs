@@ -84,6 +84,9 @@ struct Service {
     restarts: u32,
     log: Log,
     shared: Arc<Shared>,
+    own: Sender<Msg>,
+    /// Kurallarin yerinde olduguna en son ne zaman bakildi
+    looked: Instant,
 }
 
 /// Motor bu kadar calistiysa sonraki cokme yeni bir sorun sayilir.
@@ -91,9 +94,21 @@ const STABLE: Duration = Duration::from_secs(60);
 const MAX_RESTARTS: u32 = 3;
 
 pub fn serve(options: &Options, tx: Sender<Msg>, inbox: Receiver<Msg>) {
+    #[cfg(all(unix, not(feature = "vpn")))]
+    crate::guard::wait_previous();
     platform::recover();
     let saved = fs::read(state_file()).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
-    let mut s = Service { engine: options.engine.clone(), saved, running: None, crashed: None, restarts: 0, log: Log::default(), shared: Default::default() };
+    let mut s = Service {
+        engine: options.engine.clone(),
+        saved,
+        running: None,
+        crashed: None,
+        restarts: 0,
+        log: Log::default(),
+        shared: Default::default(),
+        own: tx.clone(),
+        looked: Instant::now(),
+    };
     if let (true, Some(config)) = (s.saved.autostart, s.saved.config.clone()) {
         match s.start(config.clone(), false) {
             Ok(()) => s.settled(config),
@@ -138,6 +153,7 @@ impl Service {
                 Some(_) => {}
                 None => {
                     self.shared.generation.fetch_add(1, SeqCst);
+                    self.shared.reverted.store(false, SeqCst);
                     self.shared.watch(None);
                 }
             }
@@ -145,10 +161,15 @@ impl Service {
         match request {
             Request::Status => {}
             Request::Start(config) => {
+                let old = self.running.as_ref().filter(|r| !r.temporary).map(|r| r.config.clone());
                 self.start(config.clone(), false)?;
                 self.saved.config = Some(config.clone());
                 self.save()?;
-                self.settled(config);
+                self.settled(config.clone());
+                if adapting.is_none() {
+                    let (own, shared) = (self.own.clone(), self.shared.clone());
+                    thread::spawn(move || adapt::probation(own, shared, old, config));
+                }
             }
             Request::Try(config) => self.start(config, true)?,
             Request::Stop => {
@@ -171,6 +192,7 @@ impl Service {
             adapting: self.shared.adapting.load(SeqCst),
             log: tail(&self.log, 12),
             crashed: self.crashed.clone(),
+            reverted: self.shared.reverted.load(SeqCst),
         })
     }
 
@@ -232,6 +254,13 @@ impl Service {
     fn watch(&mut self) {
         let Some(r) = &mut self.running else { return };
         if !matches!(r.child.try_wait(), Ok(Some(_))) {
+            // Baska bir program butun kurallari silmis olabilir ("nft flush ruleset")
+            if self.looked.elapsed() > Duration::from_secs(20) {
+                self.looked = Instant::now();
+                if !platform::attached() && platform::attach(&r.config, r.temporary).is_ok() && !r.temporary {
+                    platform::secure_dns(r.config.dns);
+                }
+            }
             return;
         }
         let (log, config, temporary) = (tail(&r.log, 4), r.config.clone(), r.temporary);

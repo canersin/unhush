@@ -221,6 +221,26 @@ pub fn check_at(host: &str, ips: &[IpAddr], timeout: Duration, proxy: Option<u16
     all_open(ips, host, timeout, proxy)
 }
 
+/// Calisan motorun arkasindan internet hala var mi: [baglanti, ad cozme]. En cok `timeout` surer.
+pub fn alive(timeout: Duration) -> [bool; 2] {
+    let (tx, results) = std::sync::mpsc::channel();
+    let proxy = crate::proto::proxy_port();
+    for (ip, host) in [([1, 1, 1, 1], "one.one.one.one"), ([8, 8, 8, 8], "dns.google")] {
+        let tx = tx.clone();
+        thread::spawn(move || tx.send((0, request(ip.into(), host, "/", Hello::Small, timeout, 16, proxy).is_some())));
+    }
+    thread::spawn(move || tx.send((1, !resolve_system("one.one.one.one").is_empty())));
+    let until = std::time::Instant::now() + timeout;
+    let mut good = [false; 2];
+    while good != [true; 2] {
+        match results.recv_timeout(until.saturating_duration_since(std::time::Instant::now())) {
+            Ok((what, ok)) => good[what] |= ok,
+            Err(_) => break,
+        }
+    }
+    good
+}
+
 /// Engellenmeyen iki adresle internet var mi
 pub fn online() -> bool {
     let up = |ip: [u8; 4], h: &str| request(ip.into(), h, "/", Hello::Small, Duration::from_secs(5), 16, None).is_some();

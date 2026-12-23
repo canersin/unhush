@@ -1,0 +1,3 @@
+case "$ACTION" in
+post) [ "$UPDATE" = yes ] && usr/lib/unhush/unhush-service refresh || true ;;
+esac

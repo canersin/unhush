@@ -14,7 +14,7 @@ Many providers block sites by reading the site name in the first packet of a con
 - **Adapts.** If sites stop opening on a new network, it searches again by itself and remembers the result for that provider.
 - **Encrypted DNS**, so the provider cannot hand out wrong addresses.
 - **Only touches the sites you list**, unless you ask otherwise.
-- **Cleans up after itself.** Network settings go back when it stops, even if it crashes.
+- **Cleans up after itself.** Network settings go back when it stops, even if it crashes. If a new setup cuts your internet, it returns to the old one within 15 seconds.
 - Sends no data about you to us. See [Privacy](#privacy).
 
 It cannot help when a site's IP address is fully blocked. Only a VPN can, and Unhush tells you when that is the case. It does not hide your IP address or make you anonymous.
@@ -25,9 +25,13 @@ It cannot help when a site's IP address is fully blocked. Only a VPN can, and Un
 |---|---|---|
 | Windows 10/11, x64 | `unhush-setup.exe` | Not code-signed yet, so SmartScreen may warn you |
 | macOS 11+ | `unhush-macos.dmg` | First launch: allow it in System Settings > Privacy & Security |
-| Linux x86_64, arm64 | `unhush-linux-*.tar.gz` | `sudo ./install.sh`; needs nftables |
+| Debian, Ubuntu, Mint | `unhush_*.deb` | |
+| Fedora, openSUSE | `unhush-*.rpm` | |
+| Other Linux | `unhush-linux-*.tar.gz` | `sudo ./install.sh` |
 
-On Linux it works with systemd, OpenRC, runit, s6, dinit and sysvinit. The desktop app needs glibc 2.35 or newer; the service and the command line tool run on any distribution, including musl ones.
+On Linux the app asks for permission to install its background service the first time (or run `unhush setup`). **Advanced > System check** shows what is missing. `unhush setup --remove` undoes everything.
+
+It works with systemd, OpenRC, runit, s6, dinit and sysvinit, on nftables or iptables. The prebuilt desktop app needs glibc 2.35 or newer (Ubuntu 22.04, Debian 12); the service and the command line tool run on any distribution, including musl ones. Recipes for Arch, Alpine, Void and Gentoo are in `packaging/linux`. Read-only systems and NixOS are not supported yet.
 
 On macOS the engine is a local proxy, so only apps that follow the system proxy setting are covered, and Discord voice is not.
 

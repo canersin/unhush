@@ -14,7 +14,7 @@ Birçok sağlayıcı, bağlantının ilk paketindeki site adını okuyarak engel
 - **Uyum sağlar.** Yeni bir ağda siteler açılmazsa kendisi yeniden arar ve sonucu o sağlayıcı için hatırlar.
 - **Şifreli DNS** kullanır; sağlayıcı yanlış adres veremez.
 - Sen istemedikçe **yalnızca listendeki sitelere** dokunur.
-- **Arkasını toplar.** Durunca, hatta çökünce bile ağ ayarlarını geri alır.
+- **Arkasını toplar.** Durunca, hatta çökünce bile ağ ayarlarını geri alır. Yeni bir ayar interneti keserse 15 saniye içinde eskisine döner.
 - Bize senin hakkında veri göndermez. Bkz. [Gizlilik](#gizlilik).
 
 Sitenin IP adresi tamamen kapalıysa bir şey yapamaz; onu ancak VPN aşar ve Unhush bunu sana söyler. IP adresini gizlemez, seni anonim yapmaz.
@@ -25,9 +25,13 @@ Sitenin IP adresi tamamen kapalıysa bir şey yapamaz; onu ancak VPN aşar ve Un
 |---|---|---|
 | Windows 10/11, x64 | `unhush-setup.exe` | Henüz imzalı değil, SmartScreen uyarabilir |
 | macOS 11+ | `unhush-macos.dmg` | İlk açılışta Sistem Ayarları > Gizlilik ve Güvenlik'ten izin ver |
-| Linux x86_64, arm64 | `unhush-linux-*.tar.gz` | `sudo ./install.sh`; nftables gerekir |
+| Debian, Ubuntu, Mint | `unhush_*.deb` | |
+| Fedora, openSUSE | `unhush-*.rpm` | |
+| Öteki Linux'lar | `unhush-linux-*.tar.gz` | `sudo ./install.sh` |
 
-Linux'ta systemd, OpenRC, runit, s6, dinit ve sysvinit ile çalışır. Masaüstü uygulaması glibc 2.35 ya da yenisini ister; servis ve komut satırı aracı musl dahil her dağıtımda çalışır.
+Linux'ta ilk açılışta uygulama arka plan servisini kurmak için izin ister (ya da `unhush setup` çalıştır). **Gelişmiş > Sistem kontrolü** neyin eksik olduğunu gösterir. `unhush setup --remove` her şeyi geri alır.
+
+systemd, OpenRC, runit, s6, dinit ve sysvinit; nftables ya da iptables ile çalışır. Hazır masaüstü uygulaması glibc 2.35 ya da yenisini ister (Ubuntu 22.04, Debian 12); servis ve komut satırı aracı musl dahil her dağıtımda çalışır. Arch, Alpine, Void ve Gentoo için paket tarifleri `packaging/linux` içinde. Salt okunur sistemler ve NixOS henüz desteklenmiyor.
 
 macOS'ta motor yerel bir proxy'dir: yalnızca sistemin proxy ayarına uyan uygulamalar kapsanır, Discord sesi kapsanmaz.
 

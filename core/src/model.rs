@@ -84,6 +84,8 @@ pub struct Model {
     pub error: Option<ServiceError>,
     /// Motor kendiliginden kapandi
     pub crashed: Option<String>,
+    /// Son ayar interneti kestigi icin geri alindi
+    pub reverted: bool,
     commands: Sender<Command>,
     events: Receiver<Event>,
     cancel: Arc<AtomicBool>,
@@ -119,6 +121,7 @@ impl Model {
             conflicts: vec![],
             error: None,
             crashed: None,
+            reverted: false,
             commands,
             events,
             cancel,
@@ -235,6 +238,7 @@ impl Model {
                 self.autostart = status.autostart;
                 self.power = if status.running || status.adapting { Power::On } else { Power::Off };
                 self.crashed = status.crashed;
+                self.reverted = status.reverted;
                 self.log = status.log;
                 self.adapting = status.adapting;
                 let chosen = self.applied.as_ref().map(|a| a.strategy.as_str());
@@ -292,8 +296,9 @@ pub fn problem_report(settings: &Settings, model: &Model) -> String {
     let tried = model.finder.iter().flat_map(|f| &f.results).map(|t| format!("{} {}/{}", t.id, t.opened, t.of)).collect::<Vec<_>>().join(", ");
     let conflicts = crate::diagnose::conflicts().iter().map(|f| f.name).collect::<Vec<_>>().join(", ");
     let sites = model.sites.iter().map(|(_, s)| format!("{s:?}")).collect::<Vec<_>>().join(", ");
-    format!(
-        "{} {} | {} | {} {}\nservice: {:?}, power: {:?}, adapting: {}\nmethod: {}, mode: {:?}, dns: {}, adapt: {}, voice: {}, ports: {} / {}\nsites: {sites}\ntried: {tried}\nother programs: {conflicts}\nerror: {:?}\ncrash: {}\n--- engine\n{}\n",
+    let system = if cfg!(target_os = "linux") { crate::system::summary() + "\n" } else { String::new() };
+    let text = format!(
+        "{} {} | {} | {} {}\n{system}service: {:?}, power: {:?}, adapting: {}\nmethod: {}, mode: {:?}, dns: {}, adapt: {}, voice: {}, ports: {} / {}\nsites: {sites}\ntried: {tried}\nother programs: {conflicts}\nerror: {:?}\ncrash: {}\n--- engine\n{}\n",
         crate::NAME,
         crate::VERSION,
         crate::engine_version(),
@@ -312,5 +317,39 @@ pub fn problem_report(settings: &Settings, model: &Model) -> String {
         model.error,
         model.crashed.as_deref().unwrap_or("-"),
         model.log,
-    )
+    );
+    scrub(&text, &s.sites)
+}
+
+/// Motorun satirlarinda gecebilecek adres, site ve kullanici adini siler.
+fn scrub(text: &str, sites: &[String]) -> String {
+    let user = ["USER", "USERNAME", "LOGNAME"].iter().find_map(|k| std::env::var(k).ok()).filter(|u| u.len() > 2 && u != "root");
+    let mut out = text.to_owned();
+    sites.iter().chain(&user).for_each(|w| out = out.replace(w.as_str(), "***"));
+    let address = |c: char| c.is_ascii_hexdigit() || c == '.' || c == ':';
+    let mut clean = String::new();
+    let mut rest = out.as_str();
+    while let Some(start) = rest.find(address) {
+        let word = &rest[start..];
+        let word = &word[..word.find(|c| !address(c)).unwrap_or(word.len())];
+        // "1.2.3.4:443" ve cumle sonundaki nokta
+        let bare = word.trim_end_matches(['.', ':']);
+        let is_ip = |s: &str| s.parse::<std::net::IpAddr>().is_ok();
+        let ip = is_ip(bare) || bare.rsplit_once(':').is_some_and(|(a, _)| a.contains('.') && is_ip(a));
+        clean += &rest[..start];
+        clean += if ip { "***" } else { word };
+        rest = &rest[start + word.len()..];
+    }
+    clean + rest
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn reports_hide_addresses_and_sites() {
+        let text = scrub("dst 162.159.1.1:443 src fe80::1 host cdn.discord.com v1.0.9 ports 50000-50100: ok.", &["discord.com".into()]);
+        assert_eq!(text, "dst *** src *** host cdn.*** v1.0.9 ports 50000-50100: ok.");
+    }
 }

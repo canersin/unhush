@@ -17,7 +17,7 @@ jobs:
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
-      - run: sudo apt-get update && sudo apt-get install -y musl-tools libxkbcommon-dev libwayland-dev mesa-vulkan-drivers
+      - run: sudo apt-get update && sudo apt-get install -y musl-tools libxkbcommon-dev libwayland-dev mesa-vulkan-drivers rpm
       - run: rustup toolchain install stable --profile minimal -c clippy -t ${{ matrix.rust }}-unknown-linux-musl
       - run: cargo clippy --locked --all-targets -- -D warnings
       - run: cargo test --locked
@@ -27,8 +27,16 @@ jobs:
       # The engine itself validates every method's parameters
       # (from /opt: the engine drops its privileges and could not read the runner's home)
       - run: sudo cp -r dist/unhush-linux-${{ matrix.arch }}/files /opt/unhush && sudo /opt/unhush/unhush-service check
+      - name: .deb and .rpm
+        run: |
+          v=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
+          bins=$PWD/target/${{ matrix.rust }}-unknown-linux-musl/release; engine=$PWD/dist/unhush-linux-${{ matrix.arch }}/files/engine
+          sh packaging/linux/debian/build.sh $(dpkg --print-architecture) "$v" "$bins" target/release "$engine" dist
+          rpmbuild -bb --define "_rpmdir $PWD/rpm" --define "ver $v" --define "src $PWD" --define "cli $bins" --define "gui $PWD/target/release" --define "engine $engine" packaging/linux/rpm/unhush.spec
+          mv rpm/*/*.rpm dist/
+      - run: sudo apt-get install -y ./dist/*.deb && unhush --version && sudo apt-get remove -y unhush
       - uses: actions/upload-artifact@v4
-        with: { name: "linux-${{ matrix.arch }}", path: dist/*.tar.gz, if-no-files-found: error }
+        with: { name: "linux-${{ matrix.arch }}", path: "dist/*.*", if-no-files-found: error }
 
   windows:
     runs-on: windows-latest

@@ -16,7 +16,7 @@ use unhush_core::{
     presets::{Preset, PRESETS},
     proto::{Request, Status},
     settings::Settings,
-    strategy, VERSION,
+    strategy, system, VERSION,
 };
 
 const HELP_EN: &str = "Opens blocked sites.
@@ -25,7 +25,9 @@ const HELP_EN: &str = "Opens blocked sites.
   unhush on | off          turn on or off
   unhush status [--json]   what is running
   unhush test              check whether your sites open
-  unhush doctor            look for programs that may get in the way
+  unhush doctor            check the system and look for conflicts
+  unhush setup [--yes]     (Linux) install the background service
+  unhush setup --remove    (Linux) undo everything setup did
 
   unhush sites             show the site list
   unhush add NAME...       add sites or groups (discord, youtube, example.com)
@@ -46,7 +48,9 @@ const HELP_TR: &str = "Engelli siteleri açar.
   unhush on | off          açar ya da kapatır
   unhush status [--json]   ne çalışıyor
   unhush test              sitelerin açılıp açılmadığına bakar
-  unhush doctor            engel olabilecek programları arar
+  unhush doctor            sistemi denetler, çakışan programları arar
+  unhush setup [--yes]     (Linux) arka plan servisini kurar
+  unhush setup --remove    (Linux) kurulumun yaptığı her şeyi geri alır
 
   unhush sites             site listesini gösterir
   unhush add AD...         site ya da grup ekler (discord, youtube, example.com)
@@ -79,6 +83,35 @@ fn main() -> ExitCode {
             ExitCode::FAILURE
         }
     }
+}
+
+/// Yanimizdaki servis programini root olarak calistirir. Parolayi sudo/doas kendisi sorar.
+fn root_command(action: &str, l: Lang) -> Done {
+    let exe = system::service_exe().ok_or("unhush-service?")?;
+    let status = |p: &std::path::Path, args: &[&str]| std::process::Command::new(p).args(args).status().map_err(|e| e.to_string());
+    let service = exe.display().to_string();
+    // Root isek dogrudan olur; degilsek servis programi ilk denetimde durur
+    let root = std::fs::metadata("/proc/self").is_ok_and(|m| is_root(&m));
+    let done = match ["sudo", "doas"].iter().find_map(|p| system::program(p)) {
+        _ if root => status(&exe, &[action])?,
+        Some(p) => status(&p, &[&service, action])?,
+        None => return Err(format!("{} {}", l.t("Root olarak çalıştır:", "Run as root:"), system::manual(&[service, action.into()]))),
+    };
+    if !done.success() {
+        return Err(l.t("Olmadı.", "It did not work.").into());
+    }
+    say(l.t("Tamam.", "Done."));
+    Ok(())
+}
+
+#[cfg(unix)]
+fn is_root(m: &std::fs::Metadata) -> bool {
+    std::os::unix::fs::MetadataExt::uid(m) == 0
+}
+
+#[cfg(not(unix))]
+fn is_root(_: &std::fs::Metadata) -> bool {
+    false
 }
 
 /// Boru kapaninca ("unhush methods | head") cokmeden biter.
@@ -129,6 +162,9 @@ impl Cli {
                 self.test()
             }
             ["doctor"] => self.doctor(),
+            ["setup"] if cfg!(target_os = "linux") => self.setup(false),
+            ["setup", "--yes"] if cfg!(target_os = "linux") => self.setup(true),
+            ["setup", "--remove"] if cfg!(target_os = "linux") => root_command("uninstall", l),
             ["sites"] => {
                 self.list().iter().for_each(say);
                 Ok(())
@@ -298,6 +334,33 @@ impl Cli {
         Ok(())
     }
 
+    fn setup(&self, yes: bool) -> Done {
+        let l = self.l;
+        system::changes(l).iter().for_each(|c| say(format!("- {c}")));
+        if let Some(p) = system::other_zapret() {
+            say(format!(
+                "! {p}: {}",
+                l.t(
+                    "başka bir zapret kurulu. Dokunulmayacak; ikisini birlikte çalıştırma.",
+                    "another zapret is installed. It will be left alone; do not run both."
+                )
+            ));
+        }
+        if !yes {
+            if !std::io::stdin().is_terminal() {
+                return Err(l.t("Onay gerekli: unhush setup --yes", "Confirmation needed: unhush setup --yes").into());
+            }
+            print!("{} ", l.t("Kurulsun mu? [e/H]", "Install? [y/N]"));
+            let _ = std::io::stdout().flush();
+            let mut answer = String::new();
+            let _ = std::io::stdin().read_line(&mut answer);
+            if !["e", "evet", "y", "yes"].contains(&answer.trim().to_lowercase().as_str()) {
+                return Err(l.t("Bir şey değişmedi.", "Nothing changed.").into());
+            }
+        }
+        root_command("install", l)
+    }
+
     fn doctor(&self) -> Done {
         let l = self.l;
         say(format!("unhush {VERSION}, {}, {} {}", engine_version(), std::env::consts::OS, std::env::consts::ARCH));
@@ -306,6 +369,19 @@ impl Cli {
             Err(e) => say(e),
         }
         say(format!("{}: {}", l.t("Sağlayıcı", "Provider"), isp::current().map_or("?".into(), |i| format!("{} (AS{})", i.name, i.asn))));
+        if cfg!(target_os = "linux") {
+            for c in system::checks(client::call(&Request::Status).is_ok()) {
+                let mark = match c.state {
+                    system::State::Ok => "+",
+                    system::State::Warn => "!",
+                    system::State::Missing => "-",
+                };
+                say(format!("{mark} {}: {} {}", c.title(l), c.text(l), c.detail.replace('\n', ", ")));
+                if let Some(fix) = c.fix.filter(|_| c.item != system::Item::Service) {
+                    say(format!("    {}", system::manual(&fix)));
+                }
+            }
+        }
         let found = diagnose::conflicts();
         if found.is_empty() {
             say(l.t("Çakışan bir program bulunamadı.", "No conflicting programs found."));

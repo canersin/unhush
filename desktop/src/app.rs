@@ -18,10 +18,12 @@ pub enum Page {
     Appearance,
     Advanced,
     About,
+    /// Linux; Gelismis sayfasindan ve servis yokken ana sayfadan acilir
+    System,
 }
 
 impl Page {
-    pub const ALL: [Page; 7] = [Page::Home, Page::Sites, Page::Strategies, Page::Settings, Page::Appearance, Page::Advanced, Page::About];
+    pub const ALL: [Page; 8] = [Page::Home, Page::Sites, Page::Strategies, Page::Settings, Page::Appearance, Page::Advanced, Page::About, Page::System];
     /// Alt menudekiler; Hakkinda ust seritteki simgeden acilir.
     const DOCK: [Page; 6] = [Page::Home, Page::Sites, Page::Strategies, Page::Settings, Page::Appearance, Page::Advanced];
 
@@ -34,6 +36,7 @@ impl Page {
             Page::Appearance => l.t("Görünüm", "Appearance"),
             Page::Advanced => l.t("Gelişmiş", "Advanced"),
             Page::About => l.t("Hakkında", "About"),
+            Page::System => l.t("Sistem kontrolü", "System check"),
         }
     }
 
@@ -46,6 +49,7 @@ impl Page {
             Page::Appearance => Icon::Palette,
             Page::Advanced => Icon::Code,
             Page::About => Icon::Info,
+            Page::System => Icon::CheckCircle,
         }
     }
 }
@@ -58,6 +62,7 @@ pub struct App {
     pub update: Arc<OnceLock<String>>,
     pub new_site: String,
     pub save_error: Option<String>,
+    pub system: pages::system::System,
     theme: Option<MonetTheme>,
     saved: Vec<u8>,
     persist: bool,
@@ -88,7 +93,18 @@ impl App {
                 }
             });
         }
-        Self { page: Page::Home, settings, model: Model::new(wake, world), update, new_site: String::new(), save_error: None, theme: None, saved, persist }
+        Self {
+            page: Page::Home,
+            settings,
+            model: Model::new(wake, world),
+            update,
+            new_site: String::new(),
+            save_error: None,
+            system: Default::default(),
+            theme: None,
+            saved,
+            persist,
+        }
     }
 
     fn save_if_changed(&mut self) {
@@ -198,6 +214,7 @@ impl App {
             _ if self.model.reachable == Some(false) => (l.t("Servis yok", "No service"), pal().err),
             _ if self.model.finding() => (l.t("Ayar aranıyor", "Searching"), pal().warn),
             _ if self.model.adapting => (l.t("Ağa uyum sağlanıyor", "Adapting to network"), pal().warn),
+            Power::Off if self.model.error.is_some() || self.model.crashed.is_some() => (l.t("Sorun var", "Problem"), pal().err),
             Power::Off => (l.t("Kapalı", "Off"), pal().muted),
             Power::Starting => (l.t("Açılıyor", "Starting"), pal().warn),
             Power::On => (l.t("Açık", "On"), pal().ok),

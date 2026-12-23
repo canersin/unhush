@@ -1,0 +1,343 @@
+//! Linux: sistemde ne oldugunu sinar, eksigi ve cozumunu soyler. Root gerekmez, hicbir seyi degistirmez.
+//! Dagitim adina bakilmaz; hangi paket yoneticisi varsa komutu ona gore onerilir.
+use crate::i18n::Lang;
+use std::{
+    fs,
+    path::{Path, PathBuf},
+    process::{Command, Stdio},
+};
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Init {
+    Systemd,
+    OpenRc,
+    Runit,
+    S6,
+    Dinit,
+    Sysv,
+}
+
+/// Err: PID 1'in adi
+pub fn init() -> Result<Init, String> {
+    let pid1 = read("/proc/1/comm");
+    let pid1 = pid1.trim();
+    let dir = |d: &str| Path::new(d).is_dir();
+    Ok(if dir("/run/systemd/system") {
+        Init::Systemd
+    } else if pid1 == "dinit" {
+        Init::Dinit
+    } else if pid1.starts_with("runit") || dir("/run/runit") {
+        Init::Runit
+    } else if pid1.starts_with("s6-svscan") || dir("/run/s6-rc") || dir("/run/s6") {
+        Init::S6
+    } else if dir("/run/openrc") || pid1 == "openrc-init" {
+        Init::OpenRc
+    } else if dir("/etc/init.d") {
+        Init::Sysv
+    } else {
+        return Err(pid1.to_owned());
+    })
+}
+
+const DIRS: [&str; 8] = ["/usr/bin", "/usr/sbin", "/bin", "/sbin", "/usr/local/bin", "/usr/local/sbin", "/run/current-system/sw/bin", "/command"];
+
+pub fn program(name: &str) -> Option<PathBuf> {
+    DIRS.iter().map(|d| Path::new(d).join(name)).find(|p| p.exists())
+}
+
+fn read(path: &str) -> String {
+    fs::read_to_string(path).unwrap_or_default()
+}
+
+/// Servisin kayitli oldugu dosyalar
+const REGISTERED: [&str; 7] = [
+    "/etc/systemd/system/unhush.service",
+    "/etc/init.d/unhush",
+    "/etc/sv/unhush",
+    "/etc/runit/sv/unhush",
+    "/etc/s6/sv/unhush",
+    "/etc/dinit.d/unhush",
+    "/var/lib/unhush/s6",
+];
+
+pub fn registered() -> bool {
+    REGISTERED.iter().any(|p| Path::new(p).exists())
+}
+
+/// Bu programin yanindaki servis
+pub fn service_exe() -> Option<PathBuf> {
+    Some(std::env::current_exe().ok()?.parent()?.join("unhush-service")).filter(|p| p.exists())
+}
+
+/// Sistemde kurulu baska bir zapret. Dokunulmaz, yalniz soylenir.
+pub fn other_zapret() -> Option<&'static str> {
+    let known = [
+        "/opt/zapret2",
+        "/opt/zapret",
+        "/etc/systemd/system/zapret2.service",
+        "/etc/systemd/system/zapret.service",
+        "/usr/lib/systemd/system/zapret2.service",
+        "/usr/lib/systemd/system/zapret.service",
+        "/etc/init.d/zapret2",
+        "/etc/init.d/zapret",
+        "/etc/sv/zapret2",
+        "/etc/sv/zapret",
+    ];
+    known.into_iter().find(|p| Path::new(p).exists())
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Item {
+    Service,
+    Init,
+    Firewall,
+    Kernel,
+    Cpu,
+    Writable,
+    Security,
+    OtherZapret,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum State {
+    Ok,
+    /// Calisir ama bilinmesi iyi olur
+    Warn,
+    Missing,
+}
+
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct Check {
+    pub item: Item,
+    pub state: State,
+    /// Teknik ayrinti
+    pub detail: String,
+    /// "Duzelt" dugmesinin root olarak calistiracagi komut
+    pub fix: Option<Vec<String>>,
+}
+
+/// `running`: servis yanit veriyor mu
+pub fn checks(running: bool) -> Vec<Check> {
+    let mut out = vec![];
+    let mut add = |item, state, detail: String, fix| out.push(Check { item, state, detail, fix });
+    let nixos = Path::new("/etc/NIXOS").exists();
+
+    let init = init();
+    let install = service_exe().map(|e| vec![e.display().to_string(), "install".into()]);
+    let possible = init.is_ok() && !nixos;
+    match (running, registered()) {
+        (true, _) => add(Item::Service, State::Ok, String::new(), None),
+        (false, false) => add(Item::Service, State::Missing, String::new(), install.filter(|_| possible)),
+        (false, true) => add(Item::Service, State::Missing, "registered, not answering".into(), install.filter(|_| possible)),
+    }
+    match &init {
+        Ok(i) => add(Item::Init, State::Ok, format!("{i:?}"), None),
+        Err(pid1) => add(Item::Init, State::Missing, format!("PID 1: {pid1}"), None),
+    }
+
+    let (nft, ipt) = (program("nft"), program("iptables").is_some());
+    match (&nft, ipt) {
+        (Some(p), _) => add(Item::Firewall, State::Ok, format!("nftables ({})", p.display()), None),
+        (None, true) => add(Item::Firewall, State::Ok, "iptables".into(), None),
+        _ => add(Item::Firewall, State::Missing, "nft, iptables".into(), package("nftables")),
+    }
+
+    let needed: &[&str] = if nft.is_some() { &["nfnetlink_queue", "nft_queue"] } else { &["nfnetlink_queue", "xt_NFQUEUE"] };
+    let (state, detail) = kernel(needed);
+    add(Item::Kernel, state, detail, None);
+
+    let cpu = std::env::consts::ARCH;
+    add(Item::Cpu, if ["x86_64", "aarch64"].contains(&cpu) { State::Ok } else { State::Missing }, cpu.into(), None);
+
+    if nixos || read_only("/etc") {
+        add(Item::Writable, State::Missing, if nixos { "NixOS" } else { "/etc: ro" }.into(), None);
+    }
+    if !running && registered() && read("/sys/fs/selinux/enforce").trim() == "1" {
+        add(Item::Security, State::Warn, "SELinux: enforcing\nausearch -m avc -c unhush-service".into(), None);
+    }
+    if let Some(p) = other_zapret() {
+        add(Item::OtherZapret, State::Warn, p.into(), None);
+    }
+    out
+}
+
+fn kernel(needed: &[&str]) -> (State, String) {
+    let release = read("/proc/sys/kernel/osrelease").trim().to_owned();
+    let dirs = [format!("/lib/modules/{release}"), format!("/usr/lib/modules/{release}"), format!("/run/booted-system/kernel-modules/lib/modules/{release}")];
+    let Some(dir) = dirs.iter().find(|d| Path::new(d).join("modules.dep").exists()) else {
+        // Cekirdek guncellendi ama yeniden baslatilmadi: calisan surumun modulleri silinmis
+        let loaded = needed.iter().all(|m| Path::new("/sys/module").join(m).exists());
+        return (if loaded { State::Ok } else { State::Warn }, format!("Linux {release}, /lib/modules/{release} yok"));
+    };
+    let known = read(&format!("{dir}/modules.dep")) + &read(&format!("{dir}/modules.builtin"));
+    let missing: Vec<_> = needed.iter().filter(|m| !Path::new("/sys/module").join(m).exists() && !known.contains(&format!("/{m}.ko"))).copied().collect();
+    match missing[..] {
+        [] => (State::Ok, format!("Linux {release}")),
+        _ => (State::Missing, format!("Linux {release}: {}", missing.join(", "))),
+    }
+}
+
+/// Yolun bulundugu dosya sistemi salt okunur mu
+fn read_only(path: &str) -> bool {
+    let mounts = read("/proc/mounts");
+    let at = mounts.lines().filter_map(|l| {
+        let mut w = l.split(' ').skip(1);
+        let (dir, _, options) = (w.next()?, w.next()?, w.next()?);
+        Path::new(path).starts_with(dir).then_some((dir.len(), options.split(',').any(|o| o == "ro")))
+    });
+    // Ayni yere sonradan baglanan oncekini orter
+    at.max_by_key(|(len, _)| *len).is_some_and(|(_, ro)| ro)
+}
+
+/// Paketi kuran komut. Ad butun bu dagitimlarda ayni (Gentoo haric).
+fn package(name: &str) -> Option<Vec<String>> {
+    if Path::new("/run/ostree-booted").exists() {
+        return None; // salt okunur sistem: paket yoneticisi burada ise yaramaz
+    }
+    let known: [(&str, &[&str]); 7] = [
+        ("apt-get", &["install", "-y"]),
+        ("dnf", &["install", "-y"]),
+        ("zypper", &["--non-interactive", "install"]),
+        ("pacman", &["-S", "--noconfirm"]),
+        ("apk", &["add"]),
+        ("xbps-install", &["-y"]),
+        ("emerge", &[]),
+    ];
+    let (exe, args) = known.iter().find_map(|(p, a)| Some((program(p)?, a)))?;
+    let name = if exe.ends_with("emerge") { format!("net-firewall/{name}") } else { name.into() };
+    Some([exe.display().to_string()].into_iter().chain(args.iter().map(|a| a.to_string())).chain([name]).collect())
+}
+
+/// Kurulum neyi degistirecek
+pub fn changes(l: Lang) -> Vec<String> {
+    let file = match init() {
+        Ok(Init::Systemd) => REGISTERED[0],
+        Ok(Init::OpenRc | Init::Sysv) => REGISTERED[1],
+        Ok(Init::Runit) => "/etc/sv/unhush",
+        Ok(Init::S6) => "/etc/s6/sv/unhush",
+        Ok(Init::Dinit) => REGISTERED[5],
+        Err(_) => "?",
+    };
+    let table = if program("nft").is_some() { "nftables: inet unhush, inet unhush_dns" } else { "iptables: unhush_post, unhush_pre, unhush_dns" };
+    vec![
+        format!("{} {file}", l.t("Arka plan servisi eklenir ve açılışta başlar:", "Adds a background service that starts at boot:")),
+        format!("{} /var/lib/unhush", l.t("Servisin hatırladıkları burada durur:", "What the service remembers is kept in:")),
+        format!("{} {table}", l.t("Yalnız açıkken kendi güvenlik duvarı kurallarını ekler:", "Adds its own firewall rules, only while turned on:")),
+        l.t(
+            "Senin kurallarına ve DNS ayarına dokunmaz. Kaldırınca hepsi silinir.",
+            "Your own rules and DNS settings are left alone. Removing it deletes all of this.",
+        )
+        .into(),
+    ]
+}
+
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub enum RootError {
+    /// polkit yok ya da soracak pencere yok: kullanici komutu kendisi calistirir
+    Manual(String),
+    /// Kullanici vazgecti
+    Cancelled,
+    Failed(String),
+}
+
+/// Kullanicinin terminalde calistiracagi hali
+pub fn manual(command: &[String]) -> String {
+    let with = ["sudo", "doas"].into_iter().find(|p| program(p).is_some());
+    match with {
+        Some(p) => format!("{p} {}", command.join(" ")),
+        None => format!("su -c '{}'", command.join(" ")),
+    }
+}
+
+/// Izni polkit sorar; parolayi biz gormeyiz. Kabuk kullanilmaz.
+pub fn as_root(command: &[String]) -> Result<(), RootError> {
+    let Some(pkexec) = program("pkexec") else { return Err(RootError::Manual(manual(command))) };
+    let out = Command::new(pkexec).args(command).stdin(Stdio::null()).output().map_err(|e| RootError::Failed(e.to_string()))?;
+    match out.status.code() {
+        Some(0) => Ok(()),
+        Some(126) => Err(RootError::Cancelled),
+        Some(127) => Err(RootError::Manual(manual(command))),
+        _ => Err(RootError::Failed(String::from_utf8_lossy(&out.stderr).trim().to_owned())),
+    }
+}
+
+/// Sorun raporundaki sistem satiri
+pub fn summary() -> String {
+    let release = read("/etc/os-release");
+    let distro = release.lines().find_map(|l| l.strip_prefix("PRETTY_NAME=")).unwrap_or("?").trim_matches('"').to_owned();
+    let bad: Vec<_> = checks(true).into_iter().filter(|c| c.state != State::Ok).map(|c| format!("{:?} ({})", c.item, c.detail)).collect();
+    let firewall = [("nft", "nftables"), ("iptables", "iptables"), ("firewall-cmd", "firewalld"), ("ufw", "ufw")];
+    let firewall: Vec<_> = firewall.into_iter().filter(|(p, _)| program(p).is_some()).map(|(_, n)| n).collect();
+    let init = init().map_or_else(|p| p, |i| format!("{i:?}"));
+    format!("{distro} | {} | {init} | {} | {}", read("/proc/sys/kernel/osrelease").trim(), firewall.join(", "), bad.join(", "))
+}
+
+impl Check {
+    pub fn title(&self, l: Lang) -> &'static str {
+        match self.item {
+            Item::Service => l.t("Arka plan servisi", "Background service"),
+            Item::Init => l.t("Açılış sistemi", "Init system"),
+            Item::Firewall => l.t("Güvenlik duvarı aracı", "Firewall tool"),
+            Item::Kernel => l.t("Çekirdek desteği", "Kernel support"),
+            Item::Cpu => l.t("İşlemci", "Processor"),
+            Item::Writable => l.t("Yazılabilir sistem", "Writable system"),
+            Item::Security => l.t("Güvenlik denetimi", "Security policy"),
+            Item::OtherZapret => l.t("Başka bir zapret", "Another zapret"),
+        }
+    }
+
+    /// Neden gerektigi; sorun varsa ne yapilacagi
+    pub fn text(&self, l: Lang) -> &'static str {
+        match (self.item, self.state) {
+            (Item::Service, State::Ok) => l.t("Siteleri açan yetkili kısım çalışıyor.", "The privileged part that opens sites is running."),
+            (Item::Service, _) => l.t(
+                "Siteleri açan yetkili kısım. Bir kez izin verip kurman gerekiyor.",
+                "The privileged part that opens sites. You need to allow and install it once.",
+            ),
+            (Item::Init, State::Ok) => l.t("Servisi açılışta başlatır.", "Starts the service at boot."),
+            (Item::Init, _) => l.t("Tanınmadı, servis kendiliğinden başlatılamaz.", "Not recognised, so the service cannot be started automatically."),
+            (Item::Firewall, State::Ok) => l.t("Bağlantıların başını motora yönlendirir.", "Sends the start of connections to the engine."),
+            (Item::Firewall, _) => l.t("Bağlantıları motora yönlendirmek için nftables gerekli.", "nftables is needed to send connections to the engine."),
+            (Item::Kernel, State::Ok) => l.t("Paketleri motora verebiliyor.", "It can hand packets to the engine."),
+            (Item::Kernel, State::Warn) => {
+                l.t("Çekirdek güncellenmiş olabilir. Bilgisayarı yeniden başlat.", "The kernel may have been updated. Restart the computer.")
+            }
+            (Item::Kernel, _) => l.t(
+                "Bu çekirdekte NFQUEUE yok. Dağıtımının standart çekirdeğini kullan.",
+                "This kernel has no NFQUEUE. Use your distribution's standard kernel.",
+            ),
+            (Item::Cpu, State::Ok) => l.t("Destekleniyor.", "Supported."),
+            (Item::Cpu, _) => l.t("Yalnız 64 bit Intel/AMD ve ARM destekleniyor.", "Only 64-bit Intel/AMD and ARM are supported."),
+            (Item::Writable, _) => l.t(
+                "Bu sistemin ayarları salt okunur. Kurulum burada desteklenmiyor.",
+                "This system's configuration is read-only. Installing is not supported here.",
+            ),
+            (Item::Security, _) => {
+                l.t("Servis kurulu ama çalışmıyor; SELinux engelliyor olabilir.", "The service is installed but not running; SELinux may be blocking it.")
+            }
+            (Item::OtherZapret, _) => {
+                l.t("Kurulu görünüyor. Dokunmayız, ama ikisini birlikte çalıştırma.", "It looks installed. We leave it alone, but do not run both together.")
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn checks_cover_the_basics() {
+        let all = checks(true);
+        for item in [Item::Service, Item::Init, Item::Firewall, Item::Kernel, Item::Cpu] {
+            assert_eq!(all.iter().filter(|c| c.item == item).count(), 1, "{item:?}");
+        }
+        assert_eq!(all[0].state, State::Ok);
+        assert!(read_only("/proc/yok") || !read_only("/tmp"));
+    }
+
+    #[test]
+    fn commands_are_shown_whole() {
+        assert!(manual(&["/usr/lib/unhush/unhush-service".into(), "install".into()]).contains("/usr/lib/unhush/unhush-service install"));
+    }
+}
