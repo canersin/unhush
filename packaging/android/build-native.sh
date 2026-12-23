@@ -15,7 +15,7 @@ source_at() { # DIZIN DEPO COMMIT: commit kimligi icerigin ozetidir
 [ -n "${BYEDPI_DIR:-}" ] || { BYEDPI_DIR=$TMP/byedpi; source_at "$BYEDPI_DIR" hufrea/byedpi $BYEDPI; }
 [ -n "${HEV_DIR:-}" ] || { HEV_DIR=$TMP/hev; source_at "$HEV_DIR" heiher/hev-socks5-tunnel $HEV; }
 "$ANDROID_NDK_HOME/ndk-build" -s NDK_PROJECT_PATH="$TMP/ndk" APP_BUILD_SCRIPT="$HEV_DIR/Android.mk" NDK_APPLICATION_MK="$HEV_DIR/Application.mk" \
-    APP_PLATFORM=android-$API APP_ABI="$ABIS" hev-socks5-tunnel -j"$(nproc)" >/dev/null
+    APP_PLATFORM=android-$API APP_ABI="$ABIS" APP_CFLAGS="-O3 -ffile-prefix-map=$HEV_DIR=hev" hev-socks5-tunnel -j"$(nproc)" >/dev/null
 BIN=$(echo "$ANDROID_NDK_HOME"/toolchains/llvm/prebuilt/*/bin)
 for abi in $ABIS; do
     case $abi in
