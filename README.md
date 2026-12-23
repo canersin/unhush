@@ -76,7 +76,7 @@ What has been tried so far:
 
 | | Tried on | Not tried yet |
 |---|---|---|
-| Linux | systemd, OpenRC, runit, s6, dinit and sysvinit; nftables and iptables | building with Nix |
+| Linux | systemd, OpenRC, runit, s6, dinit and sysvinit; nftables and iptables | building with Nix, `unhush-git` from the AUR |
 | Android | with root on a blocked line | the VPN mode on a blocked line |
 | OpenWrt | 25.12 on x86 in a virtual machine | real routers, ARM |
 | Entware | the x86 version with its own iptables | real Keenetic and Asus routers |

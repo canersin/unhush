@@ -76,7 +76,7 @@ Aynı sayfadaki `SHA256SUMS.txt` ile indirdiğini denetleyebilirsin: `sha256sum 
 
 | | Denendi | Henüz denenmedi |
 |---|---|---|
-| Linux | systemd, OpenRC, runit, s6, dinit ve sysvinit; nftables ve iptables | Nix ile derleme |
+| Linux | systemd, OpenRC, runit, s6, dinit ve sysvinit; nftables ve iptables | Nix ile derleme, AUR'daki `unhush-git` |
 | Android | root ile, engelli bir hatta | VPN modu, engelli bir hatta |
 | OpenWrt | 25.12, x86, sanal makinede | gerçek modemler, ARM |
 | Entware | x86 sürümü, kendi iptables'ıyla | gerçek Keenetic ve Asus modemler |
