@@ -3,7 +3,7 @@
 
 #![allow(clippy::excessive_precision)] // OKLab katsayilari yayimlandigi gibi dursun
 
-use eframe::egui::Color32;
+use ecolor::Color32;
 use std::f32::consts::PI;
 
 pub fn parse_hex(s: &str) -> Option<Color32> {

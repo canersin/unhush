@@ -1,10 +1,8 @@
 //! Renkler Lapse'tan (github: Lapse, GPL-3.0-only) alindi: hazir paletler, kendi rengin, masaustunu izleme.
 //! Bilesenler `pal()` ile o an secili renkleri okur.
-pub mod colors;
-pub mod custom_color;
 pub mod system_color;
 
-pub use colors::{MonetPaletteKind, MonetTheme};
+pub use unhush_palette::{custom_color, MonetPaletteKind, MonetTheme};
 
 use std::cell::Cell;
 
@@ -77,7 +75,6 @@ pub enum Icon {
     Cancel = 0xe888,
     Search = 0xef7a,
     Shield = 0xe9e0,
-    Bolt = 0xea0b,
     Refresh = 0xe5d5,
     Add = 0xe145,
     Close = 0xe5cd,

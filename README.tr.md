@@ -28,10 +28,13 @@ Sitenin IP adresi tamamen kapalıysa bir şey yapamaz; onu ancak VPN aşar ve Un
 | Debian, Ubuntu, Mint | `unhush_*.deb` | |
 | Fedora, openSUSE | `unhush-*.rpm` | |
 | Öteki Linux'lar | `unhush-linux-*.tar.gz` | `sudo ./install.sh` |
+| Android 8+ | `unhush-android.apk` | Root gerekmez; root modu isteğe bağlı |
 
 Linux'ta ilk açılışta uygulama arka plan servisini kurmak için izin ister (ya da `unhush setup` çalıştır). **Gelişmiş > Sistem kontrolü** neyin eksik olduğunu gösterir. `unhush setup --remove` her şeyi geri alır.
 
 systemd, OpenRC, runit, s6, dinit ve sysvinit; nftables ya da iptables ile çalışır. Hazır masaüstü uygulaması glibc 2.35 ya da yenisini ister (Ubuntu 22.04, Debian 12); servis ve komut satırı aracı musl dahil her dağıtımda çalışır. Arch, Alpine, Void ve Gentoo için paket tarifleri `packaging/linux` içinde. Salt okunur sistemler ve NixOS henüz desteklenmiyor.
+
+Android'de iki mod var. Normal mod Android'in yerel VPN özelliğini kullanır; root istemez, hiçbir VPN sunucusuna bağlanmaz. Root modu Linux'takiyle aynı motoru kullanır ve VPN yerini boş bırakır.
 
 macOS'ta motor yerel bir proxy'dir: yalnızca sistemin proxy ayarına uyan uygulamalar kapsanır, Discord sesi kapsanmaz.
 
@@ -39,6 +42,7 @@ macOS'ta motor yerel bir proxy'dir: yalnızca sistemin proxy ayarına uyan uygul
 
 ```sh
 sudo ./install.sh --cli
+unhush tui               # hepsi tek ekranda, ok tuşlarıyla
 unhush find              # uygun yöntemi bulur ve açar
 unhush add youtube example.com
 unhush set boot on       # makineyle birlikte başlar
@@ -47,6 +51,10 @@ unhush help
 ```
 
 `unhush test` yalnızca bütün siteler açılıyorsa 0 ile çıkar.
+
+## Sorun bildirme
+
+**Gelişmiş > Sorun bildir**'i kullan, `unhush tui` içinde `g`'ye bas ya da `unhush report --github` çalıştır. Raporla dolu bir GitHub sayfası açılır; önce okursun, sen göndermeden hiçbir şey gitmez. Raporda IP adresin, site listen ve kullanıcı adın yoktur.
 
 ## Gizlilik
 

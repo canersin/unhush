@@ -1,0 +1,9 @@
+[package]
+name = "unhush-palette"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+ecolor = { version = "0.38", default-features = false }
+unhush-core.workspace = true

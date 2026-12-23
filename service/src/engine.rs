@@ -109,7 +109,9 @@ pub fn serve(options: &Options, tx: Sender<Msg>, inbox: Receiver<Msg>) {
         own: tx.clone(),
         looked: Instant::now(),
     };
-    if let (true, Some(config)) = (s.saved.autostart, s.saved.config.clone()) {
+    // Android'de uygulamayi acmak calistirmak demek degildir: acilista baslatmayi uygulama ister
+    let autostart = s.saved.autostart && !cfg!(any(target_os = "android", feature = "vpn"));
+    if let (true, Some(config)) = (autostart, s.saved.config.clone()) {
         match s.start(config.clone(), false) {
             Ok(()) => s.settled(config),
             Err(e) => s.crashed = Some(format!("{e:?}")),
@@ -147,7 +149,7 @@ impl Service {
     }
 
     fn handle(&mut self, request: Request, adapting: Option<u64>) -> Response {
-        if !matches!(request, Request::Status | Request::Autostart(_)) {
+        if !matches!(request, Request::Status | Request::Autostart(_) | Request::NetworkChanged) {
             match adapting {
                 Some(generation) if generation != self.shared.generation.load(SeqCst) => return Err(ServiceError::Superseded),
                 Some(_) => {}
@@ -160,6 +162,9 @@ impl Service {
         }
         match request {
             Request::Status => {}
+            Request::NetworkChanged => {
+                self.shared.moves.fetch_add(1, SeqCst);
+            }
             Request::Start(config) => {
                 let old = self.running.as_ref().filter(|r| !r.temporary).map(|r| r.config.clone());
                 self.start(config.clone(), false)?;
@@ -318,7 +323,9 @@ fn command(engine: &Path, strategy: &Strategy, config: &EngineConfig) -> Result<
     };
     let mut c = Command::new(&exe);
     c.current_dir(engine);
-    platform::arguments(&mut c, &|name| path(engine.join("lua").join(name)), config);
+    // Android'de paketin dosyalari tek klasordedir ve adlari "lib*.so" olmak zorundadir
+    let lua = |name: &str| if cfg!(target_os = "android") { engine.join(format!("lib{name}.so")) } else { engine.join("lua").join(name) };
+    platform::arguments(&mut c, &|name| path(lua(name)), config);
     // Filtre ilk (TLS) profile aittir: ses profili `voice_arguments` ile sonra eklenir
     platform::method(&mut c, strategy, filter);
     platform::voice_arguments(&mut c, config);

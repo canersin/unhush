@@ -28,10 +28,13 @@ It cannot help when a site's IP address is fully blocked. Only a VPN can, and Un
 | Debian, Ubuntu, Mint | `unhush_*.deb` | |
 | Fedora, openSUSE | `unhush-*.rpm` | |
 | Other Linux | `unhush-linux-*.tar.gz` | `sudo ./install.sh` |
+| Android 8+ | `unhush-android.apk` | No root needed; root mode is optional |
 
 On Linux the app asks for permission to install its background service the first time (or run `unhush setup`). **Advanced > System check** shows what is missing. `unhush setup --remove` undoes everything.
 
 It works with systemd, OpenRC, runit, s6, dinit and sysvinit, on nftables or iptables. The prebuilt desktop app needs glibc 2.35 or newer (Ubuntu 22.04, Debian 12); the service and the command line tool run on any distribution, including musl ones. Recipes for Arch, Alpine, Void and Gentoo are in `packaging/linux`. Read-only systems and NixOS are not supported yet.
+
+On Android it has two modes. The normal one uses Android's local VPN slot, needs no root and sends nothing to a VPN server. With root it uses the same engine as Linux and leaves the VPN slot free.
 
 On macOS the engine is a local proxy, so only apps that follow the system proxy setting are covered, and Discord voice is not.
 
@@ -39,6 +42,7 @@ On macOS the engine is a local proxy, so only apps that follow the system proxy 
 
 ```sh
 sudo ./install.sh --cli
+unhush tui               # everything on one screen, with the arrow keys
 unhush find              # find what works and turn it on
 unhush add youtube example.com
 unhush set boot on       # start with the machine
@@ -47,6 +51,10 @@ unhush help
 ```
 
 `unhush test` exits with 0 only if every site opens.
+
+## Reporting a problem
+
+Use **Advanced > Report a problem**, press `g` in `unhush tui`, or run `unhush report --github`. It opens a GitHub page filled with a report you can read first; nothing is sent until you submit it. The report leaves out your IP address, site list and user name.
 
 ## Privacy
 

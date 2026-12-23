@@ -1,0 +1,19 @@
+[package]
+name = "unhush-android"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+serde.workspace = true
+serde_json.workspace = true
+unhush-core.workspace = true
+unhush-palette = { path = "../../palette" }
+
+# Yalniz Android'de: `vpn` ozelligi masaustu servisine karismasin
+[target.'cfg(target_os = "android")'.dependencies]
+jni = { version = "0.21", default-features = false }
+unhush-service = { path = "../../service", features = ["vpn"] }

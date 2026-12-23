@@ -1,4 +1,7 @@
-use eframe::egui::Color32;
+//! Hazir renk paletleri ve bir renkten buyutulen palet; masaustu ve Android ortak kullanir. Lapse'tan (GPL-3.0-only) alindi.
+pub mod custom_color;
+
+pub use ecolor::Color32;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum MonetPaletteKind {
@@ -35,7 +38,6 @@ pub enum MonetPaletteKind {
     System,
 }
 
-#[allow(dead_code)]
 impl MonetPaletteKind {
     pub const ALL: [MonetPaletteKind; 24] = [
         MonetPaletteKind::Midnight,
@@ -76,8 +78,8 @@ impl MonetPaletteKind {
         Self::ALL.iter().copied().find(|k| format!("{:?}", k).eq_ignore_ascii_case(name)).unwrap_or(Self::Midnight)
     }
 
-    pub fn display_name(&self, l: crate::i18n::Lang) -> &'static str {
-        if l == crate::i18n::Lang::Tr {
+    pub fn display_name(&self, l: unhush_core::i18n::Lang) -> &'static str {
+        if l == unhush_core::i18n::Lang::Tr {
             match self {
                 Self::Midnight => return "Gece siyahı",
                 Self::Lavender => return "Lavanta",
@@ -156,13 +158,12 @@ impl MonetPaletteKind {
             Self::Ayu => Color32::from_rgb(255, 173, 102),
             Self::Retro => Color32::from_rgb(51, 255, 102),
             Self::Custom => Color32::from_rgb(76, 155, 255),
-            Self::Wallpaper => super::system_color::wallpaper().unwrap_or(Color32::from_rgb(226, 226, 230)),
-            Self::System => super::system_color::accent().unwrap_or(Color32::from_rgb(226, 226, 230)),
+            // Asil rengi kullanan taraf bulur; bulunana kadar bu
+            Self::Wallpaper | Self::System => Color32::from_rgb(226, 226, 230),
         }
     }
 }
 
-#[allow(dead_code)]
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct MonetTheme {
     pub kind: MonetPaletteKind,
@@ -216,7 +217,7 @@ impl MonetTheme {
     /// A ready palette, or for `Custom` one grown from `custom_hex` (#RRGGBB).
     pub fn with_custom(kind: MonetPaletteKind, custom_hex: &str) -> Self {
         let seed = match kind {
-            MonetPaletteKind::Custom => super::custom_color::parse_hex(custom_hex),
+            MonetPaletteKind::Custom => custom_color::parse_hex(custom_hex),
             // Until the color is found (or where there is none): the default accent.
             MonetPaletteKind::Wallpaper | MonetPaletteKind::System => Some(kind.swatch_color()),
             _ => None,
@@ -231,8 +232,8 @@ impl MonetTheme {
     /// readable, surfaces get a faint tint, and every tone sits at a fixed lightness so
     /// any color picked (even black, white or grey) gives readable text.
     pub fn from_seed(seed: Color32) -> Self {
-        use super::custom_color::oklch;
-        let (_, chroma, hue) = super::custom_color::to_oklch(seed);
+        use custom_color::oklch;
+        let (_, chroma, hue) = custom_color::to_oklch(seed);
         let accent = chroma.min(0.15);
         let soft = (chroma * 0.35).min(0.05);
         let tint = (chroma * 0.12).min(0.018);
@@ -1478,7 +1479,7 @@ mod tests {
     #[test]
     fn new_installs_start_on_midnight() {
         assert_eq!(MonetPaletteKind::ALL[0], MonetPaletteKind::Midnight);
-        assert_eq!(MonetPaletteKind::from_config_name(&crate::model::Settings::default().theme_palette), MonetPaletteKind::Midnight);
+        assert_eq!(MonetPaletteKind::from_config_name(&unhush_core::settings::Settings::default().theme_palette), MonetPaletteKind::Midnight);
         assert_eq!(MonetPaletteKind::from_config_name("lavender"), MonetPaletteKind::Lavender);
         assert_eq!(MonetPaletteKind::from_config_name("gone"), MonetPaletteKind::Midnight);
     }
@@ -1487,7 +1488,7 @@ mod tests {
     #[test]
     fn palettes_fill_the_picker_grid() {
         assert_eq!(MonetPaletteKind::ALL.len() % 12, 0);
-        let names: std::collections::HashSet<_> = MonetPaletteKind::ALL.iter().map(|k| k.display_name(crate::i18n::Lang::Tr)).collect();
+        let names: std::collections::HashSet<_> = MonetPaletteKind::ALL.iter().map(|k| k.display_name(unhush_core::i18n::Lang::Tr)).collect();
         assert_eq!(names.len(), MonetPaletteKind::ALL.len());
     }
 
@@ -1499,7 +1500,7 @@ mod tests {
             .into_iter()
             .chain([MonetPaletteKind::Retro])
             .map(|k| (format!("{:?}", k), MonetTheme::from_kind(k)))
-            .chain(seeds.iter().map(|s| (s.to_string(), MonetTheme::from_seed(super::super::custom_color::parse_hex(s).unwrap()))));
+            .chain(seeds.iter().map(|s| (s.to_string(), MonetTheme::from_seed(super::custom_color::parse_hex(s).unwrap()))));
         for (kind, t) in themes {
             for (fg, bg, what) in [
                 (t.on_surface, t.surface_container, "text"),

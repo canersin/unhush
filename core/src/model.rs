@@ -9,6 +9,7 @@ use crate::{
     backend::{self, candidates, Command, Event, Tried, World},
     config::{parse_ports, EngineConfig},
     diagnose::Finding,
+    i18n::Lang,
     net::Site,
     presets::Target,
     proto::ServiceError,
@@ -181,6 +182,11 @@ impl Model {
         self.send(Command::Autostart(on));
     }
 
+    /// Telefon baska bir aga gecti: servis siteleri hemen yoklasin
+    pub fn network_changed(&self) {
+        self.send(Command::NetworkChanged);
+    }
+
     pub fn find(&mut self, settings: &Settings, deep: bool) {
         self.error = None;
         self.crashed = None;
@@ -321,6 +327,25 @@ pub fn problem_report(settings: &Settings, model: &Model) -> String {
     scrub(&text, &s.sites)
 }
 
+/// GitHub'da raporla dolu yeni sorun sayfasi. Hicbir sey yollamaz: sayfayi kullanici okur ve kendisi gonderir.
+pub fn issue_url(report: &str, l: Lang) -> String {
+    let ask = l.t("Ne oldu, ne bekliyordun? İnternet sağlayıcın hangisi?", "What happened, and what did you expect? Which internet provider do you use?");
+    let start = format!("https://github.com/{}/issues/new?body=", crate::REPOSITORY);
+    let mut url = start + &encode(&format!("{ask}\n\n\n```\n"));
+    // GitHub cok uzun adresi kabul etmez; sondaki motor satirlari kesilebilir
+    for c in report.replace("```", "~~~").chars() {
+        if url.len() > 7000 {
+            break;
+        }
+        url += &encode(c.encode_utf8(&mut [0; 4]));
+    }
+    url + &encode("\n```\n")
+}
+
+fn encode(text: &str) -> String {
+    text.bytes().map(|b| if b.is_ascii_alphanumeric() || b"-._~".contains(&b) { char::from(b).to_string() } else { format!("%{b:02X}") }).collect()
+}
+
 /// Motorun satirlarinda gecebilecek adres, site ve kullanici adini siler.
 fn scrub(text: &str, sites: &[String]) -> String {
     let user = ["USER", "USERNAME", "LOGNAME"].iter().find_map(|k| std::env::var(k).ok()).filter(|u| u.len() > 2 && u != "root");
@@ -346,6 +371,14 @@ fn scrub(text: &str, sites: &[String]) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn issue_page_is_a_safe_address() {
+        let url = issue_url("a&b=ç #1\n```", Lang::En);
+        assert!(url.starts_with("https://github.com/") && url.contains("a%26b%3D%C3%A7%20%231%0A~~~"), "{url}");
+        let long = issue_url(&"ş".repeat(9000), Lang::Tr);
+        assert!(long.len() < 7100 && long.is_ascii() && long.ends_with("%0A%60%60%60%0A"));
+    }
 
     #[test]
     fn reports_hide_addresses_and_sites() {

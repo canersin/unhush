@@ -601,6 +601,21 @@ fn advanced(app: &mut App, ui: &mut Ui, l: Lang) {
         divider(ui);
         setting(
             ui,
+            l.t("Sorun bildir", "Report a problem"),
+            l.t(
+                "Raporla dolu GitHub sayfası açılır. Okuyup kendin gönderirsin, herkes görebilir.",
+                "Opens a GitHub page filled with the report. You read it and send it yourself; anyone can see it.",
+            ),
+            130.0,
+            |ui| {
+                if pill(ui, Kind::Tonal, None, l.t("GitHub'da aç", "Open GitHub"), 0.0).clicked() {
+                    ui.ctx().open_url(egui::OpenUrl::new_tab(issue_url(&problem_report(s, &app.model), l)));
+                }
+            },
+        );
+        divider(ui);
+        setting(
+            ui,
             l.t("Ayarları sıfırla", "Reset settings"),
             l.t("Site listeni de ilk haline döndürür.", "Also restores the original site list."),
             130.0,

@@ -38,6 +38,8 @@ pub enum Request {
     Stop,
     /// Bilgisayar acilinca son ayarla baslasin mi
     Autostart(bool),
+    /// Baska bir aga gecildi (Android bildirir): yerel adres ayni kalsa da siteler yeniden yoklansin
+    NetworkChanged,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]

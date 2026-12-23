@@ -29,6 +29,8 @@ use unhush_core::{
 pub struct Shared {
     /// Kullanicinin her baslat/durdur isteginde artar
     pub generation: AtomicU64,
+    /// Bildirilen ag degisiklikleri
+    pub moves: AtomicU64,
     pub adapting: AtomicBool,
     /// Son ayar interneti kestigi icin geri alindi
     pub reverted: AtomicBool,
@@ -124,16 +126,21 @@ pub fn run(engine: Sender<Msg>, shared: Arc<Shared>) {
     let mut memory = Memory::load();
     let mut generation = u64::MAX;
     let mut network = None;
+    let mut moves = 0;
     let mut next = Instant::now();
     // Bu ayar bu agda kac site acmali; None: bilinmiyor
     let mut expected: Option<u8> = None;
     loop {
         thread::sleep(TICK);
         let Some(config) = shared.watched() else { continue };
-        let Some(now) = net::network() else { continue };
+        let Some(now) = net::network() else {
+            network = None; // geri gelen ag ayni adresi verse de baska olabilir
+            continue;
+        };
+        let reported = shared.moves.load(SeqCst);
         let current = shared.generation.load(SeqCst);
         let chosen = current != generation && current != 0; // 0: acilista kendiliginden basladi
-        let moved = network.as_ref() != Some(&now);
+        let moved = network.as_ref() != Some(&now) || reported != moves;
         if !(current != generation || moved || Instant::now() >= next) {
             continue;
         }
@@ -141,7 +148,7 @@ pub fn run(engine: Sender<Msg>, shared: Arc<Shared>) {
         if !net::online() {
             continue;
         }
-        (generation, network, next) = (current, Some(now), Instant::now() + PERIOD);
+        (generation, network, moves, next) = (current, Some(now), reported, Instant::now() + PERIOD);
         let world = Own { engine: engine.clone(), generation };
         let isp = isp::current().map(|i| i.asn);
         let all = presets::targets(&config.sites).len() as u8;
@@ -231,6 +238,7 @@ fn search(world: &Own, shared: &Shared, memory: &Memory, isp: Option<u32>, confi
         world,
         timeout: TIMEOUT,
         order: memory.order(isp, &config.strategy),
+        stays_on: true,
         cancelled: &|| shared.generation.load(SeqCst) != world.generation,
         tried: &|t| results.borrow_mut().push(t),
     };

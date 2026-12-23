@@ -63,6 +63,7 @@ impl World for Fake {
                 s.strategy = None;
             }
             Request::Autostart(on) => s.autostart = *on,
+            Request::NetworkChanged => {}
         }
         self.calls.lock().unwrap().push(request.clone());
         Ok(Ok(s.clone()))

@@ -74,4 +74,13 @@ if [ $GUI = 1 ]; then
     { entry "$DEST/unhush-app --tray"; echo NoDisplay=true; } > /etc/xdg/autostart/unhush-tray.desktop
     tr_ "Tamam. Uygulama menüsünden Unhush'ı aç." "Done. Open Unhush from your app menu."
 fi
-tr_ "Komut satırı: unhush find" "Command line: unhush find"
+tr_ "Terminalden: unhush tui" "From a terminal: unhush tui"
+
+# Terminalden kurulduysa ekrani ac: kurulumu baslatan kisi olarak, ayarlar onun klasorune yazilsin
+if [ -t 0 ] && [ -t 1 ]; then
+    WHO=${SUDO_USER:-${DOAS_USER:-root}}
+    if [ "$WHO" = root ]; then "$DEST/unhush" tui || true
+    elif has sudo; then sudo -H -u "$WHO" "$DEST/unhush" tui || true
+    elif has doas; then doas -u "$WHO" "$DEST/unhush" tui || true
+    fi
+fi

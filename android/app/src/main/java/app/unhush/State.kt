@@ -1,0 +1,62 @@
+package app.unhush
+
+import org.json.JSONArray
+import org.json.JSONObject
+
+data class Site(val name: String, val host: String, val state: String)
+data class Tried(val id: String, val name: String, val opened: Int, val of: Int)
+data class Method(val id: String, val name: String, val text: String, val params: String = "")
+data class Preset(val name: String, val on: Boolean)
+data class Finder(
+    val deep: Boolean, val total: Int, val current: String, val cancelling: Boolean, val tried: List<Tried>,
+    val title: String?, val text: String?, val more: Boolean,
+)
+
+/** Rust'ın `state` yanıtı */
+data class State(
+    val power: String, val reachable: Boolean?, val adapting: Boolean, val finding: Boolean, val canToggle: Boolean, val busy: Boolean,
+    val autostart: Boolean, val settling: Boolean, val keep: Boolean, val tunnel: Boolean, val sites: List<Site>,
+    val error: String?, val crashed: String?, val reverted: Boolean, val conflicts: List<String>, val finder: Finder?,
+    val presets: List<Preset>, val list: List<String>, val method: Method, val methods: List<Method>,
+    val tcpOk: Boolean, val udpOk: Boolean, val settings: JSONObject, val colors: Map<String, String>?, val version: String, val engine: String,
+) {
+    val tr = settings.optString("lang") == "Tr"
+    val root = settings.optBoolean("root")
+    val on = power == "On"
+    /** İstek alındı, servis henüz işlemedi */
+    val waiting get() = keep && power == "Off" && !finding
+
+    fun t(tr: String, en: String) = if (this.tr) tr else en
+    fun flag(key: String) = settings.optBoolean(key)
+    fun text(key: String): String = settings.optString(key)
+
+    companion object {
+        private fun <T> JSONArray.map(f: (JSONObject) -> T) = List(length()) { f(getJSONObject(it)) }
+        private fun JSONArray.strings() = List(length()) { getString(it) }
+        private fun JSONObject.text(key: String) = if (isNull(key)) null else getString(key)
+        private fun JSONObject.method() = Method(getString("id"), getString("name"), getString("text"), optString("params"))
+
+        fun parse(j: JSONObject): State? {
+            if (!j.has("power")) return null
+            return State(
+                power = j.getString("power"), reachable = if (j.isNull("reachable")) null else j.getBoolean("reachable"),
+                adapting = j.getBoolean("adapting"), finding = j.getBoolean("finding"), canToggle = j.getBoolean("can_toggle"), busy = j.getBoolean("busy"),
+                autostart = j.getBoolean("autostart"), settling = j.getBoolean("settling"), keep = j.getBoolean("keep"), tunnel = j.getBoolean("tunnel"),
+                sites = j.getJSONArray("sites").map { Site(it.getString("name"), it.getString("host"), it.getString("state")) },
+                error = j.text("error"), crashed = j.text("crashed"), reverted = j.getBoolean("reverted"), conflicts = j.getJSONArray("conflicts").strings(),
+                finder = j.optJSONObject("finder")?.let { f ->
+                    Finder(
+                        f.getBoolean("deep"), f.getInt("total"), f.getString("current"), f.getBoolean("cancelling"),
+                        f.getJSONArray("tried").map { Tried(it.getString("id"), it.getString("name"), it.getInt("opened"), it.getInt("of")) },
+                        f.text("title"), f.text("text"), f.getBoolean("more"),
+                    )
+                },
+                presets = j.getJSONArray("presets").map { Preset(it.getString("name"), it.getBoolean("on")) },
+                list = j.getJSONArray("list").strings(), method = j.getJSONObject("method").method(), methods = j.getJSONArray("methods").map { it.method() },
+                tcpOk = j.getBoolean("tcp_ok"), udpOk = j.getBoolean("udp_ok"), settings = j.getJSONObject("settings"),
+                colors = j.optJSONObject("colors")?.let { c -> c.keys().asSequence().associateWith { c.getString(it) } },
+                version = j.getString("version"), engine = j.getString("engine"),
+            )
+        }
+    }
+}

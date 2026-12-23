@@ -58,6 +58,7 @@ pub enum Command {
     Start(EngineConfig),
     Stop,
     Autostart(bool),
+    NetworkChanged,
     Check {
         targets: Vec<Target>,
         timeout: Duration,
@@ -130,6 +131,7 @@ pub fn run(world: impl World, commands: Receiver<Command>, cancel: Arc<AtomicBoo
             Ok(Command::Start(config)) => w.start(config),
             Ok(Command::Stop) => w.command(&Request::Stop),
             Ok(Command::Autostart(on)) => w.command(&Request::Autostart(on)),
+            Ok(Command::NetworkChanged) => w.call(&Request::NetworkChanged),
             Ok(Command::Check { targets, timeout, dns }) => w.check(&targets, timeout, dns),
             Ok(Command::Find { config, timeout, was_on, deep }) => w.find(config, timeout, was_on, deep),
             Err(RecvTimeoutError::Timeout) => w.call(&Request::Status),
@@ -179,6 +181,7 @@ impl<W: World, E: Fn(Event)> Worker<W, E> {
             world: &self.world,
             timeout,
             order: candidates(deep).iter().collect(),
+            stays_on: false,
             cancelled: &|| self.cancel.load(Ordering::Relaxed),
             tried: &|t| (self.emit)(Event::Tried(t)),
         };
@@ -215,6 +218,8 @@ pub struct Search<'a, W> {
     pub world: &'a W,
     pub timeout: Duration,
     pub order: Vec<&'static Strategy>,
+    /// Motor nasil olsa acik kalacak: agda engel yoksa da siteleri bozmayan bir ayar aranir
+    pub stays_on: bool,
     pub cancelled: &'a dyn Fn() -> bool,
     pub tried: &'a dyn Fn(Tried),
 }
@@ -243,13 +248,16 @@ impl<W: World> Search<'_, W> {
             Ok(Err(e)) => return Err(e),
         }
         let before = self.probe(&hosts, false);
-        let base = total(&before);
+        let mut base = total(&before);
         if base as usize == hosts.len() {
-            return Ok((Outcome::NotNeeded, None));
+            if !self.stays_on {
+                return Ok((Outcome::NotNeeded, None));
+            }
+            base -= 1; // yalniz hepsini acan yeterlidir
         }
         // Acilmayanlarin hicbirine TCP bile kurulamiyorsa engel IP duzeyindedir
-        let mut closed = hosts.iter().zip(&before).filter(|(_, open)| !**open);
-        if closed.all(|((_, ips), _)| !ips.iter().any(|ip| self.world.reachable(*ip, self.timeout))) {
+        let mut closed = hosts.iter().zip(&before).filter(|(_, open)| !**open).peekable();
+        if closed.peek().is_some() && closed.all(|((_, ips), _)| !ips.iter().any(|ip| self.world.reachable(*ip, self.timeout))) {
             return Ok((Outcome::IpBlocked, None));
         }
         config.ips = self.world.resolve_all(&config.sites);
@@ -296,5 +304,51 @@ impl<W: World> Search<'_, W> {
             let jobs: Vec<_> = hosts.iter().map(|(h, ips)| s.spawn(move || world.check_at(h, ips, timeout, on))).collect();
             jobs.into_iter().map(|j| j.join().unwrap_or(false)).collect()
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::Mutex;
+
+    /// Engelsiz ag; ilk yontem siteleri bozar
+    struct Free {
+        breaks: &'static str,
+        now: Mutex<String>,
+    }
+
+    impl World for Free {
+        fn call(&self, request: &Request) -> io::Result<Response> {
+            if let Request::Try(c) | Request::Start(c) = request {
+                *self.now.lock().unwrap() = c.strategy.clone();
+            }
+            Ok(Ok(Status::default()))
+        }
+        fn online(&self) -> bool {
+            true
+        }
+        fn resolve(&self, _: &str) -> Vec<IpAddr> {
+            vec![[1, 1, 1, 1].into()]
+        }
+        fn resolve_all(&self, _: &[String]) -> Vec<IpAddr> {
+            vec![]
+        }
+        fn check_at(&self, _: &str, _: &[IpAddr], _: Duration, on: bool) -> bool {
+            !on || *self.now.lock().unwrap() != self.breaks
+        }
+    }
+
+    #[test]
+    fn a_running_engine_is_repaired_even_without_a_block() {
+        // Bir kez alinir: baska testler motoru degistirebilir
+        let order: Vec<_> = quick().iter().collect();
+        let world = Free { breaks: order[0].id, now: Mutex::default() };
+        let run = |stays_on| {
+            let search = Search { world: &world, timeout: Duration::from_secs(1), order: order.clone(), stays_on, cancelled: &|| false, tried: &|_| {} };
+            search.run(&mut crate::settings::Settings::default().engine_config()).unwrap()
+        };
+        assert_eq!(run(false), (Outcome::NotNeeded, None));
+        assert_eq!(run(true), (Outcome::Found, Some(order[1].id)));
     }
 }

@@ -71,15 +71,46 @@ jobs:
       - uses: actions/upload-artifact@v4
         with: { name: macos, path: dist/unhush-macos.dmg, if-no-files-found: error }
 
+  android:
+    runs-on: ubuntu-latest
+    env:
+      NDK: 30.0.16248370
+      # Without these secrets the APK stays unsigned and is left out of releases
+      KEYSTORE: ${{ secrets.ANDROID_KEYSTORE }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with: { distribution: temurin, java-version: 21 }
+      - run: |
+          PATH=$ANDROID_HOME/cmdline-tools/latest/bin:$PATH
+          (yes || true) | sdkmanager --licenses >/dev/null
+          sdkmanager "ndk;$NDK" "platforms;android-37.0" "build-tools;36.0.0" >/dev/null
+      - run: rustup toolchain install stable --profile minimal -t aarch64-linux-android -t x86_64-linux-android && cargo install --locked cargo-ndk
+      - run: ANDROID_NDK_HOME=$ANDROID_HOME/ndk/$NDK sh packaging/android/build-native.sh
+      - name: APK
+        env:
+          UNHUSH_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          UNHUSH_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+        run: |
+          name=unhush-android-unsigned.apk
+          if [ -n "$KEYSTORE" ]; then
+            echo "$KEYSTORE" | base64 -d > "$RUNNER_TEMP/release.jks"; export UNHUSH_KEYSTORE=$RUNNER_TEMP/release.jks; name=unhush-android.apk
+          fi
+          (cd android && ./gradlew --console=plain :app:assembleRelease)
+          mkdir dist && cp android/app/build/outputs/apk/release/*.apk "dist/$name"
+      - uses: actions/upload-artifact@v4
+        with: { name: android, path: dist/*.apk, if-no-files-found: error }
+
   # A tag like v0.1.0 makes a draft release; it is published by hand.
   release:
     if: startsWith(github.ref, 'refs/tags/v')
-    needs: [linux, windows, macos]
+    needs: [linux, windows, macos, android]
     runs-on: ubuntu-latest
     permissions:
       contents: write
     steps:
       - uses: actions/download-artifact@v4
         with: { path: dist, merge-multiple: true }
+      - run: rm -f dist/*-unsigned.apk
       - run: cd dist && sha256sum * > SHA256SUMS.txt && gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --draft --generate-notes *
         env: { GH_TOKEN: "${{ github.token }}" }

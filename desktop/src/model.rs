@@ -1,5 +1,6 @@
 //! Durum makinesi `core`dadir; burasi yalniz ayarlarin renk kismini ekler.
-use crate::theme::{MonetPaletteKind, MonetTheme};
+use crate::theme::{system_color, MonetPaletteKind, MonetTheme};
+use eframe::egui;
 pub use unhush_core::model::*;
 
 /// Ayarlarin renk kismi; komut satiri bunlari kullanmaz.
@@ -19,6 +20,19 @@ impl Look for Settings {
     }
 
     fn theme(&self) -> MonetTheme {
-        MonetTheme::with_custom(self.palette(), &self.theme_custom_color)
+        match self.palette() {
+            kind @ (MonetPaletteKind::Wallpaper | MonetPaletteKind::System) => MonetTheme { kind, ..MonetTheme::from_seed(swatch(kind)) },
+            kind => MonetTheme::with_custom(kind, &self.theme_custom_color),
+        }
     }
+}
+
+/// Paletin ornek rengi; masaustunu izleyenlerde o an bulunan renk
+fn swatch(kind: MonetPaletteKind) -> egui::Color32 {
+    let found = match kind {
+        MonetPaletteKind::Wallpaper => system_color::wallpaper(),
+        MonetPaletteKind::System => system_color::accent(),
+        _ => None,
+    };
+    found.unwrap_or(kind.swatch_color())
 }

@@ -105,12 +105,15 @@ impl View {
     }
 }
 
-/// Simge, `size` x `size` RGBA; kapaliyken soluk.
+/// Simge, `size` x `size` RGBA: acikken cizgi kopuk ve gozler acik, kapaliyken cizgi saglam ve gozler kisik.
+/// Beyaz yuzun arkasinda siyah zemin var, boylece acik ve koyu panelde de secilir. macOS rengi kendi verdigi icin
+/// orada zemin saydamdir.
 fn pixels(on: bool, size: u32) -> Vec<u8> {
-    let icon = image::load_from_memory(include_bytes!("../assets/icon.png")).expect("gomulu simge");
+    let png: &[u8] = if on { include_bytes!("../assets/tray-on.png") } else { include_bytes!("../assets/tray-off.png") };
+    let icon = image::load_from_memory(png).expect("gomulu simge");
     let mut icon = icon.resize(size, size, image::imageops::FilterType::Triangle).into_rgba8();
-    if !on {
-        icon.pixels_mut().for_each(|p| p[3] = (p[3] as u16 * 45 / 100) as u8);
+    if cfg!(target_os = "macos") {
+        icon.pixels_mut().for_each(|p| p.0 = [0, 0, 0, p[0].min(p[3])]);
     }
     icon.into_raw()
 }
@@ -207,7 +210,7 @@ pub fn run() {
             let [switch, open, quit] = [v.switch(), v.open(), v.quit()].map(|t| MenuItem::new(t, true, None));
             let menu = Menu::with_items(&[&status, &switch, &PredefinedMenuItem::separator(), &open, &quit]).ok()?;
             let builder = TrayIconBuilder::new().with_menu(Box::new(menu)).with_menu_on_left_click(cfg!(target_os = "macos")).with_tooltip(v.title());
-            Some(Parts { icon: builder.with_icon(icon(v)?).build().ok()?, status, switch, open, quit })
+            Some(Parts { icon: builder.with_icon_templated(icon(v)?).build().ok()?, status, switch, open, quit })
         }
 
         fn refresh(&mut self, view: View) {
@@ -219,7 +222,7 @@ pub fn run() {
             p.open.set_text(view.open());
             p.quit.set_text(view.quit());
             let _ = p.icon.set_tooltip(Some(view.title()));
-            let _ = p.icon.set_icon(icon(view));
+            let _ = p.icon.set_icon_templated(icon(view));
         }
     }
 
@@ -285,8 +288,11 @@ mod tests {
     use super::*;
 
     #[test]
-    fn icon_is_decoded_and_dimmed() {
-        let alpha = |on| pixels(on, 32).chunks(4).map(|p| p[3]).max().unwrap();
-        assert_eq!((pixels(true, 32).len(), alpha(true), alpha(false)), (32 * 32 * 4, 255, 114));
+    fn icon_is_decoded_and_shows_the_state() {
+        for on in [true, false] {
+            assert_eq!(pixels(on, 32).len(), 32 * 32 * 4);
+            assert!(pixels(on, 32).chunks(4).any(|p| p[3] == 255));
+        }
+        assert_ne!(pixels(true, 32), pixels(false, 32));
     }
 }

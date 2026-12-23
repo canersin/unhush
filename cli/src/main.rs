@@ -1,9 +1,12 @@
 //! Komut satiri: ekransiz sunucular ve betikler icin. Arayuzle ayni servisi ve ayar dosyasini kullanir.
+mod tui;
+
 use std::{
     io::{IsTerminal, Write},
     process::ExitCode,
     sync::{atomic::AtomicBool, mpsc, Arc},
     thread,
+    time::{Duration, Instant},
 };
 use unhush_core::{
     backend::{self, candidates, Command, Event, Outcome, Real},
@@ -11,7 +14,9 @@ use unhush_core::{
     config::{parse_domain, parse_ports, ListMode},
     diagnose, engine_version,
     i18n::Lang,
-    isp, names,
+    isp,
+    model::{issue_url, problem_report, Model},
+    names,
     net::Site,
     presets::{Preset, PRESETS},
     proto::{Request, Status},
@@ -21,11 +26,13 @@ use unhush_core::{
 
 const HELP_EN: &str = "Opens blocked sites.
 
+  unhush tui               do all of this on one screen, with the arrow keys
   unhush find [--deep]     find what works on your network and turn it on
   unhush on | off          turn on or off
   unhush status [--json]   what is running
   unhush test              check whether your sites open
   unhush doctor            check the system and look for conflicts
+  unhush report [--github] print a problem report, or open it on GitHub
   unhush setup [--yes]     (Linux) install the background service
   unhush setup --remove    (Linux) undo everything setup did
 
@@ -44,11 +51,13 @@ const HELP_EN: &str = "Opens blocked sites.
 
 const HELP_TR: &str = "Engelli siteleri açar.
 
+  unhush tui               hepsini tek ekranda, ok tuşlarıyla yap
   unhush find [--deep]     ağına uygun yöntemi bulur ve açar
   unhush on | off          açar ya da kapatır
   unhush status [--json]   ne çalışıyor
   unhush test              sitelerin açılıp açılmadığına bakar
   unhush doctor            sistemi denetler, çakışan programları arar
+  unhush report [--github] sorun raporunu yazar ya da GitHub'da açar
   unhush setup [--yes]     (Linux) arka plan servisini kurar
   unhush setup --remove    (Linux) kurulumun yaptığı her şeyi geri alır
 
@@ -104,6 +113,27 @@ fn root_command(action: &str, l: Lang) -> Done {
     Ok(())
 }
 
+/// Adresi tarayicida acar; masaustu yoksa false.
+fn open(url: &str) -> bool {
+    let (program, args): (&str, &[&str]) = if cfg!(windows) {
+        ("rundll32", &["url.dll,FileProtocolHandler"])
+    } else if cfg!(target_os = "macos") {
+        ("open", &[])
+    } else if ["DISPLAY", "WAYLAND_DISPLAY"].iter().any(|k| std::env::var_os(k).is_some()) {
+        ("xdg-open", &[])
+    } else {
+        return false;
+    };
+    let quiet = std::process::Stdio::null;
+    std::process::Command::new(program).args(args).arg(url).stdin(quiet()).stdout(quiet()).stderr(quiet()).spawn().is_ok()
+}
+
+fn other_zapret(l: Lang) -> Option<String> {
+    let text =
+        l.t("başka bir zapret kurulu. Dokunulmayacak; ikisini birlikte çalıştırma.", "another zapret is installed. It will be left alone; do not run both.");
+    system::other_zapret().map(|p| format!("! {p}: {text}"))
+}
+
 #[cfg(unix)]
 fn is_root(m: &std::fs::Metadata) -> bool {
     std::os::unix::fs::MetadataExt::uid(m) == 0
@@ -155,6 +185,7 @@ impl Cli {
                 say(l.t("Kapandı.", "Turned off."));
                 Ok(())
             }
+            ["tui"] => tui::run(self.s.clone()),
             ["find"] => self.find(false),
             ["find", "--deep"] => self.find(true),
             ["test"] => {
@@ -162,6 +193,18 @@ impl Cli {
                 self.test()
             }
             ["doctor"] => self.doctor(),
+            ["report"] => {
+                say(self.report());
+                Ok(())
+            }
+            ["report", "--github"] => {
+                let url = issue_url(&self.report(), l);
+                if !open(&url) {
+                    say(l.t("Bu adresi tarayıcıda aç:", "Open this address in a browser:"));
+                    say(url);
+                }
+                Ok(())
+            }
             ["setup"] if cfg!(target_os = "linux") => self.setup(false),
             ["setup", "--yes"] if cfg!(target_os = "linux") => self.setup(true),
             ["setup", "--remove"] if cfg!(target_os = "linux") => root_command("uninstall", l),
@@ -337,14 +380,8 @@ impl Cli {
     fn setup(&self, yes: bool) -> Done {
         let l = self.l;
         system::changes(l).iter().for_each(|c| say(format!("- {c}")));
-        if let Some(p) = system::other_zapret() {
-            say(format!(
-                "! {p}: {}",
-                l.t(
-                    "başka bir zapret kurulu. Dokunulmayacak; ikisini birlikte çalıştırma.",
-                    "another zapret is installed. It will be left alone; do not run both."
-                )
-            ));
+        if let Some(note) = other_zapret(l) {
+            say(note);
         }
         if !yes {
             if !std::io::stdin().is_terminal() {
@@ -359,6 +396,25 @@ impl Cli {
             }
         }
         root_command("install", l)
+    }
+
+    /// Siteleri bir kez deneyip pencereli uygulamayla ayni raporu cikarir.
+    fn report(&self) -> String {
+        let mut settings = self.s.clone();
+        let mut model = Model::new(|| {}, Real);
+        let start = Instant::now();
+        while model.reachable.is_none() {
+            thread::sleep(Duration::from_millis(50));
+            model.tick(start.elapsed().as_secs_f64(), &mut settings);
+        }
+        if !model.busy() {
+            model.check_sites(&settings);
+        }
+        while model.busy() && start.elapsed() < Duration::from_secs(60) {
+            thread::sleep(Duration::from_millis(50));
+            model.tick(start.elapsed().as_secs_f64(), &mut settings);
+        }
+        problem_report(&settings, &model)
     }
 
     fn doctor(&self) -> Done {

@@ -17,6 +17,8 @@ pub struct Settings {
     pub dns: bool,
     /// Ag degisince kendini ayarla
     pub adapt: bool,
+    /// Android: zapret2 root ile calissin; kapaliysa VPN tuneli ve ByeDPI
+    pub root: bool,
     /// Saatin yanindaki simge
     pub tray: bool,
     pub list_mode: ListMode,
@@ -42,6 +44,7 @@ impl Default for Settings {
             voice: true,
             dns: true,
             adapt: true,
+            root: false,
             tray: true,
             list_mode: ListMode::Only,
             sites,

@@ -13,7 +13,8 @@ use unhush_core::{
     strategy::VOICE,
 };
 
-pub const ENGINE: &str = "nfqws2";
+/// Android yalniz "lib*.so" adli dosyalari calistirilabilir olarak kurar.
+pub const ENGINE: &str = if cfg!(target_os = "android") { "libnfqws2.so" } else { "nfqws2" };
 pub const SOCKET_MODE: u32 = 0o666; // kimin komut verebilecegini peer_uid denetler
 pub const QUEUE: u16 = 210;
 const TABLE: &str = "unhush";
@@ -87,6 +88,11 @@ fn kill_leftover() {
 
 pub fn arguments(c: &mut Command, lua: &dyn Fn(&str) -> String, config: &EngineConfig) {
     c.arg(format!("--qnum={QUEUE}"));
+    if cfg!(target_os = "android") {
+        // Motor yetkisini "nobody"ye birakir. Kendi sectigi 2147483647 uygulama numarasi sayilir: bazi ozel ROM'larin libc'si
+        // uygulamalarda her dosya acista process_vm_readv cagirir, motorun seccomp suzgeci de bunun icin sureci oldurur.
+        c.arg("--uid=9999:9999");
+    }
     for file in ["zapret-lib.lua", "zapret-antidpi.lua", "zapret-gui.lua"] {
         c.arg(format!("--lua-init=@{}", lua(file)));
     }
@@ -192,6 +198,23 @@ table inet {DNS_TABLE} {{
         Err(e) => eprintln!("sifreli DNS acilamadi: {e}"),
         Ok(()) => {}
     }
+    if cfg!(target_os = "android") {
+        forget_names();
+    }
+}
+
+/// Android'in DNS onbellegini bosaltir: saglayicinin daha once verdigi yanlis adresler suresi dolana kadar kullanilmasin.
+fn forget_names() {
+    const FLUSH_NETWORK_CACHE: &str = "11"; // IDnsResolver.aidl, sirasi degismez (kararli arayuz)
+    let Ok(out) = Command::new("/system/bin/dumpsys").arg("connectivity").output() else { return };
+    for id in network_ids(&String::from_utf8_lossy(&out.stdout)) {
+        let _ = Command::new("/system/bin/service").args(["call", "dnsresolver", FLUSH_NETWORK_CACHE, "i32", &id.to_string()]).stdout(Stdio::null()).status();
+    }
+}
+
+/// "NetworkAgentInfo{network{108} ..." satirlarindaki numaralar
+fn network_ids(dump: &str) -> std::collections::BTreeSet<u32> {
+    dump.split("NetworkAgentInfo{network{").skip(1).filter_map(|t| t.split('}').next()?.parse().ok()).collect()
 }
 
 pub fn detach() {
@@ -243,4 +266,13 @@ table inet {TABLE} {{
 }}
 "
     )
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn network_ids_are_read_from_the_dump() {
+        let dump = "x\n  NetworkAgentInfo{network{108}  handle{1} ni{MOBILE}}\n  NetworkAgentInfo{network{109}  handle{2}}\nNetworkAgentInfo{network{108}";
+        assert_eq!(super::network_ids(dump).into_iter().collect::<Vec<_>>(), [108, 109]);
+    }
 }

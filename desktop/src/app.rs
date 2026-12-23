@@ -63,6 +63,8 @@ pub struct App {
     pub new_site: String,
     pub save_error: Option<String>,
     pub system: pages::system::System,
+    /// Beyaz cizim; ust seritte temanin rengine boyanir
+    logo: OnceLock<egui::TextureHandle>,
     theme: Option<MonetTheme>,
     saved: Vec<u8>,
     persist: bool,
@@ -71,6 +73,12 @@ pub struct App {
 /// Genis pencerede icerik bundan fazla yayilmaz, ortada durur.
 const CONTENT_MAX: f32 = 760.0;
 const DOCK_ITEM: egui::Vec2 = vec2(88.0, 52.0);
+
+fn load_logo(ctx: &egui::Context) -> egui::TextureHandle {
+    let png = image::load_from_memory(include_bytes!("../assets/logo.png")).expect("gomulu logo").into_rgba8();
+    let png = egui::ColorImage::from_rgba_unmultiplied([png.width() as usize, png.height() as usize], &png);
+    ctx.load_texture("logo", png, egui::TextureOptions { mipmap_mode: Some(egui::TextureFilter::Linear), ..Default::default() })
+}
 
 impl App {
     /// `persist`: ayarlar diske yazilsin mi (testlerde hayir).
@@ -101,6 +109,7 @@ impl App {
             new_site: String::new(),
             save_error: None,
             system: Default::default(),
+            logo: OnceLock::new(),
             theme: None,
             saved,
             persist,
@@ -141,7 +150,7 @@ impl App {
         let l = self.settings.lang;
         let (tile, _) = ui.allocate_exact_size(vec2(32.0, 32.0), Sense::hover());
         ui.painter().rect_filled(tile, 10, pal().accent);
-        ui.painter().text(tile.center(), Align2::CENTER_CENTER, Icon::Bolt.text(), icon_font(20.0), pal().on_accent);
+        egui::Image::new(self.logo.get_or_init(|| load_logo(ui.ctx()))).tint(pal().on_accent).paint_at(ui, tile.shrink(5.0));
         ui.label(egui::RichText::new(unhush_core::NAME).size(16.0));
         ui.with_layout(Layout::right_to_left(egui::Align::Center), |ui| {
             let color = if self.page == Page::About { pal().accent } else { pal().muted };
