@@ -57,7 +57,6 @@ pub fn pal() -> Pal {
 
 pub const CARD_RADIUS: CornerRadius = CornerRadius::same(16);
 pub const PILL: CornerRadius = CornerRadius::same(255);
-pub const ANIM: f32 = 0.16;
 
 /// Material Symbols (Apache 2.0). Yeni simge icin tools/subset_icons.py ile assets/icons.ttf yenilenir.
 #[derive(Clone, Copy, PartialEq, Eq)]

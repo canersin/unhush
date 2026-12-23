@@ -1,6 +1,7 @@
 use crate::{
     i18n::Lang,
     model::{Look, Model, Power, Settings},
+    motion::{self, FAST, MEDIUM},
     pages,
     theme::*,
     widgets::*,
@@ -65,6 +66,10 @@ pub struct App {
     pub system: pages::system::System,
     /// Beyaz cizim; ust seritte temanin rengine boyanir
     logo: OnceLock<egui::TextureHandle>,
+    /// Ana dugmedeki yuzun parcalari
+    face: OnceLock<Face>,
+    /// Son cizilen sayfa; degisince yenisi kayarak gelir
+    drawn: Option<Page>,
     theme: Option<MonetTheme>,
     saved: Vec<u8>,
     persist: bool,
@@ -74,8 +79,43 @@ pub struct App {
 const CONTENT_MAX: f32 = 760.0;
 const DOCK_ITEM: egui::Vec2 = vec2(88.0, 52.0);
 
-fn load_logo(ctx: &egui::Context) -> egui::TextureHandle {
-    let png = image::load_from_memory(include_bytes!("../assets/logo.png")).expect("gomulu logo").into_rgba8();
+/// Logonun yuzu; bant agzi kapatir, acilinca ortadan kopar.
+struct Face {
+    /// Basindaki sargi ve gozler: hep ayni durur
+    head: [egui::TextureHandle; 2],
+    band: egui::TextureHandle,
+    torn: [egui::TextureHandle; 2],
+}
+
+impl Face {
+    fn load(ctx: &egui::Context) -> Self {
+        let part = |png| load_png(ctx, png);
+        Self {
+            head: [part(include_bytes!("../assets/face/cap.png")), part(include_bytes!("../assets/face/eyes.png"))],
+            band: part(include_bytes!("../assets/face/jaw.png")),
+            torn: [part(include_bytes!("../assets/face/left.png")), part(include_bytes!("../assets/face/right.png"))],
+        }
+    }
+
+    /// `open`: 0 agzi kapali, 1 bant kopmus; yay oldugu icin 1'i biraz asabilir.
+    fn paint(&self, ui: &Ui, rect: Rect, color: egui::Color32, open: f32) {
+        let draw = |t: &egui::TextureHandle, shift: egui::Vec2, alpha: f32| {
+            egui::Image::new(t).tint(color.gamma_multiply(alpha)).paint_at(ui, rect.translate(shift * rect.width()));
+        };
+        self.head.iter().for_each(|t| draw(t, egui::Vec2::ZERO, 1.0));
+        if open < 0.5 {
+            // Kopmadan once gerilir
+            draw(&self.band, vec2(0.0, 0.03 * open.max(0.0)), 1.0);
+        } else {
+            let apart = 0.12 * (open - 1.0);
+            draw(&self.torn[0], vec2(-apart, 0.0), 1.0);
+            draw(&self.torn[1], vec2(apart, apart), 1.0);
+        }
+    }
+}
+
+fn load_png(ctx: &egui::Context, png: &[u8]) -> egui::TextureHandle {
+    let png = image::load_from_memory(png).expect("gomulu logo").into_rgba8();
     let png = egui::ColorImage::from_rgba_unmultiplied([png.width() as usize, png.height() as usize], &png);
     ctx.load_texture("logo", png, egui::TextureOptions { mipmap_mode: Some(egui::TextureFilter::Linear), ..Default::default() })
 }
@@ -110,6 +150,8 @@ impl App {
             save_error: None,
             system: Default::default(),
             logo: OnceLock::new(),
+            face: OnceLock::new(),
+            drawn: None,
             theme: None,
             saved,
             persist,
@@ -150,7 +192,9 @@ impl App {
         let l = self.settings.lang;
         let (tile, _) = ui.allocate_exact_size(vec2(32.0, 32.0), Sense::hover());
         ui.painter().rect_filled(tile, 10, pal().accent);
-        egui::Image::new(self.logo.get_or_init(|| load_logo(ui.ctx()))).tint(pal().on_accent).paint_at(ui, tile.shrink(5.0));
+        egui::Image::new(self.logo.get_or_init(|| load_png(ui.ctx(), include_bytes!("../assets/logo.png"))))
+            .tint(pal().on_accent)
+            .paint_at(ui, tile.shrink(5.0));
         ui.label(egui::RichText::new(unhush_core::NAME).size(16.0));
         ui.with_layout(Layout::right_to_left(egui::Align::Center), |ui| {
             let color = if self.page == Page::About { pal().accent } else { pal().muted };
@@ -184,10 +228,10 @@ impl App {
         let slot = |i: f32| Rect::from_min_size(bar.min + vec2(PAD + i * item.x, PAD), item);
 
         let selected = Page::DOCK.iter().position(|p| *p == self.page);
-        let shown = ui.ctx().animate_bool_with_time(ui.scope_id().with("shown"), selected.is_some(), ANIM);
+        let shown = motion::fade(ui, ui.scope_id().with("shown"), selected.is_some(), MEDIUM);
         if let Some(i) = selected {
-            let x = ui.ctx().animate_value_with_time(ui.scope_id().with("x"), i as f32, ANIM);
-            ui.painter().rect_filled(slot(x), 17, pal().accent.gamma_multiply(shown));
+            let highlight = motion::slide(ui.ctx(), ui.scope_id().with("highlight"), slot(i as f32), bar.shrink(2.0));
+            ui.painter().rect_filled(highlight, 17, pal().accent.gamma_multiply(shown));
         }
         // Dar pencerede en uzun ad ogesine sigacak kadar kuculur
         let widest = Page::DOCK
@@ -204,12 +248,14 @@ impl App {
             if resp.clicked() {
                 self.page = page;
             }
-            let h = ui.ctx().animate_bool_with_time(resp.id.with("h"), resp.hovered() || resp.has_focus(), ANIM);
-            let t = ui.ctx().animate_bool_with_time(resp.id.with("s"), sel, ANIM);
+            let h = motion::fade(ui, resp.id.with("h"), resp.hovered() || resp.has_focus(), FAST);
+            let t = motion::fade(ui, resp.id.with("s"), sel, MEDIUM);
             let fg = mix(mix(pal().muted, pal().text, h), pal().on_accent, t);
             let c = r.center();
+            // Imlec gelince ya da secilince simge hafifce kalkar
+            let lift = motion::spring(ui.ctx(), resp.id.with("lift"), if sel || resp.hovered() { 1.5 } else { 0.0 }, 0.35);
             let p = ui.painter();
-            p.text(pos2(c.x, c.y - 8.0), Align2::CENTER_CENTER, page.icon().text(), icon_font(22.0), fg);
+            p.text(pos2(c.x, c.y - 8.0 - lift), Align2::CENTER_CENTER, page.icon().text(), icon_font(22.0), fg);
             p.text(pos2(c.x, c.y + 14.0), Align2::CENTER_CENTER, label, font(label_size), fg);
             if resp.has_focus() {
                 p.rect_stroke(r.shrink(1.0), 16, Stroke::new(1.5, if sel { pal().on_accent } else { pal().accent }), egui::StrokeKind::Inside);
@@ -243,28 +289,26 @@ impl App {
         resp.widget_info(|| WidgetInfo::labeled(Role::Button, enabled, label));
         let c = rect.center();
         let hot = enabled && (resp.hovered() || resp.has_focus());
-        let h = ui.ctx().animate_bool_with_time(resp.id.with("h"), hot, ANIM);
-        let t = ui.ctx().animate_bool_with_time(resp.id.with("on"), self.model.power == Power::On, 0.35);
-        let press = if resp.is_pointer_button_down_on() { 2.0 } else { 0.0 };
+        let h = motion::fade(ui, resp.id.with("h"), hot, FAST);
+        let is_on = self.model.power == Power::On;
+        let t = motion::fade(ui, resp.id.with("on"), is_on, 0.35);
+        let open = motion::spring(ui.ctx(), resp.id.with("open"), f32::from(u8::from(is_on)), 0.35);
+        let press = 5.0 * motion::spring(ui.ctx(), resp.id.with("press"), f32::from(u8::from(resp.is_pointer_button_down_on())), 0.35);
+        // Acikken isilti soluk alip verir
+        let breath = if is_on { motion::pulse(ui, 3.2) } else { 0.0 };
         let p = ui.painter();
         for i in 1..=4 {
-            p.circle_filled(c, R + 3.0 * i as f32, pal().accent.gamma_multiply(0.05 * t));
-            // yumusak isilti
+            p.circle_filled(c, R + (2.0 + breath) * i as f32, pal().accent.gamma_multiply((0.04 + 0.02 * breath) * t));
         }
         p.circle_filled(c, R - 12.0 - press, mix(mix(pal().card, pal().raised, h), mix(pal().accent, egui::Color32::WHITE, h * 0.25), t));
         p.circle_stroke(c, R - 3.0, Stroke::new(5.0, mix(pal().line, pal().muted, h * 0.4)));
-        let arc = |from: f32, len: f32| {
-            let n = (len * 72.0).ceil().max(2.0) as usize;
-            let at = |i: usize| c + (R - 3.0) * egui::Vec2::angled((from + len * i as f32 / n as f32 - 0.25) * std::f32::consts::TAU);
-            p.add(egui::Shape::line((0..=n).map(at).collect(), Stroke::new(5.0, pal().accent)));
-        };
         if self.model.reachable != Some(false) && !enabled {
-            arc((ui.input(|i| i.time) * 0.8).fract() as f32, 0.25);
-            ui.ctx().request_repaint();
+            arc(ui, c, R - 3.0, 5.0, pal().accent, spin(ui), 0.25);
         } else if t > 0.0 {
-            arc(0.0, t);
+            arc(ui, c, R - 3.0, 5.0, pal().accent, 0.0, t);
         }
-        p.text(c, Align2::CENTER_CENTER, Icon::Power.text(), icon_font(52.0), mix(mix(pal().text, pal().accent, h), pal().on_accent, t));
+        let face = Rect::from_center_size(c, egui::Vec2::splat(78.0 - press));
+        self.face.get_or_init(|| Face::load(ui.ctx())).paint(ui, face, mix(mix(pal().text, pal().accent, h), pal().on_accent, t), open);
         if resp.has_focus() {
             p.circle_stroke(c, R + 6.0, Stroke::new(1.5, pal().accent));
         }
@@ -277,6 +321,7 @@ impl App {
         self.update_theme(ui.ctx());
         let now = ui.input(|i| i.time);
         self.model.tick(now, &mut self.settings);
+        motion::set(self.settings.motion);
 
         let frame = egui::Frame::new().fill(pal().bg);
         egui::Panel::top("header")
@@ -291,6 +336,18 @@ impl App {
             .exact_size(82.0)
             .frame(frame.inner_margin(Margin { left: 10, right: 10, top: 6, bottom: 14 }))
             .show(ui, |ui| self.dock(ui));
+        // Menuden sonra: basildigi karede yeni sayfa hazir halde gorunup kaybolmasin
+        if self.drawn != Some(self.page) {
+            let place = |page: Page| Page::DOCK.iter().position(|p| *p == page);
+            let from = match (self.drawn.and_then(place), place(self.page)) {
+                (Some(a), Some(b)) if a < b => 1.0,
+                (Some(_), Some(_)) => -1.0,
+                _ => 0.0,
+            };
+            motion::page_changed(ui.ctx(), from);
+            self.drawn = Some(self.page);
+        }
+        motion::begin(ui.ctx());
         egui::CentralPanel::default().frame(egui::Frame::new().fill(pal().bg)).show(ui, |ui| {
             egui::ScrollArea::vertical().id_salt(self.page as u8).auto_shrink(false).show(ui, |ui| {
                 let w = (ui.available_width() - 28.0).min(CONTENT_MAX);
@@ -302,12 +359,6 @@ impl App {
                     ui.vertical(|ui| {
                         ui.set_width(w);
                         ui.add_space(8.0);
-                        // Sayfa gecisi: kisa bir belirme
-                        let t = ui.ctx().animate_bool_with_time(egui::Id::unique(("page", self.page as u8)), true, ANIM);
-                        for p in Page::ALL.into_iter().filter(|p| *p != self.page) {
-                            ui.ctx().animate_bool_with_time(egui::Id::unique(("page", p as u8)), false, 0.0);
-                        }
-                        ui.multiply_opacity(0.3 + 0.7 * t);
                         ui.spacing_mut().item_spacing.y = 10.0;
                         pages::show(self, ui);
                         ui.add_space(8.0);

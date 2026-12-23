@@ -412,3 +412,35 @@ fn problem_report_has_no_private_data() {
     let report = problem_report(&h.state().settings, &h.state().model);
     assert!(report.contains("disorder-ovl") && !report.contains("gizli-site"), "{report}");
 }
+
+/// Hareketler biter ve sonunda duran sayfa birakir; kapaliyken sayfa hemen yerindedir.
+/// UNHUSH_SHOTS ile kareleri de yazar.
+#[test]
+fn motion_settles_and_can_be_turned_off() {
+    let mut h = Harness::builder().with_size(vec2(760.0, 640.0)).with_step_dt(1.0 / 60.0).with_context_setup(unhush_app::theme::install).build_ui_state(
+        |ui, app: &mut App| app.show(ui),
+        App::new(&egui::Context::default(), Settings { lang: Lang::Tr, ..Settings::default() }, false, Fake { free: true, ..Fake::default() }),
+    );
+    until(&mut h, |a| a.model.reachable.is_some() && !a.model.busy());
+    (0..90).for_each(|_| h.step());
+    h.state_mut().model.power = Power::On;
+    for i in 0..5 {
+        shot(&mut h, &format!("motion-power-{i}"));
+        (0..5).for_each(|_| h.step());
+    }
+    h.get_by_label("Ayarlar").click();
+    h.step();
+    for i in 0..6 {
+        shot(&mut h, &format!("motion-page-{i}"));
+        (0..5).for_each(|_| h.step());
+    }
+    (0..120).for_each(|_| h.step());
+    let still = |h: &Harness<App>| h.output().viewport_output.values().all(|v| v.repaint_delay > Duration::ZERO);
+    assert!(still(&h), "hareket bitmedi");
+
+    h.state_mut().settings.motion = false;
+    h.step();
+    h.state_mut().page = Page::Advanced;
+    (0..20).for_each(|_| h.step());
+    assert!(still(&h), "kapaliyken de suruyor");
+}

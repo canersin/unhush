@@ -1,9 +1,14 @@
-use crate::theme::*;
+use crate::{
+    motion::{self, FAST, MEDIUM},
+    theme::*,
+};
 use eframe::egui::{self, accesskit::Role, vec2, Align, Align2, Color32, Layout, Margin, Rect, Response, RichText, Sense, Stroke, StrokeKind, Ui, WidgetInfo};
 
 pub fn heading(ui: &mut Ui, title: &str, subtitle: &str) {
-    ui.label(RichText::new(title).size(24.0));
-    ui.add(egui::Label::new(RichText::new(subtitle).color(pal().muted)).wrap());
+    motion::appear(ui, |ui| {
+        ui.label(RichText::new(title).size(24.0));
+        ui.add(egui::Label::new(RichText::new(subtitle).color(pal().muted)).wrap());
+    });
     ui.add_space(8.0);
 }
 
@@ -15,18 +20,25 @@ pub fn card_frame() -> egui::Frame {
     egui::Frame::new().fill(pal().card).stroke(Stroke::new(1.0, pal().line)).corner_radius(CARD_RADIUS).inner_margin(Margin::same(16))
 }
 
-/// Tam genislikte kart.
+/// Tam genislikte kart; sayfa acilirken sirasi gelince kayarak gelir.
 pub fn card<R>(ui: &mut Ui, add: impl FnOnce(&mut Ui) -> R) -> R {
-    card_frame()
-        .show(ui, |ui| {
-            ui.set_width(ui.available_width());
-            add(ui)
-        })
-        .inner
+    motion::appear(ui, |ui| {
+        card_frame()
+            .show(ui, |ui| {
+                ui.set_width(ui.available_width());
+                add(ui)
+            })
+            .inner
+    })
 }
 
 fn hover(ui: &Ui, r: &Response) -> f32 {
-    ui.ctx().animate_bool_with_time(r.id.with("hover"), ui.is_enabled() && (r.hovered() || r.has_focus()), ANIM)
+    motion::fade(ui, r.id.with("hover"), ui.is_enabled() && (r.hovered() || r.has_focus()), FAST)
+}
+
+/// Basilinca hafifce cokup birakinca yaylanir.
+fn pressed(ui: &Ui, r: &Response, depth: f32) -> Rect {
+    r.rect.shrink(depth * motion::spring(ui.ctx(), r.id.with("press"), if r.is_pointer_button_down_on() { 1.0 } else { 0.0 }, 0.45))
 }
 
 fn focus_ring(ui: &Ui, r: &Response, radius: egui::CornerRadius) {
@@ -67,10 +79,11 @@ pub fn pill(ui: &mut Ui, kind: Kind, icon: Option<Icon>, text: &str, min_width: 
     if !ui.is_enabled() {
         fill = pal().raised;
     }
+    let body = pressed(ui, &resp, 2.0);
     let p = ui.painter();
-    p.rect_filled(rect, PILL, fill);
+    p.rect_filled(body, PILL, fill);
     if matches!(kind, Kind::Outline | Kind::Tonal) {
-        p.rect_stroke(rect, PILL, Stroke::new(1.0, pal().line), StrokeKind::Inside);
+        p.rect_stroke(body, PILL, Stroke::new(1.0, pal().line), StrokeKind::Inside);
     }
     let x = rect.center().x - inner / 2.0;
     if let Some(i) = icon {
@@ -86,7 +99,7 @@ pub fn icon_button(ui: &mut Ui, icon: Icon, label: &str, color: Color32) -> Resp
     let (rect, resp) = ui.allocate_exact_size(vec2(32.0, 32.0), Sense::click());
     resp.widget_info(|| WidgetInfo::labeled(Role::Button, ui.is_enabled(), label));
     let h = hover(ui, &resp);
-    ui.painter().rect_filled(rect, PILL, pal().raised.gamma_multiply(h));
+    ui.painter().rect_filled(pressed(ui, &resp, 3.0), PILL, pal().raised.gamma_multiply(h));
     ui.painter().text(rect.center(), Align2::CENTER_CENTER, icon.text(), icon_font(18.0), color);
     focus_ring(ui, &resp, PILL);
     resp.on_hover_text(label).on_hover_cursor(egui::CursorIcon::PointingHand)
@@ -105,6 +118,30 @@ pub fn chip(ui: &mut Ui, text: &str, color: Color32) -> Response {
     resp
 }
 
+/// Durum simgesi: degisince yaylanarak gelir. `None` donen halkadir (is suruyor).
+pub fn state_icon(ui: &mut Ui, id: egui::Id, icon: Option<Icon>, color: Color32) {
+    let (rect, _) = ui.allocate_exact_size(vec2(19.0, 19.0), Sense::hover());
+    let scale = motion::pop(ui.ctx(), id, icon.map_or(0, |i| i as u32));
+    let Some(icon) = icon else { return arc(ui, rect.center(), 6.5, 2.0, color, spin(ui), 0.3) };
+    let galley = ui.painter().layout_no_wrap(icon.text(), icon_font(19.0), color);
+    let mut shape = egui::Shape::galley(rect.center() - galley.size() / 2.0, galley, color);
+    shape.transform(egui::emath::TSTransform::new(rect.center().to_vec2() * (1.0 - scale), scale));
+    ui.painter().add(shape);
+}
+
+/// Donen halkanin acisi (0..1 tur)
+pub fn spin(ui: &Ui) -> f32 {
+    ui.ctx().request_repaint();
+    (ui.input(|i| i.time) * 0.8).fract() as f32
+}
+
+/// Halka parcasi; aci ve uzunluk tur cinsinden, tepeden baslar.
+pub fn arc(ui: &Ui, center: egui::Pos2, radius: f32, width: f32, color: Color32, from: f32, len: f32) {
+    let n = (len * 72.0).ceil().max(2.0) as usize;
+    let at = |i: usize| center + radius * egui::Vec2::angled((from + len * i as f32 / n as f32 - 0.25) * std::f32::consts::TAU);
+    ui.painter().add(egui::Shape::line((0..=n).map(at).collect(), Stroke::new(width, color)));
+}
+
 pub fn toggle(ui: &mut Ui, on: &mut bool, label: &str) -> Response {
     let (rect, mut resp) = ui.allocate_exact_size(vec2(46.0, 26.0), Sense::click());
     if resp.clicked() {
@@ -112,11 +149,14 @@ pub fn toggle(ui: &mut Ui, on: &mut bool, label: &str) -> Response {
         resp.mark_changed();
     }
     resp.widget_info(|| WidgetInfo::selected(Role::Switch, ui.is_enabled(), *on, label));
-    let t = ui.ctx().animate_bool_with_time(resp.id.with("on"), *on, ANIM);
+    let t = motion::fade(ui, resp.id.with("on"), *on, MEDIUM);
+    let x = egui::lerp(rect.left() + 13.0..=rect.right() - 13.0, motion::spring(ui.ctx(), resp.id.with("x"), f32::from(u8::from(*on)), 0.6).clamp(-0.1, 1.1));
+    let h = hover(ui, &resp);
     let p = ui.painter();
     p.rect_filled(rect, PILL, mix(pal().bg, pal().accent, t));
     p.rect_stroke(rect, PILL, Stroke::new(1.0, mix(pal().muted, pal().accent, t)), StrokeKind::Inside);
-    p.circle_filled(egui::pos2(egui::lerp(rect.left() + 13.0..=rect.right() - 13.0, t), rect.center().y), 6.0 + 2.0 * t, mix(pal().muted, pal().on_accent, t));
+    p.circle_filled(egui::pos2(x, rect.center().y), 16.0, pal().text.gamma_multiply(0.08 * h));
+    p.circle_filled(egui::pos2(x, rect.center().y), 6.0 + h + 2.0 * t, mix(pal().muted, pal().on_accent, t));
     focus_ring(ui, &resp, PILL);
     resp.on_hover_cursor(egui::CursorIcon::PointingHand)
 }
@@ -135,9 +175,8 @@ pub fn segmented<T: PartialEq + Copy>(ui: &mut Ui, id: &str, value: &mut T, opti
     let base = ui.scope_id().with(id);
     let at = |i: usize| rect.min + vec2(4.0 + (i % cols) as f32 * cell, 4.0 + (i / cols) as f32 * 28.0);
     if let Some(i) = options.iter().position(|(v, _)| v == value) {
-        let x = ui.ctx().animate_value_with_time(base.with("x"), at(i).x - rect.left(), ANIM);
-        let y = ui.ctx().animate_value_with_time(base.with("y"), at(i).y - rect.top(), ANIM);
-        ui.painter().rect_filled(Rect::from_min_size(rect.min + vec2(x, y), vec2(cell, 28.0)), PILL, pal().accent);
+        let highlight = motion::slide(ui.ctx(), base.with("highlight"), Rect::from_min_size(at(i), vec2(cell, 28.0)), rect.shrink(2.0));
+        ui.painter().rect_filled(highlight, PILL, pal().accent);
     }
     let mut changed = false;
     for (i, (v, label)) in options.iter().enumerate() {
@@ -149,7 +188,7 @@ pub fn segmented<T: PartialEq + Copy>(ui: &mut Ui, id: &str, value: &mut T, opti
         }
         let sel = v == value;
         resp.widget_info(|| WidgetInfo::selected(Role::RadioButton, true, sel, *label));
-        let t = ui.ctx().animate_bool_with_time(resp.id.with("sel"), sel, ANIM);
+        let t = motion::fade(ui, resp.id.with("sel"), sel, MEDIUM);
         ui.painter().text(r.center(), Align2::CENTER_CENTER, *label, font(13.0), mix(mix(pal().muted, pal().text, hover(ui, &resp)), pal().on_accent, t));
         focus_ring(ui, &resp, PILL);
     }
@@ -234,13 +273,13 @@ pub fn swatch(ui: &mut Ui, width: f32, color: Option<Color32>, title: &str, note
     let (rect, resp) = ui.allocate_exact_size(vec2(width, text_h + 24.0), Sense::click());
     resp.widget_info(|| WidgetInfo::selected(Role::RadioButton, ui.is_enabled(), selected, title));
     let h = hover(ui, &resp);
-    let t = ui.ctx().animate_bool_with_time(resp.id.with("s"), selected, ANIM);
+    let t = motion::fade(ui, resp.id.with("s"), selected, MEDIUM);
     let p = ui.painter();
     p.rect_filled(rect, 12, mix(pal().raised.gamma_multiply(0.5 + 0.5 * h), pal().accent_dim, t * 0.7));
     p.rect_stroke(rect, 12, Stroke::new(1.0 + 0.5 * t, mix(pal().line, pal().accent, t)), StrokeKind::Inside);
     let dot = egui::pos2(rect.left() + 21.0, rect.center().y);
     match color {
-        Some(c) => p.circle(dot, 9.0, c, Stroke::new(1.0, Color32::from_black_alpha(80))),
+        Some(c) => p.circle(dot, 9.0 + h, c, Stroke::new(1.0, Color32::from_black_alpha(80))),
         None => p.circle_stroke(dot, 8.0, Stroke::new(1.5, pal().muted)),
     };
     let top = rect.center().y - text_h / 2.0;

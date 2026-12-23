@@ -6,6 +6,7 @@ use crate::{
     file_pick,
     i18n::Lang,
     model::*,
+    motion,
     theme::{
         custom_color::{parse_hex, to_hex},
         *,
@@ -67,13 +68,14 @@ fn home(app: &mut App, ui: &mut Ui, l: Lang) {
         Power::On if app.model.any(SiteState::Blocked) => l.t("Bazı siteler açılmadı. Başka bir ayar dene.", "Some sites did not open. Try another setup."),
         Power::On => l.t("Siteler açık. Pencereyi kapatabilirsin.", "Sites are open. You can close the window."),
     };
-    ui.vertical_centered(|ui| {
+    let top = |ui: &mut Ui| {
         ui.add_space(6.0);
         app.power_dial(ui);
         ui.label(RichText::new(state).size(26.0).color(if app.model.power == Power::Off { pal().text } else { color }));
         muted(ui, hint);
         ui.add_space(12.0);
-    });
+    };
+    motion::appear(ui, |ui| ui.vertical_centered(top));
     if app.model.reachable == Some(false) {
         notice(
             ui,
@@ -136,14 +138,14 @@ fn home_sites(app: &mut App, ui: &mut Ui, l: Lang) {
         });
         for (target, state) in &app.model.sites {
             let (icon, color, text) = match state {
-                SiteState::Unknown => (Icon::Globe, pal().muted, l.t("Denenmedi", "Not checked")),
-                SiteState::Checking => (Icon::Refresh, pal().warn, l.t("Deneniyor…", "Checking…")),
-                SiteState::Open => (Icon::CheckCircle, pal().ok, l.t("Açılıyor", "Opens")),
-                SiteState::Dns => (Icon::Warning, pal().warn, l.t("DNS engeli", "DNS block")),
-                SiteState::Blocked => (Icon::Cancel, pal().err, l.t("Açılmıyor", "Blocked")),
+                SiteState::Unknown => (Some(Icon::Globe), pal().muted, l.t("Denenmedi", "Not checked")),
+                SiteState::Checking => (None, pal().warn, l.t("Deneniyor…", "Checking…")),
+                SiteState::Open => (Some(Icon::CheckCircle), pal().ok, l.t("Açılıyor", "Opens")),
+                SiteState::Dns => (Some(Icon::Warning), pal().warn, l.t("DNS engeli", "DNS block")),
+                SiteState::Blocked => (Some(Icon::Cancel), pal().err, l.t("Açılmıyor", "Blocked")),
             };
             ui.horizontal(|ui| {
-                ui.label(RichText::new(icon.text()).font(icon_font(19.0)).color(color));
+                state_icon(ui, egui::Id::unique(("site", &target.host)), icon, color);
                 ui.with_layout(Layout::right_to_left(egui::Align::Center), |ui| {
                     ui.label(RichText::new(text).size(12.5).color(color));
                     ui.with_layout(Layout::left_to_right(egui::Align::Center), |ui| {
@@ -325,6 +327,13 @@ fn strategies(app: &mut App, ui: &mut Ui, l: Lang) {
             let t = ui.ctx().animate_value_with_time(egui::Id::unique("progress"), p, 0.3);
             ui.painter().rect_filled(r, PILL, pal().raised);
             ui.painter().rect_filled(egui::Rect::from_min_size(r.min, vec2((r.width() * t).max(6.0), 6.0)), PILL, pal().accent);
+            // Uzun suren denemede de is yurudugu belli olsun
+            let glow = motion::pulse(ui, 1.6);
+            ui.painter().circle_filled(
+                r.left_center() + vec2((r.width() * t).max(6.0) - 3.0, 0.0),
+                4.0 + 3.0 * glow,
+                pal().accent.gamma_multiply(0.35 * (1.0 - glow)),
+            );
         }
     });
     for f in &app.model.conflicts {
@@ -493,6 +502,10 @@ fn appearance(app: &mut App, ui: &mut Ui, l: Lang) {
     });
 
     card(ui, |ui| custom_color(ui, s, l));
+    card(ui, |ui| {
+        let title = l.t("Animasyonlar", "Animations");
+        setting(ui, title, l.t("Kapatınca geçişler sade olur.", "Turn off for plain transitions."), 60.0, |ui| toggle(ui, &mut s.motion, title));
+    });
 }
 
 /// Renk secici ve kod kutusu; ikisi de degisince kendi rengine gecer.

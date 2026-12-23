@@ -21,6 +21,8 @@ pub struct Settings {
     pub root: bool,
     /// Saatin yanindaki simge
     pub tray: bool,
+    /// Masaustu uygulamasindaki hareketler
+    pub motion: bool,
     pub list_mode: ListMode,
     pub sites: Vec<String>,
     pub except: Vec<String>,
@@ -46,6 +48,7 @@ impl Default for Settings {
             adapt: true,
             root: false,
             tray: true,
+            motion: true,
             list_mode: ListMode::Only,
             sites,
             except: vec![],
