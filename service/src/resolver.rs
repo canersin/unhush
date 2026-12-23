@@ -92,7 +92,8 @@ fn answer(query: &[u8]) -> Vec<u8> {
 
 /// Agin kendi DNS sunuculari
 fn network_servers() -> Vec<IpAddr> {
-    let files = ["/run/systemd/resolve/resolv.conf", "/run/NetworkManager/no-stub-resolv.conf", "/etc/resolv.conf"];
+    // Sonuncu OpenWrt'nin saglayicidan aldigi sunucular; /etc/resolv.conf orada modemin kendisini gosterir
+    let files = ["/run/systemd/resolve/resolv.conf", "/run/NetworkManager/no-stub-resolv.conf", "/etc/resolv.conf", "/tmp/resolv.conf.d/resolv.conf.auto"];
     let texts = files.iter().filter_map(|f| fs::read_to_string(f).ok());
     let mut out: Vec<IpAddr> = vec![];
     for t in texts {

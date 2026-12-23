@@ -15,3 +15,10 @@ unhush-core = { path = "core" }
 [profile.release]
 strip = true
 lto = "thin"
+
+# Modemler icin: depolama kucuk
+[profile.small]
+inherits = "release"
+opt-level = "z"
+lto = "fat"
+codegen-units = 1

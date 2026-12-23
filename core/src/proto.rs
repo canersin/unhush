@@ -15,7 +15,7 @@ pub fn socket() -> std::path::PathBuf {
     if cfg!(target_os = "macos") {
         std::path::PathBuf::from(std::env::var_os("HOME").unwrap_or_default()).join("Library/Application Support/unhush/service.sock")
     } else {
-        "/run/unhush/service.sock".into()
+        crate::system::run_dir().join("service.sock")
     }
 }
 

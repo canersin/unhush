@@ -49,6 +49,8 @@ mod linux {
     };
     use unhush_core::system::{init, program, registered, Init};
 
+    const ENTWARE_SCRIPT: &str = "/opt/etc/init.d/S95unhush";
+
     /// Eklenen dosyalar; kaldirirken yalniz bunlar silinir
     static ADDED: Mutex<Vec<PathBuf>> = Mutex::new(vec![]);
 
@@ -215,6 +217,21 @@ mod linux {
                 quiet("dinitctl", &["enable", NAME]); // zaten etkinse hata verir
                 run("dinitctl", &["start", NAME])?;
             }
+            Init::Procd => {
+                let script = format!(
+                    "#!/bin/sh /etc/rc.common\nSTART=95\nSTOP=10\nUSE_PROCD=1\n\nstart_service() {{\n\tprocd_open_instance\n\tprocd_set_param command {exe} run\n\tprocd_set_param respawn 3600 2 0\n\tprocd_set_param stderr 1\n\tprocd_set_param term_timeout 10\n\tprocd_close_instance\n}}\n"
+                );
+                write("/etc/init.d/unhush", &script, 0o755)?;
+                run("/etc/init.d/unhush", &["enable"])?;
+                run("/etc/init.d/unhush", &["restart"])?;
+                // Yazilim guncellemesinde ayarlar ve program kalsin
+                write("/lib/upgrade/keep.d/unhush", "/etc/unhush/\n/etc/init.d/unhush\n", 0o644)?;
+            }
+            Init::Entware => {
+                write(ENTWARE_SCRIPT, &sysv_script(&exe).replace("/var/run/unhush.pid", "/opt/var/run/unhush.pid"), 0o755)?;
+                fs::create_dir_all("/opt/var/run").map_err(|e| e.to_string())?;
+                run(ENTWARE_SCRIPT, &["restart"])?;
+            }
             Init::Sysv => {
                 write("/etc/init.d/unhush", &sysv_script(&exe), 0o755)?;
                 sysv_enable(true)?;
@@ -236,8 +253,15 @@ mod linux {
             let _ = fs::remove_file("/etc/systemd/system/unhush.service");
             quiet("systemctl", &["daemon-reload"]);
         }
+        if has(ENTWARE_SCRIPT) {
+            quiet(ENTWARE_SCRIPT, &["stop"]);
+            let _ = fs::remove_file(ENTWARE_SCRIPT);
+        }
         if has("/etc/init.d/unhush") {
-            if found("rc-service") {
+            if Path::new("/etc/rc.common").exists() {
+                quiet("/etc/init.d/unhush", &["stop"]);
+                quiet("/etc/init.d/unhush", &["disable"]);
+            } else if found("rc-service") {
                 quiet("rc-service", &[NAME, "stop"]);
                 quiet("rc-update", &["del", NAME, "default"]);
             } else {

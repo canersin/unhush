@@ -26,11 +26,19 @@ pub use crate::socket::run;
 
 pub fn run_dir() -> PathBuf {
     // Android'de /run yok; motor yetkisini biraktigi icin herkesin okuyabildigi bir yer gerekir
-    if cfg!(target_os = "android") { "/dev/unhush" } else { "/run/unhush" }.into()
+    if cfg!(target_os = "android") {
+        "/dev/unhush".into()
+    } else {
+        unhush_core::system::run_dir()
+    }
 }
 
 pub fn state_dir() -> PathBuf {
-    if cfg!(target_os = "android") { "/data/adb/unhush" } else { "/var/lib/unhush" }.into()
+    if cfg!(target_os = "android") {
+        "/data/adb/unhush".into()
+    } else {
+        unhush_core::system::state_dir()
+    }
 }
 
 /// Root disinda komut verebilecek kullanicilar
@@ -229,7 +237,7 @@ fn delete(table: &str) {
 }
 
 fn nft() -> Result<&'static str, String> {
-    ["/usr/sbin/nft", "/sbin/nft", "/usr/bin/nft", "/run/current-system/sw/bin/nft"]
+    ["/usr/sbin/nft", "/sbin/nft", "/usr/bin/nft", "/opt/sbin/nft", "/run/current-system/sw/bin/nft"]
         .into_iter()
         .find(|p| Path::new(p).exists())
         .ok_or_else(|| "nftables (nft) yok".to_owned())

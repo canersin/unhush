@@ -14,7 +14,7 @@ const DNS: &str = "unhush_dns";
 const FAMILIES: [&str; 2] = ["iptables", "ip6tables"];
 
 fn find(program: &str) -> Option<String> {
-    ["/system/bin", "/usr/sbin", "/sbin", "/usr/bin"].iter().map(|d| format!("{d}/{program}")).find(|p| Path::new(p).exists())
+    ["/system/bin", "/usr/sbin", "/sbin", "/usr/bin", "/opt/sbin"].iter().map(|d| format!("{d}/{program}")).find(|p| Path::new(p).exists())
 }
 
 pub fn available() -> bool {

@@ -15,6 +15,39 @@ pub enum Init {
     S6,
     Dinit,
     Sysv,
+    /// OpenWrt
+    Procd,
+    /// Kendi init'i olmayan modemlerde /opt altindaki ek sistem (Keenetic, Asus)
+    Entware,
+}
+
+const ENTWARE: &str = "/opt/etc/init.d/rc.func";
+
+fn openwrt() -> bool {
+    Path::new("/etc/openwrt_release").exists()
+}
+
+fn entware() -> bool {
+    init() == Ok(Init::Entware)
+}
+
+/// Servisin calisirken kullandigi klasor; yeniden baslatinca bosalir.
+pub fn run_dir() -> PathBuf {
+    // Bazi modemlerde /run yok
+    let base = ["/run", "/var/run"].into_iter().find(|d| Path::new(d).is_dir()).unwrap_or("/tmp");
+    Path::new(base).join("unhush")
+}
+
+/// Servisin hatirladiklari. OpenWrt'de /var bellektedir, modemlerde kalici tek yer /opt'tur.
+pub fn state_dir() -> PathBuf {
+    if openwrt() {
+        "/etc/unhush"
+    } else if entware() {
+        "/opt/etc/unhush"
+    } else {
+        "/var/lib/unhush"
+    }
+    .into()
 }
 
 /// Err: PID 1'in adi
@@ -24,6 +57,8 @@ pub fn init() -> Result<Init, String> {
     let dir = |d: &str| Path::new(d).is_dir();
     Ok(if dir("/run/systemd/system") {
         Init::Systemd
+    } else if openwrt() {
+        Init::Procd
     } else if pid1 == "dinit" {
         Init::Dinit
     } else if pid1.starts_with("runit") || dir("/run/runit") {
@@ -32,6 +67,8 @@ pub fn init() -> Result<Init, String> {
         Init::S6
     } else if dir("/run/openrc") || pid1 == "openrc-init" {
         Init::OpenRc
+    } else if Path::new(ENTWARE).exists() {
+        Init::Entware
     } else if dir("/etc/init.d") {
         Init::Sysv
     } else {
@@ -39,7 +76,8 @@ pub fn init() -> Result<Init, String> {
     })
 }
 
-const DIRS: [&str; 8] = ["/usr/bin", "/usr/sbin", "/bin", "/sbin", "/usr/local/bin", "/usr/local/sbin", "/run/current-system/sw/bin", "/command"];
+const DIRS: [&str; 10] =
+    ["/usr/bin", "/usr/sbin", "/bin", "/sbin", "/usr/local/bin", "/usr/local/sbin", "/run/current-system/sw/bin", "/command", "/opt/sbin", "/opt/bin"];
 
 pub fn program(name: &str) -> Option<PathBuf> {
     DIRS.iter().map(|d| Path::new(d).join(name)).find(|p| p.exists())
@@ -50,7 +88,7 @@ fn read(path: &str) -> String {
 }
 
 /// Servisin kayitli oldugu dosyalar
-const REGISTERED: [&str; 7] = [
+const REGISTERED: [&str; 8] = [
     "/etc/systemd/system/unhush.service",
     "/etc/init.d/unhush",
     "/etc/sv/unhush",
@@ -58,6 +96,7 @@ const REGISTERED: [&str; 7] = [
     "/etc/s6/sv/unhush",
     "/etc/dinit.d/unhush",
     "/var/lib/unhush/s6",
+    "/opt/etc/init.d/S95unhush",
 ];
 
 pub fn registered() -> bool {
@@ -96,6 +135,8 @@ pub enum Item {
     Writable,
     Security,
     OtherZapret,
+    /// Modemin trafigi guvenlik duvarini atlatarak hizlandirmasi
+    Offload,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -144,10 +185,11 @@ pub fn checks(running: bool) -> Vec<Check> {
 
     let needed: &[&str] = if nft.is_some() { &["nfnetlink_queue", "nft_queue"] } else { &["nfnetlink_queue", "xt_NFQUEUE"] };
     let (state, detail) = kernel(needed);
-    add(Item::Kernel, state, detail, None);
+    let fix = if state == State::Missing && openwrt() { package(if nft.is_some() { "kmod-nft-queue" } else { "kmod-ipt-nfqueue" }) } else { None };
+    add(Item::Kernel, state, detail, fix);
 
     let cpu = std::env::consts::ARCH;
-    add(Item::Cpu, if ["x86_64", "aarch64"].contains(&cpu) { State::Ok } else { State::Missing }, cpu.into(), None);
+    add(Item::Cpu, if ["x86_64", "aarch64", "arm"].contains(&cpu) { State::Ok } else { State::Missing }, cpu.into(), None);
 
     if nixos || read_only("/etc") {
         add(Item::Writable, State::Missing, if nixos { "NixOS" } else { "/etc: ro" }.into(), None);
@@ -155,22 +197,42 @@ pub fn checks(running: bool) -> Vec<Check> {
     if !running && registered() && read("/sys/fs/selinux/enforce").trim() == "1" {
         add(Item::Security, State::Warn, "SELinux: enforcing\nausearch -m avc -c unhush-service".into(), None);
     }
+    if openwrt() && offloading(&read("/etc/config/firewall")) {
+        add(Item::Offload, State::Warn, "/etc/config/firewall: flow_offloading".into(), None);
+    }
     if let Some(p) = other_zapret() {
         add(Item::OtherZapret, State::Warn, p.into(), None);
     }
     out
 }
 
+/// `option flow_offloading '1'` satiri acik mi
+fn offloading(config: &str) -> bool {
+    config
+        .lines()
+        .map(|l| l.split_whitespace().collect::<Vec<_>>())
+        .any(|w| matches!(w[..], ["option", "flow_offloading", v] if v.trim_matches(['\'', '"']) == "1"))
+}
+
 fn kernel(needed: &[&str]) -> (State, String) {
     let release = read("/proc/sys/kernel/osrelease").trim().to_owned();
     let dirs = [format!("/lib/modules/{release}"), format!("/usr/lib/modules/{release}"), format!("/run/booted-system/kernel-modules/lib/modules/{release}")];
+    let loaded = |m: &str| Path::new("/sys/module").join(m).exists();
+    // Modemlerde liste (modules.dep) yok, moduller duz dosya olarak durur; cekirdege gomulu de olabilir
+    if openwrt() || entware() {
+        let missing: Vec<_> = needed.iter().filter(|m| !loaded(m) && !dirs.iter().any(|d| Path::new(d).join(format!("{m}.ko")).exists())).copied().collect();
+        return match missing[..] {
+            [] => (State::Ok, format!("Linux {release}")),
+            _ if openwrt() => (State::Missing, format!("Linux {release}: {}", missing.join(", "))),
+            _ => (State::Warn, format!("Linux {release}: {} ?", missing.join(", "))),
+        };
+    }
     let Some(dir) = dirs.iter().find(|d| Path::new(d).join("modules.dep").exists()) else {
         // Cekirdek guncellendi ama yeniden baslatilmadi: calisan surumun modulleri silinmis
-        let loaded = needed.iter().all(|m| Path::new("/sys/module").join(m).exists());
-        return (if loaded { State::Ok } else { State::Warn }, format!("Linux {release}, /lib/modules/{release} yok"));
+        return (if needed.iter().all(|m| loaded(m)) { State::Ok } else { State::Warn }, format!("Linux {release}, /lib/modules/{release} yok"));
     };
     let known = read(&format!("{dir}/modules.dep")) + &read(&format!("{dir}/modules.builtin"));
-    let missing: Vec<_> = needed.iter().filter(|m| !Path::new("/sys/module").join(m).exists() && !known.contains(&format!("/{m}.ko"))).copied().collect();
+    let missing: Vec<_> = needed.iter().filter(|m| !loaded(m) && !known.contains(&format!("/{m}.ko"))).copied().collect();
     match missing[..] {
         [] => (State::Ok, format!("Linux {release}")),
         _ => (State::Missing, format!("Linux {release}: {}", missing.join(", "))),
@@ -194,14 +256,15 @@ fn package(name: &str) -> Option<Vec<String>> {
     if Path::new("/run/ostree-booted").exists() {
         return None; // salt okunur sistem: paket yoneticisi burada ise yaramaz
     }
-    let known: [(&str, &[&str]); 7] = [
+    let known: [(&str, &[&str]); 8] = [
         ("apt-get", &["install", "-y"]),
         ("dnf", &["install", "-y"]),
         ("zypper", &["--non-interactive", "install"]),
         ("pacman", &["-S", "--noconfirm"]),
-        ("apk", &["add"]),
+        ("apk", &["--update-cache", "add"]),
         ("xbps-install", &["-y"]),
         ("emerge", &[]),
+        ("opkg", &["install"]),
     ];
     let (exe, args) = known.iter().find_map(|(p, a)| Some((program(p)?, a)))?;
     let name = if exe.ends_with("emerge") { format!("net-firewall/{name}") } else { name.into() };
@@ -216,12 +279,14 @@ pub fn changes(l: Lang) -> Vec<String> {
         Ok(Init::Runit) => "/etc/sv/unhush",
         Ok(Init::S6) => "/etc/s6/sv/unhush",
         Ok(Init::Dinit) => REGISTERED[5],
+        Ok(Init::Procd) => REGISTERED[1],
+        Ok(Init::Entware) => REGISTERED[7],
         Err(_) => "?",
     };
     let table = if program("nft").is_some() { "nftables: inet unhush, inet unhush_dns" } else { "iptables: unhush_post, unhush_pre, unhush_dns" };
     vec![
         format!("{} {file}", l.t("Arka plan servisi eklenir ve açılışta başlar:", "Adds a background service that starts at boot:")),
-        format!("{} /var/lib/unhush", l.t("Servisin hatırladıkları burada durur:", "What the service remembers is kept in:")),
+        format!("{} {}", l.t("Servisin hatırladıkları burada durur:", "What the service remembers is kept in:"), state_dir().display()),
         format!("{} {table}", l.t("Yalnız açıkken kendi güvenlik duvarı kurallarını ekler:", "Adds its own firewall rules, only while turned on:")),
         l.t(
             "Senin kurallarına ve DNS ayarına dokunmaz. Kaldırınca hepsi silinir.",
@@ -283,6 +348,7 @@ impl Check {
             Item::Writable => l.t("Yazılabilir sistem", "Writable system"),
             Item::Security => l.t("Güvenlik denetimi", "Security policy"),
             Item::OtherZapret => l.t("Başka bir zapret", "Another zapret"),
+            Item::Offload => l.t("Hızlandırma", "Flow offloading"),
         }
     }
 
@@ -299,6 +365,13 @@ impl Check {
             (Item::Firewall, State::Ok) => l.t("Bağlantıların başını motora yönlendirir.", "Sends the start of connections to the engine."),
             (Item::Firewall, _) => l.t("Bağlantıları motora yönlendirmek için nftables gerekli.", "nftables is needed to send connections to the engine."),
             (Item::Kernel, State::Ok) => l.t("Paketleri motora verebiliyor.", "It can hand packets to the engine."),
+            (Item::Kernel, State::Warn) if entware() => l.t(
+                "NFQUEUE bulunamadı. Keenetic'te \"Netfilter altsistemi çekirdek modülleri\" bileşenini kur.",
+                "NFQUEUE was not found. On Keenetic, install the \"Kernel modules for Netfilter\" component.",
+            ),
+            (Item::Kernel, State::Missing) if openwrt() => {
+                l.t("Paketleri motora vermek için bir çekirdek modülü eksik.", "A kernel module is missing for handing packets to the engine.")
+            }
             (Item::Kernel, State::Warn) => {
                 l.t("Çekirdek güncellenmiş olabilir. Bilgisayarı yeniden başlat.", "The kernel may have been updated. Restart the computer.")
             }
@@ -307,7 +380,7 @@ impl Check {
                 "This kernel has no NFQUEUE. Use your distribution's standard kernel.",
             ),
             (Item::Cpu, State::Ok) => l.t("Destekleniyor.", "Supported."),
-            (Item::Cpu, _) => l.t("Yalnız 64 bit Intel/AMD ve ARM destekleniyor.", "Only 64-bit Intel/AMD and ARM are supported."),
+            (Item::Cpu, _) => l.t("Yalnız 64 bit Intel/AMD ile ARM destekleniyor.", "Only 64-bit Intel/AMD and ARM are supported."),
             (Item::Writable, _) => l.t(
                 "Bu sistemin ayarları salt okunur. Kurulum burada desteklenmiyor.",
                 "This system's configuration is read-only. Installing is not supported here.",
@@ -315,6 +388,10 @@ impl Check {
             (Item::Security, _) => {
                 l.t("Servis kurulu ama çalışmıyor; SELinux engelliyor olabilir.", "The service is installed but not running; SELinux may be blocking it.")
             }
+            (Item::Offload, _) => l.t(
+                "Açık. Evdeki cihazlarda siteler açılmazsa modemin güvenlik duvarı ayarından kapat.",
+                "It is on. If sites do not open on your devices, turn it off in the router's firewall settings.",
+            ),
             (Item::OtherZapret, _) => {
                 l.t("Kurulu görünüyor. Dokunmayız, ama ikisini birlikte çalıştırma.", "It looks installed. We leave it alone, but do not run both together.")
             }
@@ -334,6 +411,12 @@ mod tests {
         }
         assert_eq!(all[0].state, State::Ok);
         assert!(read_only("/proc/yok") || !read_only("/tmp"));
+    }
+
+    #[test]
+    fn reads_the_offloading_option() {
+        assert!(offloading("config defaults\n\toption flow_offloading '1'\n") && offloading("option flow_offloading 1"));
+        assert!(!offloading("\toption flow_offloading '0'\n#option flow_offloading '1'") && !offloading(""));
     }
 
     #[test]
