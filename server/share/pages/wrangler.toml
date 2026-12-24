@@ -1,0 +1,10 @@
+# https://unhush.pages.dev: a short address for the site. Everything is answered by the unhush-share worker.
+# Some Turkish providers block all of pages.dev, so the apps and shared links use the worker's own address.
+#   cd server/share/pages && wrangler pages deploy
+name = "unhush"
+pages_build_output_dir = "public"
+compatibility_date = "2026-12-01"
+
+[[services]]
+binding = "SHARE"
+service = "unhush-share"
