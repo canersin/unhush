@@ -12,11 +12,15 @@ use std::{
     process::{Child, Command},
     sync::{atomic::Ordering::SeqCst, OnceLock},
 };
-use unhush_core::{config::EngineConfig, proto::GATE, strategy::Strategy};
+use unhush_core::{
+    config::EngineConfig,
+    net,
+    proto::{engine_port, GATE},
+    strategy::Strategy,
+};
 
 /// Android yalniz "lib*.so" adli dosyalari calistirilabilir olarak kurar.
 pub const ENGINE: &str = if cfg!(target_os = "android") { "libciadpi.so" } else { "ciadpi" };
-const ENGINE_PORT: u16 = GATE + 1;
 
 /// Uygulamanin verdigi yer ve haber kanali
 pub struct Host {
@@ -42,12 +46,11 @@ pub fn create_run_dir(dir: &Path) -> io::Result<()> {
 /// Motor ve tunel uygulama surecine baglidir: geride bir sey kalmaz.
 pub fn recover() {}
 
-/// Yontemler tek tek denenir
-pub const LANES: u8 = 1;
+pub const LANES: u8 = net::LANES;
 
-pub fn arguments(c: &mut Command, _lua: &dyn Fn(&str) -> String, _: &EngineConfig, _lane: u8) {
+pub fn arguments(c: &mut Command, _lua: &dyn Fn(&str) -> String, _: &EngineConfig, lane: u8) {
     // Adlari ve UDP'yi `relay` halleder
-    c.args(["-i", "127.0.0.1", "-p", &ENGINE_PORT.to_string(), "-N", "-U", "-c", "2000"]);
+    c.args(["-i", "127.0.0.1", "-p", &engine_port(lane).to_string(), "-N", "-U", "-c", "2000"]);
 }
 
 /// Kosullar kendi gruplarindadir; hicbirine uymayan baglantiya ByeDPI dokunmaz.
@@ -75,8 +78,8 @@ pub fn before_spawn(c: &mut Command) {
 
 pub fn after_spawn(_: &Child) {}
 
-pub fn ready(_: &Child, _: &Log, _lane: u8) -> bool {
-    TcpStream::connect(("127.0.0.1", ENGINE_PORT)).is_ok()
+pub fn ready(_: &Child, _: &Log, lane: u8) -> bool {
+    TcpStream::connect(("127.0.0.1", engine_port(lane))).is_ok()
 }
 
 pub fn terminate(child: &mut Child) {
@@ -90,7 +93,7 @@ pub fn attached() -> bool {
 
 pub fn attach(config: &EngineConfig, _temporary: bool) -> Result<(), String> {
     relay::set_voice(config);
-    relay::start(GATE, ENGINE_PORT).map_err(|e| format!("127.0.0.1:{GATE}: {e}"))
+    relay::start(GATE, engine_port(0)).map_err(|e| format!("127.0.0.1:{GATE}: {e}"))
 }
 
 pub fn detach() {}
@@ -105,7 +108,7 @@ pub fn active(on: bool) {
     }
 }
 
-/// `LANES` 1 iken cagrilmaz
+/// Denemeler motorlarin kapilarina dogrudan baglanir
 pub fn attach_lanes(_: &EngineConfig, _: u8) -> Result<(), String> {
-    Err("tek tek".into())
+    Ok(())
 }

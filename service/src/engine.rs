@@ -416,7 +416,9 @@ pub fn check(options: Options) -> io::Result<()> {
                 app_mode: if list_mode == ListMode::Only { AppMode::Only } else { AppMode::Except },
                 apps: vec!["discord.exe".into()],
             };
-            let mut c = command(&options.engine, s, &config, 0).map_err(|e| io::Error::other(format!("{e:?}")))?;
+            // Yan yana denemelerin komutlari da bir kez denensin
+            let lane = (commands.len() % (usize::from(platform::LANES) + 1)) as u8;
+            let mut c = command(&options.engine, s, &config, lane).map_err(|e| io::Error::other(format!("{e:?}")))?;
             platform::before_spawn(&mut c);
             c.arg("--dry-run").stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
             commands.push((s.id, c));

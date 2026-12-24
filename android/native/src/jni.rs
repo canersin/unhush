@@ -22,6 +22,7 @@ use std::{
 use unhush_core::{
     backend::World,
     model::{issue_url, problem_report, Settings},
+    net,
     proto::{Request, Response, GATE},
     strategy, transfer, update,
 };
@@ -44,6 +45,9 @@ static TUNNEL: AtomicBool = AtomicBool::new(false);
 struct Inside;
 
 impl World for Inside {
+    fn lanes(&self) -> u8 {
+        net::lanes()
+    }
     fn call(&self, request: &Request) -> io::Result<Response> {
         ENV.get().ok_or(io::ErrorKind::NotFound)?.embedded.call(request)
     }

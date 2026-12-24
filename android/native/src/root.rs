@@ -8,6 +8,7 @@ use std::{
 };
 use unhush_core::{
     backend::World,
+    net,
     proto::{Request, Response},
 };
 
@@ -74,6 +75,9 @@ fn talk(to: &mut ChildStdin, from: &mut BufReader<ChildStdout>, request: &Reques
 }
 
 impl World for Root {
+    fn lanes(&self) -> u8 {
+        net::lanes()
+    }
     fn call(&self, request: &Request) -> io::Result<Response> {
         let mut link = self.link.lock().unwrap_or_else(|e| e.into_inner());
         if matches!(*link, Link::Idle) {

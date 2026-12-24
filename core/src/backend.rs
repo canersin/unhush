@@ -6,7 +6,7 @@ use crate::{
     diagnose::{self, Finding},
     net::{self, Failure, Site, Via},
     presets::{self, Target},
-    proto::{proxy_port, Request, Response, ServiceError, Status},
+    proto::{engine_port, proxy_port, Request, Response, ServiceError, Status},
     strategy::{self, quick, Strategy},
     system::{self, RootError},
     why::{self, Cause, Facts},
@@ -43,7 +43,7 @@ pub trait World: Send + Sync + 'static {
         let via = match engine {
             None => Via::System,
             Some(0) => proxy_port().map_or(Via::System, Via::Proxy),
-            Some(lane) => Via::Lane(lane),
+            Some(lane) => proxy_port().map_or(Via::Lane(lane), |_| Via::Proxy(engine_port(lane))),
         };
         net::check_at(host, ips, timeout, via)
     }

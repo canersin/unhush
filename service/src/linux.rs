@@ -87,7 +87,7 @@ fn kill_leftover() {
     }
 }
 
-fn queue_of(lane: u8) -> u16 {
+pub fn queue_of(lane: u8) -> u16 {
     QUEUE + u16::from(lane)
 }
 
@@ -174,7 +174,10 @@ pub fn attach(config: &EngineConfig, _temporary: bool) -> Result<(), String> {
 /// `count` deneme motoru: her birine yalniz kendi yerel kapi araligindan cikan baglantilar gider.
 pub fn attach_lanes(config: &EngineConfig, count: u8) -> Result<(), String> {
     guard::start();
-    apply(&lane_rules(config, count))
+    match apply(&lane_rules(config, count)) {
+        Err(_) if iptables::available() => iptables::attach_lanes(config, count),
+        r => r,
+    }
 }
 
 /// Kurallarimiz hala yerinde mi

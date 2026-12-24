@@ -19,6 +19,7 @@ use std::{
 };
 use unhush_core::{
     config::EngineConfig,
+    net,
     proto::{self, Response, ServiceError},
     strategy::VOICE,
 };
@@ -66,11 +67,20 @@ pub fn recover() {
     secure_dns(false);
 }
 
-/// Yontemler tek tek denenir
-pub const LANES: u8 = 1;
+pub const LANES: u8 = net::LANES;
 
-pub fn arguments(c: &mut Command, lua: &dyn Fn(&str) -> String, config: &EngineConfig, _lane: u8) {
+/// Deneme motoru yalniz kendi yerel kapi araligindaki baglantilari yakalar. winws2 bunu oteki suzgeclerine VE ile ekler.
+fn lane_filter(lane: u8) -> String {
+    let ports = net::lane_ports(lane);
+    let (first, last) = (ports.start(), ports.end());
+    format!("(outbound and tcp.SrcPort >= {first} and tcp.SrcPort <= {last}) or (inbound and tcp.DstPort >= {first} and tcp.DstPort <= {last})")
+}
+
+pub fn arguments(c: &mut Command, lua: &dyn Fn(&str) -> String, config: &EngineConfig, lane: u8) {
     c.arg(format!("--wf-tcp-out={}", config.tcp_ports));
+    if lane > 0 {
+        c.arg(format!("--wf-raw-filter={}", lane_filter(lane)));
+    }
     if config.voice {
         c.arg(format!("--wf-udp-out={}", config.udp_ports));
     }
@@ -344,7 +354,7 @@ fn service_main(_: Vec<std::ffi::OsString>) {
     report(ServiceState::Stopped, 0);
 }
 
-/// `LANES` 1 iken cagrilmaz
+/// Her motor kendi suzgeciyle acilir, ayrica kural gerekmez
 pub fn attach_lanes(_: &EngineConfig, _: u8) -> Result<(), String> {
-    Err("tek tek".into())
+    Ok(())
 }

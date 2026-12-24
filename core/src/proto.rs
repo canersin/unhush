@@ -26,6 +26,11 @@ pub fn proxy_port() -> Option<u16> {
     (strategy::engine() != Engine::Zapret2).then_some(GATE)
 }
 
+/// ByeDPI motorunun kapisi. 0: olagan motor (onune `GATE` konur), sonrasi aramada yan yana denenenler.
+pub fn engine_port(lane: u8) -> u16 {
+    GATE + 1 + u16::from(lane)
+}
+
 const MAX_LINE: u64 = 1 << 20;
 
 /// Servisin yapabildiklerinin tamami.

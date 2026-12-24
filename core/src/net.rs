@@ -106,7 +106,13 @@ pub enum Via {
 }
 
 /// Aramada ayni anda en cok bu kadar yontem denenir
-pub const LANES: u8 = if cfg!(target_os = "linux") { 8 } else { 1 };
+pub const LANES: u8 = if cfg!(target_os = "linux") {
+    8
+} else if cfg!(any(target_os = "android", windows)) {
+    4
+} else {
+    1
+};
 
 /// Her yontemin motoru ayri surectir: modem gibi zayif cihazlarda cekirdek sayisi kadar
 pub fn lanes() -> u8 {
@@ -126,13 +132,16 @@ fn dial_from(lane: u8, to: &SocketAddr, timeout: Duration) -> io::Result<TcpStre
     let ports = lane_ports(lane);
     let mut last = io::ErrorKind::AddrInUse.into();
     for _ in 0..20 {
-        let port = ports.start() + NEXT.fetch_add(1, Relaxed) % ports.len() as u16;
+        // Adim adim uzaga: Windows arka arkaya yuzlerce kapiyi baska bir ise (Hyper-V) ayirmis olabilir
+        let step = u32::from(NEXT.fetch_add(1, Relaxed)) * 37 % ports.len() as u32;
+        let port = ports.start() + step as u16;
         let s = socket2::Socket::new(socket2::Domain::for_address(*to), socket2::Type::STREAM, None)?;
-        s.set_reuse_address(true)?;
+        // Windows'ta bu secenek baskasinin kullandigi kapiya da baglanir
+        s.set_reuse_address(cfg!(unix))?;
         let any = if to.is_ipv4() { IpAddr::from([0u8; 4]) } else { IpAddr::from([0u8; 16]) };
         match s.bind(&SocketAddr::new(any, port).into()).and_then(|()| s.connect_timeout(&(*to).into(), timeout)) {
             Ok(()) => return Ok(s.into()),
-            Err(e) if matches!(e.kind(), io::ErrorKind::AddrInUse | io::ErrorKind::AddrNotAvailable) => last = e,
+            Err(e) if matches!(e.kind(), io::ErrorKind::AddrInUse | io::ErrorKind::AddrNotAvailable | io::ErrorKind::PermissionDenied) => last = e,
             Err(e) => return Err(e),
         }
     }
@@ -180,6 +189,11 @@ fn request(ip: IpAddr, host: &str, path: &str, hello: Hello, timeout: Duration, 
 }
 
 fn exchange(mut s: Tls, text: &str, max: u64) -> Result<Vec<u8>, Failure> {
+    // Karsi taraf yanitin bir parcasini yollayip susarsa rustls hata vermez: burada, yazarken ve okurken ayri ayri beklenirdi
+    s.conn.complete_io(&mut s.sock).map_err(|e| Failure::of(&e))?;
+    if s.conn.is_handshaking() {
+        return Err(Failure::NoAnswer);
+    }
     s.write_all(text.as_bytes()).map_err(|e| Failure::of(&e))?;
     let mut out = vec![];
     // Sunucu TLS'i duzgun kapatmayabilir: okunan yeterlidir

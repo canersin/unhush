@@ -1,12 +1,16 @@
 //! nftables olmayan Linux'ta ve root'lu Android'de ayni kurallar iptables ile kurulur.
 //! Her sey kendi zincirlerimizdedir; silmek otekilerin kurallarina dokunmaz.
-use crate::linux::{run_dir, MARK, QUEUE};
+use crate::linux::{queue_of, run_dir, MARK, QUEUE};
 use std::{
     fs,
+    io::Write,
     path::Path,
     process::{Command, Stdio},
 };
-use unhush_core::config::{format_ports, parse_ports, EngineConfig};
+use unhush_core::{
+    config::{format_ports, parse_ports, EngineConfig},
+    net,
+};
 
 const POST: &str = "unhush_post";
 const PRE: &str = "unhush_pre";
@@ -112,6 +116,51 @@ fn rules(program: &str, config: &EngineConfig) -> Result<(), String> {
         run(program, &format!("-t mangle -A {PRE} ! -i lo -p tcp -m multiport --sports {tcp} --tcp-flags {flag} {flag} {queue}"))?;
     }
     Ok(())
+}
+
+/// `rules` ile ayni paketler, ama her deneme motoruna yalniz kendi yerel kapi araligindan. Hepsi tek seferde yuklenir:
+/// kurallari birer birer eklemek telefonda aramayi yavaslatir.
+fn lane_rules(config: &EngineConfig, count: u8, counts: bool) -> String {
+    let tcp = format_ports(&parse_ports(&config.tcp_ports).unwrap_or_default(), ",").replace('-', ":");
+    let first =
+        |dir: &str, n: u8| if counts { format!("-m connbytes --connbytes-dir {dir} --connbytes-mode packets --connbytes 1:{n} ") } else { String::new() };
+    let mut out = format!("*mangle\n:{POST} -\n:{PRE} -\n-I POSTROUTING -j {POST}\n-I PREROUTING -j {PRE}\n");
+    for lane in 1..=count {
+        let ports = net::lane_ports(lane);
+        let (ports, queue) = (format!("{}:{}", ports.start(), ports.end()), format!("-j NFQUEUE --queue-num {} --queue-bypass", queue_of(lane)));
+        let sent = format!("-A {POST} ! -o lo -m mark ! --mark {MARK:#x}/{MARK:#x} -p tcp -m tcp --sport {ports} -m multiport --dports {tcp}");
+        let back = format!("-A {PRE} ! -i lo -p tcp -m tcp --dport {ports} -m multiport --sports {tcp}");
+        out += &format!("{sent} {}{queue}\n{back} {}{queue}\n", first("original", 9), first("reply", 3));
+        for flag in ["FIN", "RST"] {
+            out += &format!("{sent} -m tcp --tcp-flags {flag} {flag} {queue}\n{back} -m tcp --tcp-flags {flag} {flag} {queue}\n");
+        }
+    }
+    out + "COMMIT\n"
+}
+
+pub fn attach_lanes(config: &EngineConfig, count: u8) -> Result<(), String> {
+    mark_used();
+    let load = |program: &str| {
+        drop_both(program);
+        restore(program, &lane_rules(config, count, true)).or_else(|_| restore(program, &lane_rules(config, count, false)))
+    };
+    load(FAMILIES[0])?;
+    let _ = load(FAMILIES[1]); // bazi cekirdeklerde yok
+    Ok(())
+}
+
+/// Ya hepsi yuklenir ya hicbiri
+fn restore(program: &str, rules: &str) -> Result<(), String> {
+    let exe = find(&format!("{program}-restore")).ok_or_else(|| format!("{program}-restore yok"))?;
+    let mut child =
+        Command::new(exe).args(["-w", "--noflush"]).stdin(Stdio::piped()).stdout(Stdio::null()).stderr(Stdio::piped()).spawn().map_err(|e| e.to_string())?;
+    let written = child.stdin.take().map(|mut input| input.write_all(rules.as_bytes()));
+    let out = child.wait_with_output().map_err(|e| e.to_string())?;
+    if out.status.success() && matches!(written, Some(Ok(()))) {
+        Ok(())
+    } else {
+        Err(String::from_utf8_lossy(&out.stderr).trim().to_owned())
+    }
 }
 
 fn drop_both(program: &str) {
