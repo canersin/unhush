@@ -1,6 +1,7 @@
 //! Servisle konusan ve siteleri deneyen kisim. Arayuzde ayri is parcaciginda calisir; aramayi servis de kullanir.
 use crate::{
     client,
+    community::List,
     config::EngineConfig,
     diagnose::{self, Finding},
     net::{self, Failure, Site, Via},
@@ -59,6 +60,12 @@ pub trait World: Send + Sync + 'static {
     fn share(&self, report: &str) -> bool {
         crate::share::send(report)
     }
+    fn send_problem(&self, report: &str) -> bool {
+        crate::share::send_problem(report)
+    }
+    fn lists(&self) -> Option<Vec<List>> {
+        crate::share::lists()
+    }
     /// Bu saglayicida baskalarinda ise yarayanlar, en iyisi basta
     fn popular(&self) -> Vec<&'static str> {
         crate::share::popular()
@@ -92,6 +99,10 @@ pub enum Command {
     NetworkChanged,
     /// Kullanici arama sonucunu yollamak istedi
     Share(String),
+    /// Bir sitedeki sorunu bildir
+    Problem(String),
+    /// Topluluk listelerini getir
+    Lists,
     Check {
         targets: Vec<Target>,
         timeout: Duration,
@@ -142,6 +153,9 @@ pub enum Event {
     Conflicts(Vec<Finding>),
     Finished(Outcome, Option<&'static str>),
     Shared(bool),
+    ProblemSent(bool),
+    /// None: ulasilamadi
+    Lists(Option<Vec<List>>),
     /// Aramanin sirasi
     Order(Vec<&'static str>),
     Explained(Cause),
@@ -187,6 +201,8 @@ pub fn run(world: impl World, commands: Receiver<Command>, cancel: Arc<AtomicBoo
             Ok(Command::Autostart(on)) => w.command(&Request::Autostart(on)),
             Ok(Command::NetworkChanged) => w.call(&Request::NetworkChanged),
             Ok(Command::Share(report)) => (w.emit)(Event::Shared(w.world.share(&report))),
+            Ok(Command::Problem(report)) => (w.emit)(Event::ProblemSent(w.world.send_problem(&report))),
+            Ok(Command::Lists) => (w.emit)(Event::Lists(w.world.lists())),
             Ok(Command::Check { targets, timeout, dns }) => {
                 w.check(&targets, timeout, dns);
             }

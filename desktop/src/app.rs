@@ -65,6 +65,8 @@ pub struct App {
     /// Daha yeni bir surum varsa numarasi
     pub update: Arc<OnceLock<String>>,
     pub new_site: String,
+    /// Sorunu bildirilecek site
+    pub problem_site: String,
     pub new_app: String,
     /// Baskasindan alinan ayar kodu
     pub code: String,
@@ -173,6 +175,7 @@ impl App {
             model: Model::new(wake, world),
             update,
             new_site: String::new(),
+            problem_site: String::new(),
             new_app: String::new(),
             code: String::new(),
             apps: Default::default(),

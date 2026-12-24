@@ -35,6 +35,13 @@
             <intent-filter>
                 <action android:name="android.service.quicksettings.action.QS_TILE_PREFERENCES" />
             </intent-filter>
+            <!-- Paylaşılan site listesi bağlantısı -->
+            <intent-filter android:autoVerify="true">
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="https" android:host="unhush-share.unhush.workers.dev" android:path="/l" />
+            </intent-filter>
         </activity>
         <service
             android:name=".EngineService"

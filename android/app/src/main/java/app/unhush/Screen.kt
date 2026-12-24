@@ -66,6 +66,7 @@ private fun Page.title(s: State) = when (this) {
 fun Screen(s: State, allowed: (() -> Unit) -> Unit) {
     var page by rememberSaveable { mutableStateOf(Page.Home) }
     BackHandler(page != Page.Home) { page = Page.Home }
+    LaunchedEffect(s.community.offered != null) { if (s.community.offered != null) page = Page.Sites }
     Scaffold(bottomBar = {
         NavigationBar {
             Page.entries.forEach { p ->
@@ -299,6 +300,8 @@ private fun Muted(text: String, modifier: Modifier, align: TextAlign) =
 private fun Sites(s: State) {
     Title(s.t("Siteler", "Sites"), s.t("Hangi sitelerin engelden geçirileceğini seç.", "Choose which sites get unblocked."))
     val only = s.text("list_mode") == "Only"
+    LaunchedEffect(Unit) { Unhush.act("lists", "again" to false) }
+    s.community.offered?.let { OfferedList(s, it) }
     Section {
         Choice(listOf(true to s.t("Yalnız bunlar", "Only these"), false to s.t("Bunlar hariç", "All except")), only) { Unhush.set("list_mode" to if (it) "Only" else "Except") }
         Muted(
@@ -312,6 +315,8 @@ private fun Sites(s: State) {
             s.presets.forEachIndexed { i, p -> FilterChip(p.on, { Unhush.act("preset", "index" to i, "on" to !p.on) }, { Text(p.name) }) }
         }
     }
+    CommunityLists(s)
+    if (s.community.canReport) ProblemSite(s)
     Apps(s)
     Section {
         var text by rememberSaveable { mutableStateOf("") }
@@ -322,13 +327,14 @@ private fun Sites(s: State) {
             }
         }
         OutlinedTextField(
-            text, { text = it }, Modifier.fillMaxWidth(), label = { Text(s.t("Site ekle", "Add a site")) }, placeholder = { Text("example.com") }, singleLine = true,
+            text, { text = it }, Modifier.fillMaxWidth(), label = { Text(s.t("Site ya da liste bağlantısı ekle", "Add a site or list link")) }, placeholder = { Text("example.com") }, singleLine = true,
             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri, imeAction = ImeAction.Done), keyboardActions = KeyboardActions { add() },
             trailingIcon = {
                 val label = s.t("Ekle", "Add")
                 IconButton(add, Modifier.semantics { contentDescription = label }, '.' in text) { Symbol(Icon.Add) }
             },
         )
+        s.community.link?.let { ShareLink(s, it, s.t("Listemi paylaş", "Share my list")) }
         s.list.forEach { site ->
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(site, Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -337,6 +343,107 @@ private fun Sites(s: State) {
             }
         }
         if (s.list.isEmpty()) Muted(s.t("Liste boş.", "The list is empty."))
+    }
+}
+
+private fun count(s: State, n: Int) = "$n ${s.t("site", if (n == 1) "site" else "sites")}"
+
+@Composable
+private fun ShareLink(s: State, link: String, label: String) {
+    val context = LocalContext.current
+    TextButton({ context.startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, link), null)) }) { Text(label) }
+}
+
+/** Bağlantıyla gelen liste: önce ne ekleneceği gösterilir */
+@Composable
+private fun OfferedList(s: State, offered: Offered) = Section {
+    val n = offered.sites.size
+    Text(s.t("Bu liste eklensin mi?", "Add this list?"), style = MaterialTheme.typography.titleMedium)
+    Muted(
+        when {
+            n == 0 -> s.t("Bu siteler zaten listende.", "You already have these sites.")
+            offered.except -> "${count(s, n)} ${s.t("\"Bunlar hariç\" listesine eklenecek:", "will be left alone in \"All except\":")}"
+            else -> "${count(s, n)} ${s.t("engelden geçirileceklere eklenecek:", "will be unblocked:")}"
+        },
+    )
+    SiteNames(s, offered.sites)
+    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        if (n > 0) Button({ Unhush.act("offered", "add" to true) }) { Text(s.t("Listeme ekle", "Add to my list")) }
+        OutlinedButton({ Unhush.act("offered", "add" to false) }) { Text(s.t("Vazgeç", "Cancel")) }
+    }
+}
+
+@Composable
+private fun SiteNames(s: State, sites: List<String>) {
+    val more = if (sites.size > 40) " +${sites.size - 40} ${s.t("site daha", "more")}" else ""
+    if (sites.isNotEmpty()) Text(sites.take(40).joinToString(", ") + more, style = MaterialTheme.typography.bodySmall)
+}
+
+/** Hazır listeler: "Ekle" kullanıcınınkine katar, listesini silmez */
+@Composable
+private fun CommunityLists(s: State) = Section {
+    val c = s.community
+    Text(s.t("Topluluk listeleri", "Community lists"), style = MaterialTheme.typography.titleMedium)
+    Muted(s.t("Kendi listene eklenir, seninkiler silinmez.", "Added to your own list. Yours is kept."))
+    if (c.added != null) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text("${count(s, c.added)} ${s.t("eklendi.", "added.")}", Modifier.weight(1f), color = MaterialTheme.colorScheme.primary)
+            TextButton({ Unhush.act("undo_list") }) { Text(s.t("Geri al", "Undo")) }
+        }
+    }
+    when {
+        c.state == "Loading" -> LinearProgressIndicator(Modifier.fillMaxWidth())
+        c.state == "Failed" -> {
+            Muted(s.t("Listelere ulaşılamadı.", "The lists could not be loaded."))
+            OutlinedButton({ Unhush.act("lists", "again" to true) }) { Text(s.t("Yeniden dene", "Try again")) }
+        }
+        c.lists.isEmpty() -> Muted(s.t("Henüz liste yok.", "No lists yet."))
+    }
+    c.lists.forEach { list ->
+        var open by rememberSaveable(list.index) { mutableStateOf(false) }
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Column(Modifier.weight(1f)) {
+                Text(list.name)
+                Muted("${count(s, list.sites.size)} · ${list.about}")
+            }
+            FilledTonalButton({ Unhush.act("add_list", "index" to list.index) }, enabled = list.fresh > 0) {
+                Text(if (list.fresh > 0) "${s.t("Ekle", "Add")} (${list.fresh})" else s.t("Ekli", "Added"))
+            }
+        }
+        Row {
+            TextButton({ open = !open }) { Text(if (open) s.t("Gizle", "Hide") else s.t("Siteleri gör", "Show the sites")) }
+            ShareLink(s, list.link, s.t("Paylaş", "Share"))
+        }
+        if (open) SiteNames(s, list.sites)
+    }
+}
+
+/** Açılmayan ya da bozulan siteyi bildirme; bildirilenler incelenip topluluk listelerine girer */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun ProblemSite(s: State) = Section {
+    var site by rememberSaveable { mutableStateOf("") }
+    val state = s.community.problem
+    Text(s.t("Sorunlu bir site mi var?", "Trouble with a site?"), style = MaterialTheme.typography.titleMedium)
+    Muted(
+        s.t(
+            "Bildir, topluluk listelerine ekleyelim. Sitenin adı, uygulama sürümü, sistemin, ülken ve sağlayıcının adı kaydedilir; IP adresin kaydedilmez.",
+            "Report it so we can add it to the community lists. The site's name, app version, your system, country and provider are saved; your IP address is not.",
+        ),
+    )
+    OutlinedTextField(
+        site, { site = it; if (state != "Ask") Unhush.act("problem_edited") }, Modifier.fillMaxWidth(), label = { Text(s.t("Site adresi", "Site address")) },
+        placeholder = { Text("example.com") }, singleLine = true, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri, imeAction = ImeAction.Done),
+    )
+    val ready = '.' in site && state != "Sending" && state != "Sent"
+    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        FilledTonalButton({ Unhush.act("problem", "site" to site, "broken" to false) }, enabled = ready) { Text(s.t("Açılmıyor", "Won't open")) }
+        FilledTonalButton({ Unhush.act("problem", "site" to site, "broken" to true) }, enabled = ready) { Text(s.t("Unhush açıkken bozuluyor", "Breaks with Unhush on")) }
+    }
+    when (state) {
+        "Sending" -> Muted(s.t("Gönderiliyor…", "Sending…"))
+        "Sent" -> Muted(s.t("Gönderildi, teşekkürler!", "Sent, thank you!"))
+        "Failed" -> Text(s.t("Gönderilemedi. Biraz sonra yeniden dene.", "Could not be sent. Try again later."), color = MaterialTheme.colorScheme.error)
     }
 }
 

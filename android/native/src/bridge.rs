@@ -4,6 +4,7 @@ use serde_json::{json, Map, Value};
 use std::{sync::OnceLock, time::Instant};
 use unhush_core::{
     backend::World,
+    community::{self, Problem},
     model::*,
     names,
     presets::PRESETS,
@@ -43,6 +44,28 @@ pub enum Act {
         index: usize,
         on: bool,
     },
+    /// Siteler sayfasi acildi; `again`: ulasilamamisti, yeniden dene
+    Lists {
+        again: bool,
+    },
+    /// `state`teki sirasiyla topluluk listesi
+    AddList {
+        index: usize,
+    },
+    UndoList,
+    /// Dokunulan ya da yapistirilan liste baglantisi: once gosterilir, `Offered` ile eklenir ya da birakilir
+    OpenLink {
+        text: String,
+    },
+    Offered {
+        add: bool,
+    },
+    /// Bir sitedeki sorunu bildir
+    Problem {
+        site: String,
+        broken: bool,
+    },
+    ProblemEdited,
     Method {
         id: String,
     },
@@ -102,6 +125,7 @@ impl App {
             Act::Check => m.check_sites(s),
             Act::NetworkChanged => m.network_changed(),
             Act::Autostart { on } => m.set_autostart(on),
+            Act::AddSite { text } if m.offer_link(&text) => {}
             Act::AddSite { text } => {
                 if let Some(site) = parse_domain(&text) {
                     let list = list(s);
@@ -120,6 +144,30 @@ impl App {
                     }
                 }
             }
+            Act::Lists { again } => m.load_lists(again),
+            Act::AddList { index } => {
+                let found = match &m.lists {
+                    Lists::Ready(all) => all.get(index).cloned(),
+                    _ => None,
+                };
+                if let Some(list) = found {
+                    m.add_list(&list, s);
+                }
+            }
+            Act::UndoList => m.undo_list(s),
+            Act::OpenLink { text } => drop(m.offer_link(&text)),
+            Act::Offered { add } => {
+                if let Some(list) = m.offered.take().filter(|_| add) {
+                    m.add_list(&list, s);
+                }
+            }
+            Act::Problem { site, broken } => {
+                if let Some(site) = parse_domain(&site) {
+                    m.report_problem(&site, if broken { Problem::Broken } else { Problem::Blocked });
+                }
+            }
+            Act::ProblemEdited if m.problem != Share::Sending => m.problem = Share::Ask,
+            Act::ProblemEdited => {}
             Act::Method { id } => {
                 if let Some(found) = strategy::find(&id) {
                     s.strategy = found.id.into();
@@ -190,6 +238,18 @@ impl App {
             Download::Ready(file) => json!({ "state": "Ready", "file": file }),
             Download::Failed => json!({ "state": "Failed" }),
         };
+        let lists = match &m.lists {
+            Lists::Ready(all) => all.iter().enumerate().filter(|(_, x)| x.mode == s.list_mode).map(|(i, x)| {
+                json!({ "index": i, "name": x.name.get(l), "about": x.about.get(l), "sites": x.sites, "new": x.missing(s).len(), "link": x.link() })
+            }).collect(),
+            _ => vec![],
+        };
+        let community = json!({
+            "state": match m.lists { Lists::Ready(_) => "Ready", Lists::Failed => "Failed", _ => "Loading" },
+            "lists": lists, "added": m.added.as_ref().map(|a| a.sites.len()), "problem": format!("{:?}", m.problem), "can_report": m.share_open,
+            "offered": m.offered.as_ref().map(|x| json!({ "sites": x.missing(s), "except": x.mode == ListMode::Except })),
+            "link": (!sites.is_empty()).then(|| community::link(s.list_mode, sites)),
+        });
         let busy = m.power != Power::Off || m.finding() || self.pending.is_some();
         json!({
             "power": format!("{:?}", m.power), "reachable": m.reachable, "adapting": m.adapting, "finding": m.finding(),
@@ -204,7 +264,7 @@ impl App {
             "tcp_ok": valid_ports(&s.tcp_ports), "udp_ok": valid_ports(&s.udp_ports),
             "settings": s, "colors": colors(s),
             "share": m.asks_share(s).then(|| json!({ "state": format!("{:?}", m.share), "report": share_report(s, m) })),
-            "why": why, "download": download,
+            "why": why, "download": download, "community": community,
             "update": UPDATE.get(), "update_page": update::page(),
             "version": unhush_core::VERSION, "engine": unhush_core::engine_version(),
         })
@@ -275,6 +335,12 @@ mod tests {
             }
             Ok(Ok(s.clone()))
         }
+        fn send_problem(&self, report: &str) -> bool {
+            report.contains("example.com")
+        }
+        fn lists(&self) -> Option<Vec<community::List>> {
+            community::parse(include_bytes!("../../../server/share/lists.json"))
+        }
         fn popular(&self) -> Vec<&'static str> {
             vec![]
         }
@@ -336,6 +402,25 @@ mod tests {
         until(&mut app, |a| !a.model.busy());
         let why = &app.state(true)["why"];
         assert!(why["looking"] == false && why["fine"].is_boolean() && !why["text"].as_str().unwrap().is_empty(), "{why}");
+
+        app.settings.sites = vec!["mine.com".into()];
+        act(&mut app, r#"{"do":"lists","again":false}"#);
+        until(&mut app, |a| matches!(a.model.lists, Lists::Ready(_)));
+        let first = &app.state(true)["community"]["lists"][0];
+        assert!(first["new"].as_u64().unwrap() > 1 && first["link"].as_str().unwrap().contains("/l#only,"), "{first}");
+        act(&mut app, r#"{"do":"add_list","index":0}"#);
+        assert!(app.settings.sites.len() > 1 && app.settings.sites.ends_with(&["mine.com".to_owned()]));
+        act(&mut app, r#"{"do":"undo_list"}"#);
+        act(&mut app, r#"{"do":"add_list","index":99}"#);
+        assert_eq!(app.settings.sites, ["mine.com"]);
+        let link = community::link(ListMode::Only, &["new.com".into(), "mine.com".into()]);
+        app.act(Act::OpenLink { text: link });
+        assert_eq!(app.state(true)["community"]["offered"]["sites"], json!(["new.com"]));
+        assert_eq!(app.settings.sites, ["mine.com"], "onaylanmadan eklenmez");
+        act(&mut app, r#"{"do":"offered","add":true}"#);
+        assert_eq!(app.settings.sites, ["new.com", "mine.com"]);
+        act(&mut app, r#"{"do":"problem","site":"https://example.com/a","broken":false}"#);
+        until(&mut app, |a| a.model.problem == Share::Sent);
         assert!(serde_json::from_str::<Act>(r#"{"do":"shell","text":"id"}"#).is_err());
     }
 }

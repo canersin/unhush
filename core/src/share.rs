@@ -1,6 +1,9 @@
 //! Arama sonucunu isteyen kullanicidan toplamak ve toplananlardan yararlanmak. Sonuc yalniz "Gonder"e basinca gider;
 //! giden metin ekranda gosterilenin aynisidir. Alan taraf: server/share. Ulkeyi ve saglayiciyi o ekler, IP adresini saklamaz.
-use crate::{dns, net, strategy};
+use crate::{
+    community::{self, List},
+    dns, net, strategy,
+};
 use std::net::IpAddr;
 
 /// Toplayan adres. Bossa paylasma hic onerilmez ve hicbir sey sorulmaz.
@@ -12,6 +15,16 @@ fn servers() -> impl Iterator<Item = IpAddr> {
 
 pub fn send(report: &str) -> bool {
     servers().any(|ip| net::post(ip, HOST, "/", report))
+}
+
+/// Kullanicinin bildirdigi site sorunu
+pub fn send_problem(report: &str) -> bool {
+    servers().any(|ip| net::post(ip, HOST, "/problem", report))
+}
+
+/// Topluluk listeleri; None: ulasilamadi
+pub fn lists() -> Option<Vec<List>> {
+    servers().find_map(|ip| net::get(ip, HOST, "/lists")).and_then(|b| community::parse(&b))
 }
 
 /// Bu saglayicidaki baska kullanicilarda ise yarayan yontemler. Yalniz motorun adi gider; saglayiciyi sunucu baglantidan bilir.

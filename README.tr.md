@@ -42,6 +42,7 @@ Linux, Windows, macOS, Android, OpenWrt ve Entware modemler ile FreeBSD'de çal�
 - **Discord sesli sohbet**: Linux, Windows, FreeBSD ve root'lu Android'de.
 - **Arkasını toplar.** Durunca, hatta çökünce bile ağ ayarları eski haline döner. Yeni ayar interneti keserse 15 saniye içinde öncekine geçer.
 - **Üç kullanım yolu:** masaüstü uygulaması, kısayollu ve fareli tam ekran terminal arayüzü, betiklere uygun komut satırı. Üçü aynı ayarları kullanır.
+- **Topluluk listeleri:** hazır bir site listesini tek dokunuşla ekle ya da kendininkini arkadaşına bağlantıyla ver. Listeler seninkine eklenir, yerine geçmez, geri alınabilir. Açılmayan ya da bozulan siteyi tek düğmeyle bildir.
 - **24 renk teması**, ya da duvar kâğıdının veya sistemin rengi. Türkçe ve İngilizce.
 - **Hafif.** Arka planda küçük bir Rust servisi var, içinde tarayıcı yok.
 
@@ -83,7 +84,7 @@ Aynı sayfadaki `SHA256SUMS.txt` ile indirdiğini denetleyebilirsin: `sha256sum 
 |---|---|---|
 | Uygulama seçme | Debian 12, emülatörde Android'in VPN modu | gerçek Windows, root'lu telefon |
 | Linux | systemd, OpenRC, runit, s6, dinit ve sysvinit; nftables ve iptables | Nix ile derleme |
-| Android | root ile, engelli bir hatta | VPN modu, engelli bir hatta |
+| Android | root ile ve VPN modunda, ikisi de engelli hatta | |
 | OpenWrt | 25.12, x86, sanal makinede | gerçek modemler, ARM |
 | Entware | x86 sürümü, kendi iptables'ıyla | gerçek Keenetic ve Asus modemler |
 | FreeBSD | 15.2, x86, sanal makinede | 14, başka cihazlara ağ geçidi olarak |
@@ -320,6 +321,9 @@ Kullanım verisi toplanmaz, hesap yoktur. Unhush şu servislerle, yalnızca kend
 - Yeni sürüm var mı diye günde birkaç kez GitHub (pacman kurulumunda ve düz komut satırında bakılmaz)
 - Arama bitince Unhush sonucu göndermek isteyip istemediğini sorabilir. **Gönder**'e basmadıkça hiçbir şey gitmez, **Ayrıntılar** giden metnin aynısını gösterir. İçinde yöntem, sisteminin sürümü, aramanın süresi ve Discord, Roblox gibi hazır sitelerin nasıl kapandığı vardır. Yanına ülken ve sağlayıcının adı kaydedilir. IP adresin, kullanıcı adın ve kendi eklediğin siteler kaydedilmez. `unhush set ask-share off` soruyu kapatır
 - Arama başlarken aynı sunucuya, sağlayıcında ve ülkende başkalarında hangi yöntemlerin çalıştığı sorulur; yeni bulunanlar sana güncelleme beklemeden ulaşır. Yalnız motorun adı gider; IP adresin kaydedilmez
+- Siteler sayfası topluluk listelerini aynı sunucudan alır (terminalde yalnız sen isteyince). Kendi listenden hiçbir şey gitmez
+- Bir siteyi bildirirsen adı, sorunun türü, uygulama sürümü ve sistemin gider; ülken ve sağlayıcının adı da kaydedilir, IP adresin kaydedilmez
+- Paylaşılan liste bağlantısında siteler `#` işaretinden sonradır; tarayıcı orayı yollamaz, sunucu siteleri görmez
 - Açılıp açılmadığını görmek için listendeki siteler
 
 "Ağ değişince uyum sağla" kapalıyken sağlayıcı yalnızca `unhush doctor` çalıştırınca sorulur.

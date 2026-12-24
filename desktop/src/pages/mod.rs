@@ -16,6 +16,7 @@ use crate::{
 use eframe::egui::{self, vec2, Layout, RichText, Sense, Ui};
 use unhush_core::{
     apps,
+    community::{self, List, Problem},
     config::AppMode,
     diagnose, names,
     presets::PRESETS,
@@ -242,6 +243,7 @@ fn home_method(app: &mut App, ui: &mut Ui, l: Lang) {
 }
 
 fn sites(app: &mut App, ui: &mut Ui, l: Lang) {
+    app.model.load_lists(false);
     heading(ui, l.t("Siteler", "Sites"), l.t("Hangi sitelerin engelden geçirileceğini seç.", "Choose which sites get unblocked."));
     card(ui, |ui| {
         segmented(
@@ -257,6 +259,9 @@ fn sites(app: &mut App, ui: &mut Ui, l: Lang) {
                 ListMode::Except => l.t("Bütün sitelere uygulanır. Bozulan bir site olursa buraya ekle.", "Applies to every site. If one breaks, add it here."),
             },
         );
+        if app.model.offer_link(&app.new_site) {
+            app.new_site.clear();
+        }
         let parsed = parse_domain(&app.new_site);
         let list = match app.settings.list_mode {
             ListMode::Only => &mut app.settings.sites,
@@ -266,7 +271,7 @@ fn sites(app: &mut App, ui: &mut Ui, l: Lang) {
         let mut add = false;
         ui.horizontal(|ui| {
             let w = ui.available_width() - 108.0;
-            let r = text_field(ui, &mut app.new_site, l.t("Site adresi, örn. discord.com", "Site address, e.g. discord.com"), w);
+            let r = text_field(ui, &mut app.new_site, l.t("Site adresi ya da liste bağlantısı", "Site address or list link"), w);
             add = r.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
             ui.add_enabled_ui(parsed.is_some() && !already, |ui| add |= pill(ui, Kind::Filled, Some(Icon::Add), l.t("Ekle", "Add"), 92.0).clicked());
         });
@@ -280,6 +285,7 @@ fn sites(app: &mut App, ui: &mut Ui, l: Lang) {
             app.new_site.clear();
         }
     });
+    offered(app, ui, l);
     let list = match app.settings.list_mode {
         ListMode::Only => &mut app.settings.sites,
         ListMode::Except => &mut app.settings.except,
@@ -301,15 +307,29 @@ fn sites(app: &mut App, ui: &mut Ui, l: Lang) {
             }
         });
     });
+    community_lists(app, ui, l);
+    problem_site(app, ui, l);
     if apps::supported() {
         app_choice(app, ui, l);
     }
+    let mode = app.settings.list_mode;
     let list = match app.settings.list_mode {
         ListMode::Only => &mut app.settings.sites,
         ListMode::Except => &mut app.settings.except,
     };
     card(ui, |ui| {
-        ui.label(RichText::new(format!("{} {}", list.len(), l.t("site", if list.len() == 1 { "site" } else { "sites" }))).size(12.5).color(pal().muted));
+        ui.horizontal(|ui| {
+            muted(ui, count(list.len(), l));
+            ui.with_layout(Layout::right_to_left(egui::Align::Center), |ui| {
+                if !list.is_empty()
+                    && pill(ui, Kind::Tonal, Some(Icon::Copy), l.t("Liste bağlantısı", "List link"), 0.0)
+                        .on_hover_text(l.t("Bu listeyi birine vermek için bağlantısını kopyalar.", "Copies a link to give this list to someone."))
+                        .clicked()
+                {
+                    ui.ctx().copy_text(community::link(mode, list));
+                }
+            });
+        });
         if list.is_empty() {
             ui.label(l.t("Liste boş.", "The list is empty."));
         }
@@ -332,6 +352,146 @@ fn sites(app: &mut App, ui: &mut Ui, l: Lang) {
         }
         if let Some(i) = remove {
             list.remove(i);
+        }
+    });
+}
+
+fn count(n: usize, l: Lang) -> String {
+    format!("{n} {}", l.t("site", if n == 1 { "site" } else { "sites" }))
+}
+
+/// Baglantiyla gelen liste: once ne eklenecegi gosterilir
+fn offered(app: &mut App, ui: &mut Ui, l: Lang) {
+    let Some(list) = app.model.offered.clone() else { return };
+    let new = list.missing(&app.settings);
+    card(ui, |ui| {
+        ui.label(RichText::new(l.t("Bu liste eklensin mi?", "Add this list?")).size(15.0));
+        muted(
+            ui,
+            match (new.is_empty(), list.mode) {
+                (true, _) => l.t("Bu siteler zaten listende.", "You already have these sites.").to_owned(),
+                (_, ListMode::Only) => format!("{} {}", count(new.len(), l), l.t("engelden geçirileceklere eklenecek:", "will be unblocked:")),
+                (_, ListMode::Except) => {
+                    format!("{} {}", count(new.len(), l), l.t("\"bunlar hariç\" listesine eklenecek:", "will be left alone in \"All except these\":"))
+                }
+            },
+        );
+        site_names(ui, &new, l);
+        ui.horizontal_wrapped(|ui| {
+            if !new.is_empty() && pill(ui, Kind::Filled, Some(Icon::Add), l.t("Listeme ekle", "Add to my list"), 0.0).clicked() {
+                app.model.add_list(&list, &mut app.settings);
+            }
+            if pill(ui, Kind::Outline, None, l.t("Vazgeç", "Cancel"), 0.0).clicked() {
+                app.model.offered = None;
+            }
+        });
+    });
+}
+
+fn site_names(ui: &mut Ui, sites: &[String], l: Lang) {
+    const SHOWN: usize = 40;
+    let more = sites.len().saturating_sub(SHOWN);
+    let mut text = sites[..sites.len() - more].join(", ");
+    if more > 0 {
+        text += &format!(" +{more} {}", l.t("site daha", "more"));
+    }
+    ui.add(egui::Label::new(RichText::new(text).size(12.5)).wrap());
+}
+
+/// Hazir listeler: "Ekle" kullanicininkine katar, listesini silmez
+fn community_lists(app: &mut App, ui: &mut Ui, l: Lang) {
+    let mode = app.settings.list_mode;
+    card(ui, |ui| {
+        ui.label(RichText::new(l.t("Topluluk listeleri", "Community lists")).size(15.0));
+        muted(ui, l.t("Kendi listene eklenir, seninkiler silinmez.", "Added to your own list. Yours is kept."));
+        if let Some(n) = app.model.added.as_ref().map(|a| a.sites.len()) {
+            ui.horizontal_wrapped(|ui| {
+                ui.label(RichText::new(format!("{} {}", count(n, l), l.t("eklendi.", "added."))).color(pal().ok));
+                if pill(ui, Kind::Tonal, None, l.t("Geri al", "Undo"), 0.0).clicked() {
+                    app.model.undo_list(&mut app.settings);
+                }
+            });
+        }
+        match app.model.lists.clone() {
+            Lists::Unasked | Lists::Loading => muted(ui, l.t("Yükleniyor…", "Loading…")),
+            Lists::Failed => {
+                muted(ui, l.t("Listelere ulaşılamadı.", "The lists could not be loaded."));
+                if pill(ui, Kind::Tonal, None, l.t("Yeniden dene", "Try again"), 0.0).clicked() {
+                    app.model.load_lists(true);
+                }
+            }
+            Lists::Ready(all) => {
+                let shown: Vec<&List> = all.iter().filter(|x| x.mode == mode).collect();
+                if shown.is_empty() {
+                    muted(ui, l.t("Henüz liste yok.", "No lists yet."));
+                }
+                for (i, list) in shown.into_iter().enumerate() {
+                    if i > 0 {
+                        divider(ui);
+                    }
+                    let new = list.missing(&app.settings).len();
+                    setting(ui, list.name.get(l), &format!("{} · {}", count(list.sites.len(), l), list.about.get(l)), 150.0, |ui| {
+                        let (kind, icon, text) = match new {
+                            0 => (Kind::Outline, Icon::Check, l.t("Ekli", "Added").to_owned()),
+                            n => (Kind::Filled, Icon::Add, format!("{} ({n})", l.t("Ekle", "Add"))),
+                        };
+                        ui.add_enabled_ui(new > 0, |ui| {
+                            if pill(ui, kind, Some(icon), &text, 0.0).clicked() {
+                                app.model.add_list(list, &mut app.settings);
+                            }
+                        });
+                        if icon_button(ui, Icon::Copy, &format!("{}: {}", l.t("Bağlantıyı kopyala", "Copy link"), list.name.get(l)), pal().muted).clicked() {
+                            ui.ctx().copy_text(list.link());
+                        }
+                    });
+                    egui::CollapsingHeader::new(RichText::new(l.t("Siteleri gör", "Show the sites")).size(12.5).color(pal().muted))
+                        .id_salt(("community", i))
+                        .show(ui, |ui| site_names(ui, &list.sites, l));
+                }
+            }
+        }
+    });
+}
+
+/// Bir sitenin acilmadigini ya da bozuldugunu tek dokunusla bildirme; bildirilenler incelenip topluluk listelerine girer
+fn problem_site(app: &mut App, ui: &mut Ui, l: Lang) {
+    if !app.model.share_open {
+        return;
+    }
+    card(ui, |ui| {
+        ui.label(RichText::new(l.t("Sorunlu bir site mi var?", "Trouble with a site?")).size(15.0));
+        muted(
+            ui,
+            l.t(
+                "Bildir, topluluk listelerine ekleyelim. Sitenin adı, uygulama sürümü, sistemin, ülken ve sağlayıcının adı kaydedilir; IP adresin kaydedilmez.",
+                "Report it so we can add it to the community lists. The site's name, app version, your system, country and provider are saved; your IP address is not.",
+            ),
+        );
+        let width = ui.available_width();
+        if text_field(ui, &mut app.problem_site, l.t("Site adresi, örn. example.com", "Site address, e.g. example.com"), width).changed()
+            && app.model.problem != Share::Sending
+        {
+            app.model.problem = Share::Ask;
+        }
+        let site = parse_domain(&app.problem_site);
+        ui.add_enabled_ui(site.is_some() && !matches!(app.model.problem, Share::Sending | Share::Sent), |ui| {
+            ui.horizontal_wrapped(|ui| {
+                for (text, kind) in
+                    [(l.t("Açılmıyor", "Won't open"), Problem::Blocked), (l.t("Unhush açıkken bozuluyor", "Breaks with Unhush on"), Problem::Broken)]
+                {
+                    if let (true, Some(site)) = (pill(ui, Kind::Tonal, None, text, 0.0).clicked(), &site) {
+                        app.model.report_problem(site, kind);
+                    }
+                }
+            });
+        });
+        match app.model.problem {
+            Share::Ask => {}
+            Share::Sending => muted(ui, l.t("Gönderiliyor…", "Sending…")),
+            Share::Sent => muted(ui, l.t("Gönderildi, teşekkürler!", "Sent, thank you!")),
+            Share::Failed => {
+                ui.label(RichText::new(l.t("Gönderilemedi. Biraz sonra yeniden dene.", "Could not be sent. Try again later.")).size(12.5).color(pal().err));
+            }
         }
     });
 }

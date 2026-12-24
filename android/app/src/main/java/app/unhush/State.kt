@@ -15,6 +15,17 @@ data class Finder(
 /** "Neden açılmıyor?"; `text` yoksa hâlâ bakılıyor */
 data class Why(val text: String?, val fine: Boolean, val fix: String?)
 
+/** Topluluk listesi; `fresh`: kullanıcıda olmayan site sayısı */
+data class SiteList(val index: Int, val name: String, val about: String, val sites: List<String>, val fresh: Int, val link: String)
+
+/** Bağlantıyla gelen, onay bekleyen liste: eklenecek siteler */
+data class Offered(val sites: List<String>, val except: Boolean)
+
+/** `state`: Loading, Ready ya da Failed; `problem`: Ask, Sending, Sent ya da Failed */
+data class Community(
+    val state: String, val lists: List<SiteList>, val added: Int?, val problem: String, val canReport: Boolean, val offered: Offered?, val link: String?,
+)
+
 /** Idle, Loading, Ready ya da Failed */
 data class Download(val state: String, val percent: Int, val file: String)
 
@@ -22,7 +33,7 @@ data class Download(val state: String, val percent: Int, val file: String)
 data class State(
     val power: String, val reachable: Boolean?, val adapting: Boolean, val finding: Boolean, val canToggle: Boolean, val busy: Boolean,
     val autostart: Boolean, val settling: Boolean, val keep: Boolean, val tunnel: Boolean, val sites: List<Site>,
-    val error: String?, val crashed: String?, val reverted: Boolean, val conflicts: List<String>, val finder: Finder?,
+    val error: String?, val crashed: String?, val reverted: Boolean, val conflicts: List<String>, val finder: Finder?, val community: Community,
     val presets: List<Preset>, val list: List<String>, val method: Method, val methods: List<Method>,
     val tcpOk: Boolean, val udpOk: Boolean, val settings: JSONObject, val colors: Map<String, String>?, val version: String, val engine: String,
     private val raw: JSONObject,
@@ -67,6 +78,16 @@ data class State(
                         f.getBoolean("deep"), f.getInt("total"), f.getString("current"), f.getBoolean("cancelling"),
                         f.getJSONArray("tried").map { Tried(it.getString("id"), it.getString("name"), it.getInt("opened"), it.getInt("of")) },
                         f.text("title"), f.text("text"), f.getBoolean("more"),
+                    )
+                },
+                community = j.getJSONObject("community").let { c ->
+                    Community(
+                        c.getString("state"),
+                        c.getJSONArray("lists").map {
+                            SiteList(it.getInt("index"), it.getString("name"), it.getString("about"), it.getJSONArray("sites").strings(), it.getInt("new"), it.getString("link"))
+                        },
+                        if (c.isNull("added")) null else c.getInt("added"), c.getString("problem"), c.getBoolean("can_report"),
+                        c.optJSONObject("offered")?.let { Offered(it.getJSONArray("sites").strings(), it.getBoolean("except")) }, c.text("link"),
                     )
                 },
                 presets = j.getJSONArray("presets").map { Preset(it.getString("name"), it.getBoolean("on")) },

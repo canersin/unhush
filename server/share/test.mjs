@@ -53,7 +53,36 @@ assert.deepEqual(await ask("zapret2", 2, "DE"), []);
 assert.deepEqual(await ask("zapret2", 0, ""), [], "unknown places are not mixed together");
 assert.deepEqual(await ask("ByeDPI"), []);
 assert.equal(await ask("%"), 400);
+
+const call = async (path, body, country = "TR") => {
+  const data = body && JSON.stringify(body);
+  const headers = { "cf-connecting-ip": "203.0.113.7", ...(data && { "content-length": String(Buffer.byteLength(data)) }) };
+  const request = new Request("https://x" + path, { method: data ? "POST" : "GET", headers, body: data });
+  Object.defineProperty(request, "cf", { value: { country, asn: 9121, asOrganization: "TTNet" } });
+  return worker.fetch(request, env);
+};
+const problem = { app: "0.1.7", os: "linux x86_64", site: "example.com", kind: "blocked" };
+assert.equal((await call("/problem", problem)).status, 200);
+assert.equal((await call("/problem", { ...problem, kind: "broken", site: "a-b.example.co.uk" })).status, 200);
+for (const bad of [{ site: "<b>.com" }, { site: "1.2.3.4" }, { site: "a b.com" }, { site: "x" }, { site: ["a.com"] }, { site: "a.".repeat(200) + "com" }, { kind: "other" }, { app: 5 }])
+  assert.equal((await call("/problem", { ...problem, ...bad })).status, 400, JSON.stringify(bad));
+const problems = db.prepare("SELECT * FROM problems").all();
+assert.deepEqual(problems.map((p) => [p.site, p.kind, p.country, p.asn]), [["example.com", "blocked", "TR", 9121], ["a-b.example.co.uk", "broken", "TR", 9121]]);
+assert.ok(!JSON.stringify(problems).includes("203.0.113.7"));
+
+const served = await (await call("/lists")).json();
+assert.equal(served[0].country, "TR");
+assert.equal((await (await call("/lists", null, "RU")).json())[0].country, "RU", "the visitor's country first");
+for (const l of served) {
+  assert.ok(l.name.tr && l.name.en && l.about.tr && l.about.en && ["Only", "Except"].includes(l.mode) && l.sites.length, l.name.en);
+  assert.equal(new Set(l.sites).size, l.sites.length, "listed twice in " + l.name.en);
+  for (const site of l.sites) assert.match(site, /^(?!www\.)(?:[a-z0-9-]+\.)+[a-z]{2,}$/, l.name.en);
+}
+assert.match((await call("/l")).headers.get("content-security-policy"), /default-src 'none'/);
+assert.equal((await (await call("/.well-known/assetlinks.json")).json()).length, 2);
+
 allowed = false;
+assert.equal((await call("/problem", problem)).status, 429);
 assert.equal(await ask("zapret2"), 429);
 assert.equal(await send(good), 429);
 assert.equal(db.prepare("SELECT count(*) n FROM results").get().n, count + 26);

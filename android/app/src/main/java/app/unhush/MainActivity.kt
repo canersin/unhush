@@ -61,6 +61,8 @@ class MainActivity : ComponentActivity() {
 
     private fun started(intent: Intent?) {
         if (intent?.action == START) withPermission { Unhush.act("resume") }
+        // Liste bağlantısı: hemen eklenmez, Siteler sayfasında gösterilip sorulur
+        if (intent?.action == Intent.ACTION_VIEW) intent.dataString?.let { Unhush.act("open_link", "text" to it) }
     }
 
     /** Tünel için sistem bir kez izin sorar; root modunda gerekmez. */

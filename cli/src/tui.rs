@@ -26,9 +26,10 @@ use traffic::{human, Traffic};
 use unhush_core::{
     apps,
     backend::{Real, World},
+    community::Problem,
     config::AppMode,
     i18n::Lang,
-    model::{issue_url, parse_domain, problem_report, quick, valid_ports, ListMode, Model, Outcome, Power, Settings, Share, SiteState, Why},
+    model::{issue_url, parse_domain, problem_report, quick, valid_ports, ListMode, Lists, Model, Outcome, Power, Settings, Share, SiteState, Why},
     names,
     presets::PRESETS,
     strategy,
@@ -60,6 +61,8 @@ const PANELS: [Panel; 4] = [Panel::Status, Panel::Sites, Panel::Methods, Panel::
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum Field {
     Site,
+    /// Sorunu bildirilecek site
+    Problem(Problem),
     App,
     TcpPorts,
     UdpPorts,
@@ -78,6 +81,12 @@ enum Act {
     Service(Service),
     Mode,
     Group(usize),
+    /// Topluluk listelerini getir, `Model::lists` sirasindakini ekle, son ekleneni geri al
+    Lists,
+    AddList(usize),
+    UndoList,
+    /// Baglantiyla gelen listeyi ekle
+    Offered,
     RemoveSite(String),
     Apps,
     RemoveApp(String),
@@ -498,6 +507,17 @@ impl Tui {
     fn submit(&mut self, field: Field, value: &str) {
         let l = self.s.lang;
         let bad = match field {
+            Field::Site if self.model.offer_link(value) => {
+                (self.focus, self.cursor[1]) = (1, 0);
+                None
+            }
+            Field::Problem(kind) => match parse_domain(value) {
+                Some(d) => {
+                    self.model.report_problem(&d, kind);
+                    None
+                }
+                None => Some(l.t("Geçerli bir site adresi yaz.", "Enter a valid site address.")),
+            },
             Field::Site => match parse_domain(value) {
                 Some(d) if self.list().contains(&d) => Some(l.t("Bu site zaten listede.", "This site is already on the list.")),
                 Some(d) => {
@@ -557,6 +577,7 @@ impl Tui {
                 | Act::Share
                 | Act::AskShare
                 | Act::Update
+                | Act::Lists
                 | Act::Theme(_)
                 | Act::Service(_)
                 | Act::Edit(_)
@@ -593,6 +614,19 @@ impl Tui {
                     PRESETS[i].add(list);
                 }
             }
+            Act::Lists => self.model.load_lists(true),
+            Act::AddList(i) => {
+                if let Lists::Ready(all) = &self.model.lists {
+                    let list = all[i].clone();
+                    self.model.add_list(&list, &mut self.s);
+                }
+            }
+            Act::Offered => {
+                if let Some(list) = self.model.offered.clone() {
+                    self.model.add_list(&list, &mut self.s);
+                }
+            }
+            Act::UndoList => self.model.undo_list(&mut self.s),
             Act::Apps => {
                 self.s.app_mode = match self.s.app_mode {
                     AppMode::All => AppMode::Only,
@@ -630,7 +664,7 @@ impl Tui {
             }
             Act::Edit(field) => {
                 let value = match field {
-                    Field::Site | Field::App => String::new(),
+                    Field::Site | Field::App | Field::Problem(_) => String::new(),
                     Field::TcpPorts => self.s.tcp_ports.clone(),
                     Field::UdpPorts => self.s.udp_ports.clone(),
                     Field::Timeout => self.s.timeout.to_string(),
@@ -728,17 +762,64 @@ impl Tui {
                 ),
             )
         };
-        let mut rows = vec![
+        let mut rows = vec![];
+        if let Some(offer) = &self.model.offered {
+            let new = offer.missing(&self.s);
+            rows.push(
+                row(l.t("Gelen listeyi ekle", "Add the list you were given"), format!("+{}", new.len()), Act::Offered)
+                    .tone(Tone::Ok)
+                    .note(l.t("Enter aşağıdaki siteleri ekler; kendi listen silinmez.", "Enter adds the sites below; your own list is kept.")),
+            );
+            rows.extend(new.iter().map(|s| row(format!("  {s}"), "", Act::None).tone(Tone::Muted)));
+            rows.push(row("", "", Act::None));
+        }
+        rows.extend([
             row(l.t("Mod", "Mode"), mode, Act::Mode).key("m").note(note),
-            row(l.t("Site ekle", "Add a site"), "", Act::Edit(Field::Site)).key("a"),
+            row(l.t("Site ekle", "Add a site"), "", Act::Edit(Field::Site))
+                .key("a")
+                .note(l.t("Site adresi ya da sana verilen liste bağlantısı.", "A site address or a list link you were given.")),
             row("", "", Act::None),
-        ];
+        ]);
         rows.extend(PRESETS.iter().enumerate().map(|(i, p)| {
             let on = p.complete(list);
             row(format!("{} {}", if on { "■" } else { "□" }, p.name), "", Act::Group(i))
                 .tone(if on { Tone::Ok } else { Tone::Plain })
                 .note(l.t("Hazır grup: Enter ekler ya da çıkarır.", "Ready-made group: Enter adds or removes it."))
         }));
+        rows.push(row("", "", Act::None));
+        let title = l.t("Topluluk listeleri", "Community lists");
+        match &self.model.lists {
+            Lists::Unasked => rows.push(row(title, "", Act::Lists).note(l.t("Enter hazır listeleri getirir.", "Enter loads the ready-made lists."))),
+            Lists::Loading => rows.push(row(l.t("Listeler yükleniyor…", "Loading the lists…"), "", Act::None).tone(Tone::Muted)),
+            Lists::Failed => rows.push(row(l.t("Listelere ulaşılamadı, yeniden dene", "Lists not loaded, try again"), "", Act::Lists).tone(Tone::Warn)),
+            Lists::Ready(all) => rows.extend(all.iter().enumerate().filter(|(_, x)| x.mode == self.s.list_mode).map(|(i, x)| {
+                let new = x.missing(&self.s).len();
+                let right = if new > 0 { format!("+{new}") } else { String::new() };
+                row(format!("{} {}", if new == 0 { "■" } else { "□" }, x.name.get(l)), right, Act::AddList(i))
+                    .tone(if new == 0 { Tone::Ok } else { Tone::Plain })
+                    .note(l.t(
+                        "Enter ekler; kendi listen silinmez. İçindekiler: unhush lists",
+                        "Enter adds it; your own list is kept. What is in it: unhush lists",
+                    ))
+            })),
+        }
+        if let Some(a) = &self.model.added {
+            rows.push(row(l.t("Son ekleneni geri al", "Undo the last addition"), format!("−{}", a.sites.len()), Act::UndoList).tone(Tone::Warn));
+        }
+        if self.model.share_open {
+            let state = match self.model.problem {
+                Share::Ask => "",
+                Share::Sending => "…",
+                Share::Sent => l.t("gönderildi", "sent"),
+                Share::Failed => l.t("gönderilemedi", "not sent"),
+            };
+            let note = l.t(
+                "Site adı, sürüm, sistem, ülke ve sağlayıcı kaydedilir; IP adresin kaydedilmez.",
+                "Site name, version, system, country and provider are saved; your IP address is not.",
+            );
+            rows.push(row(l.t("Bildir: site açılmıyor", "Report: a site won't open"), state, Act::Edit(Field::Problem(Problem::Blocked))).note(note));
+            rows.push(row(l.t("Bildir: site bozuluyor", "Report: a site breaks"), "", Act::Edit(Field::Problem(Problem::Broken))).note(note));
+        }
         rows.push(row("", "", Act::None));
         rows.extend(list.iter().map(|d| {
             row(d, "×", Act::RemoveSite(d.clone()))
@@ -999,6 +1080,8 @@ impl Tui {
             self.draw_help(f);
         } else if let Some((field, value)) = &self.input {
             let title = match field {
+                Field::Problem(Problem::Blocked) => l.t("Açılmayan site", "Site that won't open"),
+                Field::Problem(Problem::Broken) => l.t("Bozulan site", "Site that breaks"),
                 Field::Site => l.t("Site adresi, örn. discord.com", "Site address, e.g. discord.com"),
                 Field::App => l.t("Uygulama adı, örn. Discord", "App name, e.g. Discord"),
                 Field::TcpPorts => l.t("TCP portları", "TCP ports"),
@@ -1252,6 +1335,7 @@ mod tests {
         sync::{Arc, Mutex},
     };
     use unhush_core::{
+        community::{self, List},
         diagnose::Finding,
         net::{Failure, Site},
         proto::{Request, Response, Status},
@@ -1299,6 +1383,12 @@ mod tests {
         }
         fn conflicts(&self) -> Vec<Finding> {
             vec![]
+        }
+        fn send_problem(&self, report: &str) -> bool {
+            report.contains("example.com")
+        }
+        fn lists(&self) -> Option<Vec<List>> {
+            community::parse(include_bytes!("../../server/share/lists.json"))
         }
         fn popular(&self) -> Vec<&'static str> {
             vec![]
@@ -1480,6 +1570,25 @@ mod tests {
         let reddit = PRESETS.iter().position(|p| p.name == "Reddit").unwrap();
         choose(&mut t, Act::Group(reddit));
         assert!(PRESETS[reddit].complete(&t.s.sites));
+    }
+
+    #[test]
+    fn community_lists_join_the_own_list() {
+        let mut t = open(Fake::default(), Lang::En);
+        t.s.sites = vec!["mine.com".into()];
+        choose(&mut t, Act::Lists);
+        until(&mut t, |t| matches!(t.model.lists, Lists::Ready(_)));
+        choose(&mut t, Act::AddList(0));
+        assert!(t.s.sites.len() > 1 && t.s.sites.ends_with(&["mine.com".to_owned()]));
+        choose(&mut t, Act::UndoList);
+        assert_eq!(t.s.sites, ["mine.com"]);
+        t.submit(Field::Site, &community::link(ListMode::Only, &["new.com".into()]));
+        assert_eq!(t.s.sites, ["mine.com"], "once gosterilir");
+        assert!(screen(&mut t, 110, 40).contains("new.com"));
+        press(&mut t, KeyCode::Enter);
+        assert_eq!(t.s.sites, ["new.com", "mine.com"]);
+        t.submit(Field::Problem(Problem::Broken), "example.com");
+        until(&mut t, |t| t.model.problem == Share::Sent);
     }
 
     #[test]

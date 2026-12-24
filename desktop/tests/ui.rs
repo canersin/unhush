@@ -18,6 +18,8 @@ use unhush_app::{
 };
 use unhush_core::{
     backend::{Tried, World},
+    community::{self, List},
+    config::ListMode,
     diagnose::{Finding, Kind},
     net::{Failure, Site},
     presets::Target,
@@ -72,6 +74,12 @@ impl World for Fake {
     }
     fn share(&self, report: &str) -> bool {
         report.contains("NoneWorked")
+    }
+    fn send_problem(&self, report: &str) -> bool {
+        report.contains("example.com")
+    }
+    fn lists(&self) -> Option<Vec<List>> {
+        community::parse(include_bytes!("../../server/share/lists.json"))
     }
     fn online(&self) -> bool {
         true
@@ -463,6 +471,40 @@ fn groups_are_added_and_removed_with_one_click() {
 }
 
 #[test]
+fn community_lists_are_added_to_the_own_list() {
+    let mut h = harness((760.0, 2200.0), Lang::En);
+    h.state_mut().settings.sites = vec!["mine.com".into(), "discord.com".into()];
+    h.state_mut().page = Page::Sites;
+    until(&mut h, |a| matches!(a.model.lists, Lists::Ready(_)) && !a.model.busy());
+    h.run();
+    h.get_by_label("Add (11)").click();
+    h.run();
+    let sites = &h.state().settings.sites;
+    assert!(sites.contains(&"wattpad.com".to_owned()) && sites.ends_with(&["mine.com".to_owned(), "discord.com".to_owned()]));
+    shot(&mut h, "community-added");
+    h.get_by_label("Undo").click();
+    h.run();
+    assert_eq!(h.state().settings.sites, ["mine.com", "discord.com"]);
+
+    // Baglantiyla gelen: once gosterilir, onaylaninca eklenir
+    h.state_mut().new_site = community::link(ListMode::Only, &["new.com".into(), "mine.com".into()]);
+    h.run();
+    assert_eq!((h.state().new_site.as_str(), h.state().settings.sites.len()), ("", 2));
+    shot(&mut h, "community-offered");
+    h.get_by_label("Add to my list").click();
+    h.run();
+    assert_eq!(h.state().settings.sites, ["new.com", "mine.com", "discord.com"]);
+
+    h.state_mut().problem_site = "https://www.example.com/x".into();
+    h.run();
+    h.get_by_label("Won't open").click();
+    h.step();
+    until(&mut h, |a| a.model.problem == Share::Sent);
+    h.run();
+    h.get_by_label("Sent, thank you!");
+}
+
+#[test]
 fn problem_report_has_no_private_data() {
     let mut h = harness((1100.0, 700.0), Lang::En);
     h.state_mut().settings.sites.insert(0, "gizli-site.com".into());
@@ -568,7 +610,7 @@ fn apps_can_be_picked() {
         return;
     }
     for (width, lang) in [(400.0, Lang::Tr), (1100.0, Lang::En)] {
-        let mut h = harness((width, 1100.0), lang);
+        let mut h = harness((width, 2200.0), lang);
         let app = |id: &str, name: &str| AppInfo { id: id.into(), name: name.into(), also: vec![] };
         *h.state_mut().apps.lock().unwrap() = Some(vec![app("com.discordapp.Discord", "Discord"), app("firefox", "Firefox"), app("steam-app570", "Dota 2")]);
         h.state_mut().page = Page::Sites;
@@ -644,7 +686,7 @@ fn typing_survives_the_screen_keyboard() {
     h.state_mut().page = Page::Sites;
     h.run_steps(20);
     // Klavye parmak daha kalkmadan acilir
-    let at = h.get_by_role(egui::accesskit::Role::TextInput).rect().center();
+    let at = h.get_all_by_role(egui::accesskit::Role::TextInput).next().unwrap().rect().center();
     let button = |pressed| egui::Event::PointerButton { pos: at, button: egui::PointerButton::Primary, pressed, modifiers: Default::default() };
     h.event(egui::Event::PointerMoved(at));
     h.event(button(true));
@@ -653,7 +695,7 @@ fn typing_survives_the_screen_keyboard() {
     h.run_steps(5);
     h.event(button(false));
     h.run_steps(20);
-    let field = h.get_by_role(egui::accesskit::Role::TextInput);
+    let field = h.get_all_by_role(egui::accesskit::Role::TextInput).next().unwrap();
     assert!(field.is_focused(), "odak kayboldu");
     assert!(field.rect().bottom() < 380.0, "alan klavyenin altinda kaldi");
     field.type_text("example.org");

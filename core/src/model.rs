@@ -7,6 +7,7 @@ pub use crate::{
 };
 use crate::{
     backend::{self, candidates, Command, Event, Tried, World},
+    community::{self, Added, List, Problem},
     config::{parse_ports, EngineConfig},
     diagnose::Finding,
     i18n::Lang,
@@ -53,6 +54,16 @@ pub enum Share {
     Ask,
     Sending,
     Sent,
+    Failed,
+}
+
+/// Topluluk listeleri
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub enum Lists {
+    /// Henuz istenmedi
+    Unasked,
+    Loading,
+    Ready(Vec<List>),
     Failed,
 }
 
@@ -122,6 +133,13 @@ pub struct Model {
     pub share: Share,
     /// Toplayan bir adres var mi
     pub share_open: bool,
+    pub lists: Lists,
+    /// Son eklenen liste: geri alinabilir
+    pub added: Option<Added>,
+    /// Baglantiyla gelen liste, onay bekliyor
+    pub offered: Option<List>,
+    /// Site sorununu bildirme; `Ask`: henuz bildirilmedi
+    pub problem: Share,
     commands: Sender<Command>,
     events: Receiver<Event>,
     cancel: Arc<AtomicBool>,
@@ -162,6 +180,10 @@ impl Model {
             stop_error: None,
             share: Share::Ask,
             share_open: !crate::share::HOST.is_empty(),
+            lists: Lists::Unasked,
+            added: None,
+            offered: None,
+            problem: Share::Ask,
             commands,
             events,
             cancel,
@@ -294,6 +316,43 @@ impl Model {
         }
     }
 
+    /// Siteler sayfasi acilinca. Ulasilamadiysa yalniz `again` ile yeniden denenir.
+    pub fn load_lists(&mut self, again: bool) {
+        if self.lists == Lists::Unasked || (again && self.lists == Lists::Failed) {
+            self.lists = Lists::Loading;
+            self.send(Command::Lists);
+        }
+    }
+
+    /// Listeyi kullanicininkine katar; `undo_list` geri alir.
+    pub fn add_list(&mut self, list: &List, settings: &mut Settings) {
+        self.offered = None;
+        self.added = Some(list.add(settings));
+    }
+
+    pub fn undo_list(&mut self, settings: &mut Settings) {
+        if let Some(added) = self.added.take() {
+            added.undo(settings);
+        }
+    }
+
+    /// `text` bir liste baglantisiysa icindekiler onaya sunulur.
+    pub fn offer_link(&mut self, text: &str) -> bool {
+        let found = community::from_link(text);
+        let ok = found.is_some();
+        if ok {
+            (self.offered, self.added) = (found, None);
+        }
+        ok
+    }
+
+    pub fn report_problem(&mut self, site: &str, problem: Problem) {
+        if self.problem != Share::Sending {
+            self.problem = Share::Sending;
+            self.send(Command::Problem(community::problem_report(site, problem)));
+        }
+    }
+
     /// Denenmekte olan strateji bitince durur.
     pub fn cancel_find(&mut self) {
         self.cancel.store(true, Ordering::Relaxed);
@@ -377,6 +436,8 @@ impl Model {
                 }
             }
             Event::Shared(ok) => self.share = if ok { Share::Sent } else { Share::Failed },
+            Event::ProblemSent(ok) => self.problem = if ok { Share::Sent } else { Share::Failed },
+            Event::Lists(found) => self.lists = found.map_or(Lists::Failed, Lists::Ready),
             Event::Order(ids) => self.finder.iter_mut().for_each(|f| f.order = ids.clone()),
             Event::Explained(cause) => self.why = self.why.is_some().then_some(Why::Found(cause)),
             Event::ProgramStopped(done) => self.stop_error = done.err(),

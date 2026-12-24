@@ -2,6 +2,7 @@
 pub mod apps;
 pub mod backend;
 pub mod client;
+pub mod community;
 pub mod config;
 pub mod diagnose;
 pub mod dns;

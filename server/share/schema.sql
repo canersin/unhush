@@ -4,3 +4,7 @@ CREATE TABLE IF NOT EXISTS results (
   system TEXT, before TEXT, seconds INTEGER
 );
 CREATE INDEX IF NOT EXISTS by_provider ON results (asn, day);
+CREATE TABLE IF NOT EXISTS problems (
+  id INTEGER PRIMARY KEY, day TEXT, country TEXT, asn INTEGER, provider TEXT, app TEXT, os TEXT, site TEXT, kind TEXT
+);
+CREATE INDEX IF NOT EXISTS by_site ON problems (site, day);

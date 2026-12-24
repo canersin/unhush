@@ -12,6 +12,7 @@ use unhush_core::{
     apps::{self, AppInfo},
     backend::{self, candidates, Command, Event, Outcome, Real},
     client,
+    community::{self, List, Problem},
     config::{parse_domain, parse_ports, AppMode, ListMode},
     diagnose, engine_version,
     i18n::Lang,
@@ -42,7 +43,12 @@ const HELP_EN: &str = "Opens blocked sites.
   unhush setup [--yes]     (Linux) install the background service
   unhush setup --remove    (Linux) undo everything setup did
 
-  unhush sites             show the site list
+  unhush sites [--link]    show the site list, or a link to share it
+  unhush add LINK          add the sites from a link you were given
+  unhush lists             show the community lists
+  unhush lists add NUMBER  add one to your list, yours is kept
+  unhush problem blocked|broken SITE
+                           report a site that won't open or breaks
   unhush add NAME...       add sites or groups (discord, youtube, example.com)
   unhush remove NAME...    remove sites or groups
   unhush mode only|except  only listed sites, or everything except listed ones
@@ -77,7 +83,12 @@ const HELP_TR: &str = "Engelli siteleri açar.
   unhush setup [--yes]     (Linux) arka plan servisini kurar
   unhush setup --remove    (Linux) kurulumun yaptığı her şeyi geri alır
 
-  unhush sites             site listesini gösterir
+  unhush sites [--link]    site listesini ya da onu paylaşma bağlantısını gösterir
+  unhush add BAĞLANTI      sana verilen bağlantıdaki siteleri ekler
+  unhush lists             topluluk listelerini gösterir
+  unhush lists add NUMARA  birini listene ekler, seninkiler silinmez
+  unhush problem blocked|broken SİTE
+                           açılmayan ya da bozulan siteyi bildirir
   unhush add AD...         site ya da grup ekler (discord, youtube, example.com)
   unhush remove AD...      site ya da grup çıkarır
   unhush mode only|except  yalnız listedekiler ya da listedekiler hariç hepsi
@@ -238,6 +249,37 @@ impl Cli {
                 self.list().iter().for_each(say);
                 Ok(())
             }
+            ["sites", "--link"] => {
+                let list = self.list();
+                if list.is_empty() {
+                    return Err(l.t("Liste boş.", "The list is empty.").into());
+                }
+                say(community::link(self.s.list_mode, list));
+                Ok(())
+            }
+            ["lists"] => self.lists().map(|all| {
+                for (i, x) in all.iter().enumerate() {
+                    let only = x.mode == ListMode::Only;
+                    let mode = if only { l.t("engelden geçir", "unblock") } else { l.t("dokunma", "leave alone") };
+                    say(format!("{}. {} ({mode}, +{})\n   {}", i + 1, x.name.get(l), x.missing(&self.s).len(), x.sites.join(" ")));
+                }
+                say(l.t("\nEklemek için: unhush lists add NUMARA", "\nTo add one: unhush lists add NUMBER"));
+            }),
+            ["lists", "add", number] => {
+                let all = self.lists()?;
+                let list = number.parse::<usize>().ok().and_then(|n| all.get(n.checked_sub(1)?));
+                let list = list.ok_or(l.t("Böyle bir liste yok. Bak: unhush lists", "No such list. See: unhush lists"))?;
+                self.add_list(list)
+            }
+            ["problem", kind @ ("blocked" | "broken"), site] => {
+                let site = parse_domain(site).ok_or(l.t("Geçerli bir site adresi yaz.", "Enter a valid site address."))?;
+                let kind = if *kind == "blocked" { Problem::Blocked } else { Problem::Broken };
+                if !share::send_problem(&community::problem_report(&site, kind)) {
+                    return Err(l.t("Gönderilemedi. Biraz sonra yeniden dene.", "Could not be sent. Try again later.").into());
+                }
+                say(l.t("Gönderildi, teşekkürler!", "Sent, thank you!"));
+                Ok(())
+            }
             ["add", names @ ..] if !names.is_empty() => self.change(names, true),
             ["remove", names @ ..] if !names.is_empty() => self.change(names, false),
             ["mode", mode @ ("only" | "except")] => {
@@ -336,8 +378,32 @@ impl Cli {
         }
     }
 
+    fn lists(&self) -> Result<Vec<List>, String> {
+        share::lists().ok_or(self.l.t("Listelere ulaşılamadı. Biraz sonra yeniden dene.", "The lists could not be loaded. Try again later.").into())
+    }
+
+    /// Kullanicinin listesine katar; ne eklendigini soyler.
+    fn add_list(&mut self, list: &List) -> Done {
+        let l = self.l;
+        let added = list.add(&mut self.s).sites;
+        if added.is_empty() {
+            say(l.t("Bu siteler zaten listende.", "You already have these sites."));
+            return Ok(());
+        }
+        say(format!("{} {}", l.t("Eklendi:", "Added:"), added.join(" ")));
+        if list.mode != self.s.list_mode {
+            say(l.t("Bu siteler öteki modun listesine gitti (unhush mode).", "These went to the other mode's list (unhush mode)."));
+        }
+        self.apply()
+    }
+
     fn change(&mut self, names: &[&str], add: bool) -> Done {
         let l = self.l;
+        if let (true, [link]) = (add, names) {
+            if let Some(list) = community::from_link(link) {
+                return self.add_list(&list);
+            }
+        }
         let mut list = self.list().clone();
         for name in names {
             let group: Option<&Preset> = PRESETS.iter().find(|p| p.name.eq_ignore_ascii_case(name));

@@ -42,6 +42,7 @@ It runs on Linux, Windows, macOS, Android, OpenWrt and Entware routers, and Free
 - **Discord voice** on Linux, Windows, FreeBSD and Android with root.
 - **Cleans up after itself.** Network settings go back when it stops, even if it crashes. If a new setup cuts your internet, it returns to the old one within 15 seconds.
 - **Three ways to use it:** a desktop app, a full-screen terminal interface with shortcuts and mouse, and a scriptable command line. All three share the same settings.
+- **Community lists:** add a ready-made site list with one tap, or give your own to a friend as a link. Lists are added to yours, never replace it, and can be undone. A site that won't open or breaks is reported with one button.
 - **24 color themes**, or the color of your wallpaper or system. English and Turkish.
 - **Light.** A small Rust service in the background and no web view.
 
@@ -83,7 +84,7 @@ What has been tried so far:
 |---|---|---|
 | Picking apps | Debian 12, Android's VPN mode in an emulator | real Windows, a phone with root |
 | Linux | systemd, OpenRC, runit, s6, dinit and sysvinit; nftables and iptables | building with Nix |
-| Android | with root on a blocked line | the VPN mode on a blocked line |
+| Android | with root and in VPN mode, each on a blocked line | |
 | OpenWrt | 25.12 on x86 in a virtual machine | real routers, ARM |
 | Entware | the x86 version with its own iptables | real Keenetic and Asus routers |
 | FreeBSD | 15.2 on x86 in a virtual machine | 14, a gateway for other devices |
@@ -320,6 +321,9 @@ There is no telemetry and no account. Unhush talks to these services, and only f
 - GitHub, a few times a day, to see whether there is a newer version (not for pacman installs, and not from the plain command line)
 - When a search ends, Unhush may offer to send the result. Nothing is sent unless you press **Send**, and **Details** shows the exact text. It has the method, your system's version, how long the search took and how each ready-made site such as Discord or Roblox failed. Your country and provider name are saved with it. Your IP address, your user name and the sites you added yourself are not. `unhush set ask-share off` stops the question
 - When a search starts, the same server is asked which methods worked for others on your provider and in your country, so new findings reach you without an update. Only the engine's name is sent; your IP address is not stored
+- The Sites page loads the community lists from the same server (in the terminal, only when you ask for them). Nothing about your own list is sent
+- If you report a site, its name, the kind of problem, the app version and your system are sent; your country and provider name are saved with it, your IP address is not
+- A shared list link holds the sites after the `#`, which browsers do not send, so the server never sees them
 - The sites on your list, to test whether they open
 
 With "Adapt when the network changes" off, the provider is looked up only when you run `unhush doctor`.
