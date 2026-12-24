@@ -384,11 +384,14 @@ impl<W: World> Search<'_, W> {
         let mut finalists = 0;
         let mut lanes = usize::from(self.world.lanes().max(1));
         let mut rest = self.order.clone();
+        // Listenin basi en umutlu yontemdir ve cogu agda tutar: once o tek basina denenir, tutmazsa gruplara gecilir
+        let mut first = true;
         while !rest.is_empty() {
             if (self.cancelled)() {
                 return Ok((Outcome::Cancelled, None));
             }
-            let group: Vec<_> = rest.drain(..lanes.min(rest.len())).collect();
+            let group: Vec<_> = rest.drain(..if first { 1 } else { lanes.min(rest.len()) }).collect();
+            first = false;
             let together = group.len() > 1;
             config.strategy = group[0].id.into();
             let request = if together { Request::TryMany(config.clone(), group.iter().map(|s| s.id.into()).collect()) } else { Request::Try(config.clone()) };
@@ -430,6 +433,9 @@ impl<W: World> Search<'_, W> {
             }
             // Yan yana denenirken tutan, tek basina ve olagan kurallarla da tutmali
             while let (true, Some(((n, _), id))) = (self.world.lanes() > 1, good.first().copied()) {
+                if !together && config.strategy == id {
+                    break; // zaten tek basina denendi
+                }
                 config.strategy = id.into();
                 match self.world.call(&Request::Try(config.clone())) {
                     Ok(Ok(_)) if opened(&probe.rounds(0, self.cancelled)) >= n => break,
@@ -689,18 +695,21 @@ mod tests {
         };
         let (found, tried, calls) = run(Lanes { works: order[5].id, ..Lanes::default() });
         assert_eq!(found, (Outcome::Found, Some(order[5].id)));
-        assert_eq!(tried.iter().map(|t| t.0).collect::<Vec<_>>(), order[..8].iter().map(|s| s.id).collect::<Vec<_>>(), "sira korunur");
+        assert_eq!(tried.iter().map(|t| t.0).collect::<Vec<_>>(), order[..9].iter().map(|s| s.id).collect::<Vec<_>>(), "sira korunur");
         assert!(tried.iter().all(|(id, all)| *all == (*id == order[5].id)), "sonuclar seritlere karismaz");
-        assert_eq!(calls, [4, 4, 1]);
+        assert_eq!(calls, [1, 4, 4, 1]);
+
+        let (found, _, calls) = run(Lanes { works: order[0].id, ..Lanes::default() });
+        assert_eq!((found.1, calls), (Some(order[0].id), vec![1]), "ilk yontem tutarsa otekiler hic acilmaz");
 
         let (found, _, calls) = run(Lanes { works: order[6].id, only_together: order[1].id, ..Lanes::default() });
-        assert_eq!((found.1, calls), (Some(order[6].id), vec![4, 1, 4, 1]), "tek basina tutmayan secilmez");
+        assert_eq!((found.1, calls), (Some(order[6].id), vec![1, 4, 1, 4, 1]), "tek basina tutmayan secilmez");
 
-        let (found, ..) = run(Lanes { works: order[3].id, only_together: order[0].id, ..Lanes::default() });
+        let (found, ..) = run(Lanes { works: order[3].id, only_together: order[1].id, ..Lanes::default() });
         assert_eq!(found.1, Some(order[3].id), "ayni grupta yarim kalan yeniden denenir");
 
         let (found, _, calls) = run(Lanes { works: order[2].id, old_service: true, ..Lanes::default() });
-        assert_eq!((found.1, calls), (Some(order[2].id), vec![1, 1, 1, 1]), "eski servisle tek tek");
+        assert_eq!((found.1, calls), (Some(order[2].id), vec![1, 1, 1]), "eski servisle tek tek");
 
         assert_eq!(run(Lanes::default()).0, (Outcome::NoneWorked, None));
     }
