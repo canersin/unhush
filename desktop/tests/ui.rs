@@ -539,6 +539,14 @@ fn many_apps_are_picked_and_added_to_either_list() {
             let file = format!("{}/../server/share/public/logos/{id}.png", env!("CARGO_MANIFEST_DIR"));
             h.state().community.picture(&format!("/logos/{id}.png"), &std::fs::read(file).unwrap());
         }
+        for (mode, label) in
+            [(ListMode::Except, lang.t("Blacklist için", "For the blacklist")), (ListMode::Only, lang.t("Whitelist için", "For the whitelist"))]
+        {
+            h.get_by_label(label).click();
+            h.run();
+            assert_eq!(h.query_by_label("Discord").is_some(), mode == ListMode::Only);
+            assert_fits(&h, width, "topluluk onerisi");
+        }
         h.get_by_label("Discord").click();
         h.run();
         h.get_by_label("Roblox").click();

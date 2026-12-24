@@ -59,7 +59,9 @@ kbd { position: absolute; right: 18px; top: 17px; border: 1px solid var(--line);
 .theirs .thumb { transform: translateX(100%) }
 .chips { display: flex; flex-wrap: wrap; gap: 8px; flex: 1 1 100%; justify-content: center }
 .chips button { border-radius: 99px }
+#advice { align-items: center } #advice .Only { --dot: var(--good) } #advice .Except { --dot: var(--warn) } #advice [aria-pressed="true"] { background: var(--dot); color: var(--onfill); --dot2: var(--onfill) } #advice span { font-size: 14px }
 .chips [aria-pressed="true"] { background: var(--ink); color: var(--bg) }
+#advice button::before { content: ""; width: 9px; height: 9px; border-radius: 9px; background: var(--dot2, var(--dot)); margin-right: 8px; display: inline-block }
 .line { display: flex; align-items: center; gap: 12px; min-height: 44px; margin-top: 14px }
 #all { flex: none }
 #explain { margin: 0; flex: 1 }
@@ -143,6 +145,7 @@ footer p { margin: 0; max-width: 66ch } footer a { color: var(--ink) } footer na
   #sky i { width: 560px; height: 560px }
   .search input { height: 56px; padding-inline: 48px 16px } .search svg { left: 17px; top: 17px }
   .chips { flex-wrap: nowrap; overflow-x: auto; justify-content: flex-start; scrollbar-width: none; margin-inline: -16px; padding: 4px 16px; scroll-snap-type: x proximity } .chips button { flex: none; scroll-snap-align: center }
+  #advice { flex-wrap: wrap; gap: 6px 8px } #advice span { flex: 1 0 100% } #advice button { flex: 1 }
   #cards { grid-template-columns: 1fr; gap: 10px }
   #pick { border-radius: 24px; padding: 10px }
   dialog { width: 100vw; max-width: 100vw; margin: auto 0 0; border-radius: 28px 28px 0 0; border-inline: 0; border-bottom: 0; padding: 22px 18px calc(22px + env(safe-area-inset-bottom)); transform: translateY(100%) }

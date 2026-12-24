@@ -21,6 +21,8 @@ use unhush_core::{community::List, share};
 pub struct Community {
     /// Kullanicilarinkiler mi gosteriliyor
     theirs: bool,
+    /// Yalniz gelistiricinin bu liste icin onerdikleri
+    advice: Option<ListMode>,
     search: String,
     picked: HashSet<String>,
     /// Arka planda inen resimler; sonra `drawn`a gecer
@@ -85,8 +87,11 @@ pub fn show(app: &mut App, ui: &mut Ui, l: Lang) {
     let words = c.search.trim().to_lowercase();
     // Arama iki tarafa da bakar
     let all = [app.model.shelf(false), app.model.shelf(true)];
-    let shown: Vec<&List> =
-        if words.is_empty() { all[usize::from(c.theirs)].iter().collect() } else { all.iter().flatten().filter(|x| found(x, &words)).collect() };
+    let shown: Vec<&List> = if words.is_empty() {
+        all[usize::from(c.theirs)].iter().filter(|x| c.theirs || c.advice.is_none_or(|m| x.mode == m)).collect()
+    } else {
+        all.iter().flatten().filter(|x| found(x, &words)).collect()
+    };
     // Testlerde ag yok
     c.load(ui.ctx(), if app.persist { &all } else { &[] });
     card(ui, |ui| {
@@ -99,6 +104,32 @@ pub fn show(app: &mut App, ui: &mut Ui, l: Lang) {
                 l.t("Unhush geliştiricisinin hazırladıkları.", "Made by the developer of Unhush.")
             },
         );
+        if !c.theirs && words.is_empty() {
+            ui.label(RichText::new(l.t("Geliştiricinin önerisi", "The developer suggests")).size(14.0));
+            let options = [
+                (None, l.t("Hepsi", "All")),
+                (Some(ListMode::Only), l.t("Whitelist için", "For the whitelist")),
+                (Some(ListMode::Except), l.t("Blacklist için", "For the blacklist")),
+            ];
+            segmented(ui, "advice", &mut c.advice, &options);
+            match c.advice {
+                Some(ListMode::Only) => muted(
+                    ui,
+                    l.t(
+                        "Engellenebilen siteler. Whitelist'e eklersen Unhush engellerini aşar.",
+                        "Sites that get blocked. On your whitelist, Unhush unblocks them.",
+                    ),
+                ),
+                Some(ListMode::Except) => muted(
+                    ui,
+                    l.t(
+                        "Zaten açılan siteler. Blacklist'e eklersen Unhush onlara dokunmaz, bozulmazlar.",
+                        "Sites that already open. On your blacklist, Unhush leaves them alone so they don't break.",
+                    ),
+                ),
+                None => {}
+            }
+        }
         let width = ui.available_width();
         text_field(ui, &mut c.search, l.t("Uygulama, liste ya da site ara", "Search apps, lists or sites"), width);
     });

@@ -2,7 +2,7 @@
 // Everything that comes from the server or the address bar is untrusted: it only ever becomes text.
 const T = {
   tr: {
-    hero: "Engeli aş:", lead: "Uygulamalarını seç, tek dokunuşla Unhush'a ekle.", ours: "Resmî", theirs: "Topluluk", picked: "Seçilenler", oursText: "Unhush geliştiricisinin hazırladıkları.", theirsText: "Kullanıcıların gönderdiği, geliştiricinin onayladığı listeler.", inviteTitle: "Senin listen de burada olsun", inviteText: "Logonu koy, sitelerini yaz, gönder. Onaylanınca herkes tek dokunuşla ekler.", emptyTheirs: "Burası henüz boş. İlk listeyi sen gönder!", photo: "Logon", photoHow: "İsteğe bağlı. Kare olarak kırpılır.", by: "Adın ya da takma adın", email: "E-posta", emailWhy: "E-postanı yalnız geliştirici görür, sitede çıkmaz. Listen reddedilirse silinir.", made: (x) => `yapan: ${x}`, badPhoto: "Bu resim açılamadı.", search: "Uygulama, liste ya da site ara", submit: "Liste gönder", report: "Sorun bildir",
+    hero: "Engeli aş:", lead: "Uygulamalarını seç, tek dokunuşla Unhush'a ekle.", ours: "Resmî", theirs: "Topluluk", picked: "Seçilenler", oursText: "Unhush geliştiricisinin hazırladıkları.", advice: "Geliştiricinin önerisi", forOnly: "Whitelist için", forExcept: "Blacklist için", whyOnly: "Engellenebilen siteler. Whitelist'e eklersen Unhush engellerini aşar.", whyExcept: "Zaten açılan siteler. Blacklist'e eklersen Unhush onlara dokunmaz, bozulmazlar.", theirsText: "Kullanıcıların gönderdiği, geliştiricinin onayladığı listeler.", inviteTitle: "Senin listen de burada olsun", inviteText: "Logonu koy, sitelerini yaz, gönder. Onaylanınca herkes tek dokunuşla ekler.", emptyTheirs: "Burası henüz boş. İlk listeyi sen gönder!", photo: "Logon", photoHow: "İsteğe bağlı. Kare olarak kırpılır.", by: "Adın ya da takma adın", email: "E-posta", emailWhy: "E-postanı yalnız geliştirici görür, sitede çıkmaz. Listen reddedilirse silinir.", made: (x) => `yapan: ${x}`, badPhoto: "Bu resim açılamadı.", search: "Uygulama, liste ya da site ara", submit: "Liste gönder", report: "Sorun bildir",
     footer: "Listeler yalnız site adı taşır; gönderilenler yayınlanmadan önce incelenir. IP adresin kaydedilmez. Logolar sahiplerinindir.", get: "Unhush'u indir",
     langName: "Switch to English", theme: "Açık ya da koyu görünüm", country: "Ülke", noCountry: "Ülke yok",
     copy: "Bağlantıyı kopyala", copied: "Kopyalandı", close: "Kapat",
@@ -17,7 +17,7 @@ const T = {
     n: (n) => `${n} site`, stats: (a, p, s) => `${a} uygulama, ${p} liste, ${s} site`,
   },
   en: {
-    hero: "Unblock", lead: "Pick your apps and add them to Unhush with one tap.", ours: "Official", theirs: "Community", picked: "Selected", oursText: "Made by the developer of Unhush.", theirsText: "Sent by users, approved by the developer.", inviteTitle: "Put your own list here", inviteText: "Add your logo, write your sites, send. Once approved, anyone can add it with one tap.", emptyTheirs: "Nothing here yet. Send the first list!", photo: "Your logo", photoHow: "Optional. It is cropped to a square.", by: "Your name or nickname", email: "E-mail", emailWhy: "Only the developer sees your e-mail; it is not shown on the site. It is erased if your list is refused.", made: (x) => `by ${x}`, badPhoto: "That picture could not be opened.", search: "Search apps, lists or sites", submit: "Submit a list", report: "Report a problem",
+    hero: "Unblock", lead: "Pick your apps and add them to Unhush with one tap.", ours: "Official", theirs: "Community", picked: "Selected", oursText: "Made by the developer of Unhush.", advice: "The developer suggests", forOnly: "For the whitelist", forExcept: "For the blacklist", whyOnly: "Sites that get blocked. On your whitelist, Unhush unblocks them.", whyExcept: "Sites that already open. On your blacklist, Unhush leaves them alone so they don't break.", theirsText: "Sent by users, approved by the developer.", inviteTitle: "Put your own list here", inviteText: "Add your logo, write your sites, send. Once approved, anyone can add it with one tap.", emptyTheirs: "Nothing here yet. Send the first list!", photo: "Your logo", photoHow: "Optional. It is cropped to a square.", by: "Your name or nickname", email: "E-mail", emailWhy: "Only the developer sees your e-mail; it is not shown on the site. It is erased if your list is refused.", made: (x) => `by ${x}`, badPhoto: "That picture could not be opened.", search: "Search apps, lists or sites", submit: "Submit a list", report: "Report a problem",
     footer: "Lists hold site names only, and submissions are reviewed before they appear. Your IP address is not stored. Logos belong to their owners.", get: "Get Unhush",
     langName: "Türkçeye geç", theme: "Light or dark", country: "Country", noCountry: "No country",
     copy: "Copy link", copied: "Copied", close: "Close",
@@ -55,7 +55,7 @@ document.documentElement.classList.toggle("inapp", inApp);
 
 let lang = { tr: "tr", en: "en" }[params.get("lang")] ?? saved("lang") ?? (navigator.language.startsWith("tr") ? "tr" : "en");
 let theme = { dark: "dark", light: "light" }[params.get("theme")] ?? saved("theme") ?? (media("(prefers-color-scheme: light)") ? "light" : "dark");
-let tab = "ours", kind = "all", lists = null, failed = false, last = "";
+let tab = "ours", kind = "all", advice = "", lists = null, failed = false, last = "";
 const picked = new Set(); // ids
 const t = (key, ...a) => (typeof T[lang][key] === "function" ? T[lang][key](...a) : T[lang][key]);
 const country = (code) => {
@@ -239,8 +239,15 @@ function draw() {
     $("tab-" + x).querySelector("small").textContent = lists ? lists.filter((l) => !!l.community === (x === "theirs")).length : "";
   }
   $("kinds").hidden = tab === "theirs" || words.length > 0;
-  $("kinds").replaceChildren(...["all", "social", "play", "shop", "bank", "other", "pack"].map((k) => el("button", { className: "quiet", textContent: t(k), ariaPressed: String(kind === k), onclick: () => ((kind = k), draw()) })));
-  $("explain").textContent = words.length ? "" : t(tab === "ours" ? "oursText" : "theirsText");
+  // What the developer suggests for each list; pressing it again shows everything
+  const advised = (l) => mine(l) && (!advice || l.mode === advice);
+  $("advice").hidden = $("kinds").hidden;
+  $("advice").ariaLabel = t("advice");
+  $("advice").replaceChildren(el("span", { className: "muted", textContent: t("advice") }), ...["Only", "Except"].map((m) => el("button", { className: "quiet " + m, textContent: t("for" + m), ariaPressed: String(advice === m), onclick: () => ((advice = advice === m ? "" : m), draw()) })));
+  const kinds = ["all", "social", "play", "shop", "bank", "other", "pack"].filter((k) => k === "all" || !lists || lists.some((l) => advised(l) && kindOf(l) === k));
+  if (!kinds.includes(kind)) kind = "all";
+  $("kinds").replaceChildren(...kinds.map((k) => el("button", { className: "quiet", textContent: t(k), ariaPressed: String(kind === k), onclick: () => ((kind = k), draw()) })));
+  $("explain").textContent = words.length ? "" : t(tab === "theirs" ? "theirsText" : advice ? "why" + advice : "oursText");
   $("invite").hidden = tab === "ours" || words.length > 0;
   if (!lists) {
     if (failed) $("cards").replaceChildren(el("p", { className: "empty", textContent: t("failed") }));
@@ -250,7 +257,7 @@ function draw() {
   // Searching looks everywhere, not only in the open tab
   shown = lists.filter((l) => {
     const all = fold([l.name.tr, l.name.en, l.about?.tr, l.about?.en, l.by, ...l.sites].join(" "));
-    return words.length ? words.every((w) => all.includes(w)) : mine(l) && (tab === "theirs" || kind === "all" || kindOf(l) === kind);
+    return words.length ? words.every((w) => all.includes(w)) : tab === "theirs" ? mine(l) : advised(l) && (kind === "all" || kindOf(l) === kind);
   });
   // The most wanted first: blocked apps, the other apps, lists
   const rank = (l) => (l.app ? (l.mode === "Except" ? 1 : 0) : 2);
