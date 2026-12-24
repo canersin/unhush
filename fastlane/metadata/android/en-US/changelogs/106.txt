@@ -1,0 +1,2 @@
+- Unhush now has its own F-Droid repository.
+- The F-Droid version has its own app ID, so it installs next to the GitHub version. Use one of them.

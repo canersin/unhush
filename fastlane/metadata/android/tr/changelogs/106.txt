@@ -1,0 +1,2 @@
+- Unhush'ın artık kendi F-Droid deposu var.
+- F-Droid sürümünün uygulama kimliği ayrı, GitHub sürümünün yanına kurulur. Birini kullan.

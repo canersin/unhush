@@ -15,9 +15,9 @@ Repo: https://github.com/canersin/unhush.git
 Binaries: https://github.com/canersin/unhush/releases/download/v%v/unhush-fdroid.apk
 
 Builds:
-  - versionName: 0.1.5
-    versionCode: 105
-    commit: v0.1.5
+  - versionName: 0.1.6
+    versionCode: 106
+    commit: v0.1.6
     timeout: 10800
     subdir: android/app
     sudo:
@@ -42,5 +42,5 @@ AutoUpdateMode: Version
 UpdateCheckMode: Tags ^v[0-9.]+$
 UpdateCheckData: Cargo.toml|android-version-code = (\d+)|Cargo.toml|(?m)^version =
   "(.+)"
-CurrentVersion: 0.1.5
-CurrentVersionCode: 105
+CurrentVersion: 0.1.6
+CurrentVersionCode: 106

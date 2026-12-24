@@ -3,13 +3,13 @@ resolver = "2"
 members = ["core", "palette", "service", "cli", "desktop", "android/native"]
 
 [workspace.package]
-version = "0.1.5"
+version = "0.1.6"
 edition = "2021"
 license = "GPL-3.0-only"
 
 # F-Droid reads the Android version code from here: 0.1.4 -> 104, 1.2.3 -> 10203
 [workspace.metadata]
-android-version-code = 105
+android-version-code = 106
 
 [workspace.dependencies]
 serde = { version = "1", features = ["derive"] }

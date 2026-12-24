@@ -64,7 +64,7 @@ Everything is on the [releases page](https://github.com/canersin/unhush/releases
 |---|---|
 | Windows 10/11, 64-bit | `unhush-setup.exe` |
 | macOS 11+ | `unhush-macos.dmg` |
-| Android 8+ | `unhush-android.apk` |
+| Android 8+ | `unhush-android.apk`, or [our F-Droid repository](https://canersin.github.io/unhush/) |
 | Debian, Ubuntu, Mint, Pop!_OS | `unhush_<version>_amd64.deb` or `_arm64.deb` |
 | Fedora, openSUSE, Nobara | `unhush-<version>-1.x86_64.rpm` or `.aarch64.rpm` |
 | Arch and derivatives | AUR: `unhush-bin` or `unhush-git` |
@@ -102,7 +102,9 @@ Open the `.dmg` and drag Unhush to Applications. On first launch allow it in **S
 
 ### Android
 
-Install the `.apk`. It has two modes:
+Install the `.apk`, or add [our F-Droid repository](https://canersin.github.io/unhush/) to the F-Droid app and get updates there. The two are separate apps, so use only one of them.
+
+Unhush has two modes:
 
 - **Without root** it uses Android's local VPN slot. Nothing is sent to a VPN server; the "VPN" ends on your own phone.
 - **With root** it uses the same engine as Linux and leaves the VPN slot free. Unhush offers this only once root access is granted.

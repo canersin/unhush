@@ -64,7 +64,7 @@ Hepsi [sürümler sayfasında](https://github.com/canersin/unhush/releases/lates
 |---|---|
 | Windows 10/11, 64 bit | `unhush-setup.exe` |
 | macOS 11+ | `unhush-macos.dmg` |
-| Android 8+ | `unhush-android.apk` |
+| Android 8+ | `unhush-android.apk` ya da [F-Droid depomuz](https://canersin.github.io/unhush/) |
 | Debian, Ubuntu, Mint, Pop!_OS | `unhush_<sürüm>_amd64.deb` ya da `_arm64.deb` |
 | Fedora, openSUSE, Nobara | `unhush-<sürüm>-1.x86_64.rpm` ya da `.aarch64.rpm` |
 | Arch ve türevleri | AUR: `unhush-bin` ya da `unhush-git` |
@@ -102,7 +102,9 @@ Gerçek cihazlardan gelen sonuçlar çok işe yarar, bkz. [Sorun bildirme](#soru
 
 ### Android
 
-`.apk`'yı kur. İki modu var:
+`.apk`'yı kur ya da [F-Droid depomuzu](https://canersin.github.io/unhush/) F-Droid uygulamasına ekle, güncellemeler oradan gelsin. İkisi ayrı uygulama sayılır, yalnız birini kullan.
+
+Unhush'ın iki modu var:
 
 - **Root'suz** mod Android'in yerel VPN yerini kullanır. Hiçbir VPN sunucusuna bir şey gitmez; "VPN" kendi telefonunda biter.
 - **Root'lu** mod Linux'takiyle aynı motoru kullanır ve VPN yerini boş bırakır. Unhush bunu ancak root izni verilince sunar.

@@ -127,11 +127,12 @@ fn drop_apps(program: &str) {
 
 /// Android'in kurulu paketleri: "paket uid ..."
 const PACKAGES: &str = "/data/system/packages.list";
-const OURS: &str = "app.unhush";
+/// GitHub ve F-Droid surumleri
+const OURS: [&str; 2] = ["app.unhush", "io.github.canersin.unhush"];
 
 /// Secilen paketlerin numaralari. Telefonun ana kullanicisidir; is profilindeki kopyalar secime girmez.
 fn uids(list: &str, apps: &[String], only: bool) -> std::collections::BTreeSet<u32> {
-    let wanted = |p: &str| apps.iter().any(|a| a == p) || (only && p == OURS);
+    let wanted = |p: &str| apps.iter().any(|a| a == p) || (only && OURS.contains(&p));
     list.lines().filter_map(|l| l.split_once(' ')).filter(|(p, _)| wanted(p)).filter_map(|(_, rest)| rest.split(' ').next()?.parse().ok()).collect()
 }
 
@@ -172,9 +173,9 @@ pub fn secure_dns(port: Option<u16>, local: &[std::net::IpAddr]) {
 mod tests {
     #[test]
     fn package_numbers() {
-        let list = "com.discord 10234 0 /data/user/0/com.discord default:x\napp.unhush 10300 0 /x\ncom.discord.beta 10400 0 /y\nbozuk\n";
+        let list = "com.discord 10234 0 /data/user/0/com.discord default:x\napp.unhush 10300 0 /x\ncom.discord.beta 10400 0 /y\nio.github.canersin.unhush 10500 0 /z\nbozuk\n";
         let apps = ["com.discord".to_owned()];
         assert_eq!(super::uids(list, &apps, false).into_iter().collect::<Vec<_>>(), [10234]);
-        assert_eq!(super::uids(list, &apps, true).into_iter().collect::<Vec<_>>(), [10234, 10300]);
+        assert_eq!(super::uids(list, &apps, true).into_iter().collect::<Vec<_>>(), [10234, 10300, 10500]);
     }
 }

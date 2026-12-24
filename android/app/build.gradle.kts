@@ -31,11 +31,15 @@ android {
             keyPassword = System.getenv("UNHUSH_KEYSTORE_PASSWORD")
         }
     }
-    // github: yeni sürümü kendisi arar ve indirir. fdroid: güncellemeyi F-Droid yapar
+    // github: yeni sürümü kendisi arar ve indirir. fdroid: güncellemeyi F-Droid yapar; unhush.app alan adı
+    // bizim olmadığı için F-Droid'de kimlik depo adresinden gelir. İki kimlik de yayından sonra değişmez
     flavorDimensions += "store"
     productFlavors {
         create("github") { buildConfigField("boolean", "UPDATES", "true") }
-        create("fdroid") { buildConfigField("boolean", "UPDATES", "false") }
+        create("fdroid") {
+            applicationId = "io.github.canersin.unhush"
+            buildConfigField("boolean", "UPDATES", "false")
+        }
     }
     // Google'ın anahtarıyla şifrelenmiş bağımlılık listesi: F-Droid kabul etmez
     dependenciesInfo {
