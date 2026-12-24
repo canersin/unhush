@@ -40,7 +40,7 @@ object Unhush {
     fun start(context: Context) {
         app = context
         worker.post {
-            Native.init(app.filesDir.path, app.applicationInfo.nativeLibraryDir, Build.VERSION.SDK_INT >= 31)
+            Native.init(app.filesDir.path, app.applicationInfo.nativeLibraryDir, Build.VERSION.SDK_INT >= 31, BuildConfig.UPDATES)
             watchNetwork()
             readNow()
         }

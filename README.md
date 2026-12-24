@@ -352,7 +352,7 @@ sudo target/release/unhush-service run --allow-uid $(id -u)
 target/release/unhush-app
 ```
 
-Other targets: `packaging/router/build.sh` (OpenWrt, Entware, FreeBSD), `packaging/android/build-native.sh` followed by `./gradlew assembleRelease` in `android`.
+Other targets: `packaging/router/build.sh` (OpenWrt, Entware, FreeBSD), `packaging/android/build-native.sh` followed by `./gradlew assembleGithubRelease` in `android`.
 
 | Folder | |
 |---|---|

@@ -1,0 +1,15 @@
+Some providers block sites by reading the first bytes of a connection. Unhush changes how those bytes are sent, so the block no longer recognises them. Your traffic still goes straight to the site: there is no VPN server and no account.
+
+* One button. "Find what works for me" tries the methods on your network and keeps the one that works.
+* Only the sites you choose are touched. Everything else is left alone.
+* Choose which apps it applies to.
+* Encrypted DNS, so your provider cannot give a wrong address.
+* When you change networks, it finds and remembers a setup that works there.
+* "Why won't it open?" checks everything, names the problem and fixes it when it can.
+* Share a working setup with a friend as a short code.
+
+Without root, Unhush uses Android's local VPN slot. The "VPN" ends on your own phone, and no other VPN can run at the same time. With root it uses the zapret2 engine instead and leaves the VPN slot free.
+
+Unhush does not hide your IP address and does not encrypt your traffic. It cannot open sites that are blocked by their IP address.
+
+Data: to test your sites, the app connects to them. With encrypted DNS on, site names are asked from Cloudflare, or Google if that fails. When you search, it asks the project's own server which methods worked for others on your provider. You can also send your result there; nothing is sent until you press Send. Your IP address is not stored.

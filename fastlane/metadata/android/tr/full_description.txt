@@ -1,0 +1,15 @@
+Bazı sağlayıcılar siteleri, bağlantının ilk baytlarını okuyarak engeller. Unhush bu baytların gönderilme şeklini değiştirir, engel de onları tanıyamaz. Trafiğin yine doğrudan siteye gider: VPN sunucusu yok, hesap yok.
+
+* Tek düğme. "Bana uygun olanı bul" yöntemleri ağında dener ve çalışanı kullanır.
+* Yalnız seçtiğin sitelere dokunur, gerisine karışmaz.
+* Hangi uygulamalara uygulanacağını seçebilirsin.
+* Şifreli DNS: sağlayıcın yanlış adres veremez.
+* Ağ değişince orada çalışan ayarı bulur ve hatırlar.
+* "Neden açılmıyor?" her şeyi denetler, sorunu söyler ve mümkünse düzeltir.
+* Çalışan ayarını arkadaşına kısa bir kodla verebilirsin.
+
+Root olmadan Android'in yerel VPN yerini kullanır. "VPN" kendi telefonunda biter; aynı anda başka VPN çalışamaz. Root varsa zapret2 motorunu kullanır ve VPN yerini boş bırakır.
+
+Unhush IP adresini gizlemez, trafiğini şifrelemez. IP adresinden engellenen siteleri açamaz.
+
+Veri: Uygulama sitelerini denemek için onlara bağlanır. Şifreli DNS açıkken site adları Cloudflare'e, olmazsa Google'a sorulur. Arama sırasında, sağlayıcında başkalarında hangi yöntemlerin çalıştığı projenin kendi sunucusuna sorulur. Sonucunu oraya sen de gönderebilirsin; Gönder'e basmadan sonuç gitmez. IP adresin kaydedilmez.

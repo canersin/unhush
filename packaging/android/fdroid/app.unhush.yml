@@ -1,0 +1,45 @@
+Categories:
+  - Connectivity
+  - Internet
+  - VPN & Proxy
+License: GPL-3.0-only
+AuthorName: canersin
+SourceCode: https://github.com/canersin/unhush
+IssueTracker: https://github.com/canersin/unhush/issues
+Changelog: https://github.com/canersin/unhush/releases
+
+AutoName: Unhush
+
+RepoType: git
+Repo: https://github.com/canersin/unhush.git
+Binaries: https://github.com/canersin/unhush/releases/download/v%v/unhush-fdroid.apk
+
+Builds:
+  - versionName: 0.1.5
+    versionCode: 105
+    commit: v0.1.5
+    timeout: 10800
+    subdir: android/app
+    sudo:
+      - apt-get update
+      - apt-get install -y bzip2 curl gcc git libc6-dev make patch
+    gradle:
+      - fdroid
+    prebuild:
+      - RUST=$(sed -n 's/^export RUSTUP_TOOLCHAIN=//p' ../../packaging/android/build-native.sh)
+      - curl -fsSL https://sh.rustup.rs | sh -s -- -y --profile minimal --default-toolchain
+        $RUST -t aarch64-linux-android -t x86_64-linux-android
+      - . "$HOME/.cargo/env"
+      - cargo install --locked cargo-ndk@4.1.2
+    build:
+      - . "$HOME/.cargo/env"
+      - ANDROID_NDK_HOME="$$NDK$$" sh ../../packaging/android/build-native.sh
+    ndk: 30.0.16248370
+
+AllowedAPKSigningKeys: bb2a711bb3da558421378c1ae2647de26b4ef716e40dfcbf9601cae618957146
+
+AutoUpdateMode: Version
+UpdateCheckMode: Tags ^v[0-9.]+$
+UpdateCheckData: Cargo.toml|android-version-code = (\d+)|Cargo.toml|(?m)^version = "(.+)"
+CurrentVersion: 0.1.5
+CurrentVersionCode: 105

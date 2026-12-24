@@ -352,7 +352,7 @@ sudo target/release/unhush-service run --allow-uid $(id -u)
 target/release/unhush-app
 ```
 
-Öteki hedefler: `packaging/router/build.sh` (OpenWrt, Entware, FreeBSD); Android için `packaging/android/build-native.sh`, sonra `android` içinde `./gradlew assembleRelease`.
+Öteki hedefler: `packaging/router/build.sh` (OpenWrt, Entware, FreeBSD); Android için `packaging/android/build-native.sh`, sonra `android` içinde `./gradlew assembleGithubRelease`.
 
 | Klasör | |
 |---|---|

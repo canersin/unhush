@@ -92,9 +92,9 @@ extern "system" fn JNI_OnLoad(_: *mut jni::sys::JavaVM, _: *mut std::ffi::c_void
     jni::sys::JNI_VERSION_1_6
 }
 
-/// `dir`: ayarlarin yeri, `files`: motorlarin yeri, `dynamic`: telefonda Material You var
+/// `dir`: ayarlarin yeri, `files`: motorlarin yeri, `dynamic`: telefonda Material You var, `updates`: yeni surum aranir
 #[no_mangle]
-extern "system" fn Java_app_unhush_Native_init(mut env: JNIEnv, class: JClass, dir: JString, files: JString, dynamic: jboolean) {
+extern "system" fn Java_app_unhush_Native_init(mut env: JNIEnv, class: JClass, dir: JString, files: JString, dynamic: jboolean, updates: jboolean) {
     let (dir, files) = (PathBuf::from(text(&mut env, &dir)), PathBuf::from(text(&mut env, &files)));
     let (Ok(vm), Ok(class)) = (env.get_java_vm(), env.new_global_ref(class)) else { return };
     if JAVA.set((vm, class)).is_err() {
@@ -115,11 +115,13 @@ extern "system" fn Java_app_unhush_Native_init(mut env: JNIEnv, class: JClass, d
     let host = Host { dir: dir.join("service"), active: Box::new(active) };
     let _ = ENV.set(Env { embedded: Embedded::start(host, files.clone()), files });
     *app() = build(settings);
-    update::clean();
-    update::watch(|v| {
-        let _ = UPDATE.set(v);
-        changed();
-    });
+    if updates != 0 {
+        update::clean();
+        update::watch(|v| {
+            let _ = UPDATE.set(v);
+            changed();
+        });
+    }
 }
 
 /// Durum (JSON). Bekleyen olaylari da isler.

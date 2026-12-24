@@ -115,19 +115,23 @@ jobs:
           PATH=$ANDROID_HOME/cmdline-tools/latest/bin:$PATH
           (yes || true) | sdkmanager --licenses >/dev/null
           sdkmanager "ndk;$NDK" "platforms;android-37.0" "build-tools;36.0.0" >/dev/null
-      - run: rustup toolchain install stable --profile minimal -t aarch64-linux-android -t x86_64-linux-android && cargo install --locked cargo-ndk
+      - run: |
+          v=$(sed -n 's/^export RUSTUP_TOOLCHAIN=//p' packaging/android/build-native.sh)
+          rustup toolchain install $v --profile minimal -t aarch64-linux-android -t x86_64-linux-android && cargo +$v install --locked cargo-ndk@4.1.2
       - run: ANDROID_NDK_HOME=$ANDROID_HOME/ndk/$NDK sh packaging/android/build-native.sh
       - name: APK
         env:
           UNHUSH_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
           UNHUSH_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
         run: |
-          name=unhush-android-unsigned.apk
+          s=-unsigned
           if [ -n "$KEYSTORE" ]; then
-            echo "$KEYSTORE" | base64 -d > "$RUNNER_TEMP/release.jks"; export UNHUSH_KEYSTORE=$RUNNER_TEMP/release.jks; name=unhush-android.apk
+            echo "$KEYSTORE" | base64 -d > "$RUNNER_TEMP/release.jks"; export UNHUSH_KEYSTORE=$RUNNER_TEMP/release.jks; s=
           fi
-          (cd android && ./gradlew --console=plain :app:assembleRelease)
-          mkdir dist && cp android/app/build/outputs/apk/release/*.apk "dist/$name"
+          (cd android && ./gradlew --console=plain :app:assembleGithubRelease :app:assembleFdroidRelease)
+          mkdir dist && cp android/app/build/outputs/apk/github/release/*.apk "dist/unhush-android$s.apk"
+          # F-Droid builds this one itself and compares
+          cp android/app/build/outputs/apk/fdroid/release/*.apk "dist/unhush-fdroid$s.apk"
       - uses: actions/upload-artifact@v4
         with: { name: android, path: dist/*.apk, if-no-files-found: error }
 

@@ -1,6 +1,6 @@
 #!/bin/sh
 # Motorun resmi surumunu indirir, SHA-256 ile dogrular ve uygulamanin bekledigi "engine" klasorunu kurar.
-#   fetch-engine.sh linux-x86_64|linux-arm64|linux-arm|freebsd-x86_64|android-arm64|android-x86_64|windows-x86_64|macos CIKTI_KLASORU
+#   fetch-engine.sh linux-x86_64|linux-arm64|linux-arm|freebsd-x86_64|windows-x86_64|macos CIKTI_KLASORU
 # Surum degistirirken ozetler de degismeli; sonra "unhush-service check" calistirin.
 set -eu
 TARGET=$1; OUT=$2; HERE=$(cd "$(dirname "$0")" && pwd)
@@ -22,7 +22,7 @@ mkdir -p "$OUT/lua"
 case $TARGET in
     macos) cp "$SRC/binaries/mac64/tpws" "$OUT/" ;;
     windows-x86_64) cp "$SRC/binaries/$TARGET/winws2.exe" "$SRC/binaries/$TARGET/cygwin1.dll" "$SRC/binaries/$TARGET/WinDivert.dll" "$SRC/binaries/$TARGET/WinDivert64.sys" "$OUT/" ;;
-    linux-*|android-*) cp "$SRC/binaries/$TARGET/nfqws2" "$OUT/" ;;
+    linux-*) cp "$SRC/binaries/$TARGET/nfqws2" "$OUT/" ;;
     freebsd-*) cp "$SRC/binaries/$TARGET/dvtws2" "$OUT/" ;;
     *) echo "unknown target: $TARGET" >&2; exit 1 ;;
 esac

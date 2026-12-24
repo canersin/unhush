@@ -6,7 +6,7 @@ object Native {
         System.loadLibrary("unhush_android")
     }
 
-    @JvmStatic external fun init(dir: String, files: String, dynamic: Boolean)
+    @JvmStatic external fun init(dir: String, files: String, dynamic: Boolean, updates: Boolean)
     @JvmStatic external fun state(): String
     @JvmStatic external fun act(request: String)
     @JvmStatic external fun mode(root: Boolean): Boolean
