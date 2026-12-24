@@ -389,7 +389,8 @@ impl Cli {
     }
 
     fn lists(&self) -> Result<Vec<List>, String> {
-        share::lists().ok_or(self.l.t("Listelere ulaşılamadı. Biraz sonra yeniden dene.", "The lists could not be loaded. Try again later.").into())
+        let served = share::lists().ok_or(self.l.t("Listelere ulaşılamadı. Biraz sonra yeniden dene.", "The lists could not be loaded. Try again later."))?;
+        Ok(served.fitting(&self.s.country).cloned().collect())
     }
 
     /// Kullanicinin listesine katar; ne eklendigini soyler.

@@ -71,6 +71,93 @@ pub struct Show {
     /// "#RRGGBB"
     #[serde(default)]
     pub color: String,
+    /// Yalniz bu ulkede ise yarar ("TR"); bossa her yerde
+    #[serde(default)]
+    pub country: String,
+}
+
+/// Sunucudan gelenler
+#[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize)]
+pub struct Served {
+    /// Sunucunun gordugu ulke; bos: bilinmiyor
+    pub country: String,
+    pub lists: Vec<List>,
+}
+
+impl Served {
+    /// Gosterilen ulke: kullanicinin sectigi (`None`: secmedi, bos: hepsi), yoksa bulundugu. `None`: hepsi.
+    pub fn place<'a>(&'a self, choice: &'a Option<String>) -> Option<&'a str> {
+        match choice.as_deref() {
+            Some("") => None,
+            // Sectigi ulkenin listesi kalmadiysa bulundugu yere doner
+            Some(c) if self.lists.iter().any(|x| x.show.country == c) => Some(c),
+            _ => Some(&self.country),
+        }
+    }
+
+    pub fn fitting<'a>(&'a self, choice: &'a Option<String>) -> impl Iterator<Item = &'a List> {
+        let place = self.place(choice);
+        self.lists.iter().filter(move |x| x.show.country.is_empty() || place.is_none_or(|p| x.show.country == p))
+    }
+
+    /// Secilebilecekler, adlariyla: bulundugu yer, listesi olan ulkeler, hepsi. Ulkeye ozel liste yoksa bos.
+    pub fn places(&self, l: Lang) -> Vec<(String, String)> {
+        let mut codes: Vec<&str> = self.lists.iter().map(|x| x.show.country.as_str()).filter(|c| !c.is_empty()).collect();
+        if codes.is_empty() {
+            return vec![];
+        }
+        codes.push(&self.country);
+        codes.sort_unstable();
+        codes.dedup();
+        let mut out: Vec<(String, String)> = codes.into_iter().filter(|c| !c.is_empty()).map(|c| (c.to_owned(), country_name(c, l))).collect();
+        out.sort_by(|a, b| a.1.cmp(&b.1));
+        out.push((String::new(), l.t("Tüm ülkeler", "All countries").into()));
+        out
+    }
+
+    /// Siradaki secenek; tek tusla degistirilen yerler icin
+    pub fn next_place(&self, choice: &Option<String>) -> Option<String> {
+        let all = self.places(Lang::En);
+        let now = self.place(choice).unwrap_or_default();
+        let at = all.iter().position(|x| x.0 == now && (!now.is_empty() || self.place(choice).is_none()));
+        all.get(at.map_or(0, |i| (i + 1) % all.len())).map(|x| x.0.clone())
+    }
+
+    pub fn place_name(&self, choice: &Option<String>, l: Lang) -> String {
+        match self.place(choice) {
+            None => l.t("Tüm ülkeler", "All countries").into(),
+            Some("") => l.t("Dünya geneli", "Worldwide").into(),
+            Some(c) => country_name(c, l),
+        }
+    }
+}
+
+/// Bilinmeyen ulkenin kodu gorunur
+fn country_name(code: &str, l: Lang) -> String {
+    // Sitede secilebilenlerle ayni (server/share/public/app.js)
+    const NAMES: [(&str, &str, &str); 20] = [
+        ("TR", "Türkiye", "Turkey"),
+        ("RU", "Rusya", "Russia"),
+        ("AZ", "Azerbaycan", "Azerbaijan"),
+        ("BY", "Belarus", "Belarus"),
+        ("CN", "Çin", "China"),
+        ("DE", "Almanya", "Germany"),
+        ("EG", "Mısır", "Egypt"),
+        ("ES", "İspanya", "Spain"),
+        ("GB", "Birleşik Krallık", "United Kingdom"),
+        ("ID", "Endonezya", "Indonesia"),
+        ("IN", "Hindistan", "India"),
+        ("IR", "İran", "Iran"),
+        ("IT", "İtalya", "Italy"),
+        ("KZ", "Kazakistan", "Kazakhstan"),
+        ("PK", "Pakistan", "Pakistan"),
+        ("SA", "Suudi Arabistan", "Saudi Arabia"),
+        ("UA", "Ukrayna", "Ukraine"),
+        ("US", "ABD", "United States"),
+        ("UZ", "Özbekistan", "Uzbekistan"),
+        ("VN", "Vietnam", "Vietnam"),
+    ];
+    NAMES.iter().find(|x| x.0 == code).map_or(code, |x| l.t(x.1, x.2)).to_owned()
 }
 
 /// Liste ne yapar; her yerde ayni sozlerle
@@ -251,9 +338,16 @@ fn clean<'a>(sites: impl Iterator<Item = &'a str>) -> Vec<String> {
 }
 
 /// Sunucudan gelene guvenilmez: bozuk site ve bos liste atilir. None: yanit anlasilmadi.
-pub fn parse(body: &[u8]) -> Option<Vec<List>> {
-    let mut lists: Vec<List> = serde_json::from_slice(body).ok()?;
+pub fn parse(body: &[u8]) -> Option<Served> {
+    let Served { mut country, mut lists } = serde_json::from_slice(body).ok()?;
+    let clean_code = |c: &mut String| {
+        if c.len() != 2 || !c.bytes().all(|b| b.is_ascii_uppercase()) {
+            c.clear();
+        }
+    };
+    clean_code(&mut country);
     for l in &mut lists {
+        clean_code(&mut l.show.country);
         l.name.clean();
         l.about.clean();
         l.show.by = line(&l.show.by);
@@ -263,7 +357,14 @@ pub fn parse(body: &[u8]) -> Option<Vec<List>> {
     let mut seen = std::collections::HashSet::new();
     lists.retain(|l| seen.insert(l.id.clone()));
     lists.truncate(MAX_LISTS);
-    Some(lists)
+    Some(Served { country, lists })
+}
+
+/// Yalniz testler icin: Turkiye'den bakana sunucunun verecegi
+#[doc(hidden)]
+pub fn sample() -> Option<Served> {
+    let lists = include_str!("../../server/share/lists.json");
+    parse(format!(r#"{{"country":"TR","lists":{lists}}}"#).as_bytes())
 }
 
 /// Uygulamayi acan baglantilarin basi; web sayfasindaki dugme bunu kullanir
@@ -349,12 +450,35 @@ mod tests {
 
     #[test]
     fn the_published_lists_are_good() {
-        let raw = include_bytes!("../../server/share/lists.json");
-        let all: Vec<List> = serde_json::from_slice(raw).unwrap();
-        assert_eq!(parse(raw).unwrap(), all, "yayindaki listede temizlenecek bir sey olmamali");
+        let all: Vec<List> = serde_json::from_slice(include_bytes!("../../server/share/lists.json")).unwrap();
+        assert_eq!(sample().unwrap().lists, all, "yayindaki listede temizlenecek bir sey olmamali");
         for p in crate::presets::PRESETS {
             assert!(all.iter().any(|l| l.app && l.id == p.id() && l.sites == p.sites), "{} sitede de ayni olmali", p.name);
         }
+    }
+
+    #[test]
+    fn lists_of_a_country_are_shown_only_there() {
+        let mut served = sample().unwrap();
+        let seen = |s: &Served, choice: Option<&str>| {
+            let mut all: Vec<String> = s.fitting(&choice.map(Into::into)).map(|x| x.show.country.clone()).collect();
+            all.sort();
+            all.dedup();
+            all.join(",")
+        };
+        assert_eq!(seen(&served, None), ",TR", "secmeyene bulundugu ulke");
+        assert_eq!(seen(&served, Some("RU")), ",RU");
+        assert_eq!(seen(&served, Some("")), ",RU,TR");
+        assert_eq!(seen(&served, Some("DE")), ",TR", "listesi olmayan secim");
+        assert_eq!(served.places(Lang::Tr).iter().map(|x| x.1.as_str()).collect::<Vec<_>>(), ["Rusya", "Türkiye", "Tüm ülkeler"]);
+        let steps: Vec<_> = std::iter::successors(Some(None), |c| Some(served.next_place(c))).take(4).map(|c| served.place_name(&c, Lang::En)).collect();
+        assert_eq!(steps, ["Turkey", "All countries", "Russia", "Turkey"]);
+        served.country = "US".into();
+        assert_eq!(seen(&served, None), "");
+        assert_eq!(served.place_name(&None, Lang::Tr), "ABD");
+        served.country.clear();
+        assert_eq!((seen(&served, None).as_str(), served.place_name(&None, Lang::Tr).as_str()), ("", "Dünya geneli"));
+        assert!(served.next_place(&None).is_some_and(|c| c == "RU"));
     }
 
     fn given(id: &str, sites: &[&str]) -> List {
@@ -461,7 +585,9 @@ mod tests {
         assert_eq!(at("only,a.com,--exec=x,a.com,B.com,1.2.3.4,../x")[0].sites, ["a.com"]);
         assert!(at("only").is_empty() && at("only,<b>").is_empty() && at("method,a.com").is_empty() && from_link("https://a.com/l#only,a.com").is_empty());
         assert!(parse(b"<html>").is_none());
-        let got = parse(r#"[{"id":"x","name":{"tr":"A\nB","en":"C"},"mode":"Only","sites":["a.com","x\ny.com"]},{"id":"y","name":{"tr":"bos","en":""},"mode":"Only","sites":["-"]},{"id":"x","name":{"tr":"ikinci","en":""},"mode":"Only","sites":["b.com"]}]"#.as_bytes()).unwrap();
+        let got = parse(r#"{"country":"<b>","lists":[{"id":"x","country":"tr\n","name":{"tr":"A\nB","en":"C"},"mode":"Only","sites":["a.com","x\ny.com"]},{"id":"y","name":{"tr":"bos","en":""},"mode":"Only","sites":["-"]},{"id":"x","name":{"tr":"ikinci","en":""},"mode":"Only","sites":["b.com"]}]}"#.as_bytes()).unwrap();
+        assert!(got.country.is_empty() && got.lists[0].show.country.is_empty());
+        let got = got.lists;
         assert_eq!((got.len(), got[0].name.get(Lang::Tr), got[0].sites.as_slice()), (1, "AB", &["a.com".to_owned()][..]));
         let many: Vec<String> = (0..5000).map(|i| format!("s{i}.com")).collect();
         assert_eq!(from_link(&link(ListMode::Only, "", &many))[0].sites.len(), MAX_SITES);

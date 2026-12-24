@@ -31,6 +31,8 @@ pub struct Settings {
     pub except: Vec<String>,
     /// Acik topluluk listeleri ve uygulama gruplari: siteleri yukaridakilere katilmistir
     pub lists: Vec<Taken>,
+    /// Hangi ulkenin listeleri gorunsun; `None`: bulundugu, bos: hepsi
+    pub country: Option<String>,
     pub app_mode: AppMode,
     pub apps: Vec<String>,
     pub strategy: String,
@@ -61,6 +63,7 @@ impl Default for Settings {
             sites,
             except: vec![],
             lists: vec![],
+            country: None,
             app_mode: AppMode::All,
             apps: vec![],
             strategy: quick()[0].id.into(),

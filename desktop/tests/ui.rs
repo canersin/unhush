@@ -18,7 +18,7 @@ use unhush_app::{
 };
 use unhush_core::{
     backend::{Tried, World},
-    community::{self, List},
+    community,
     diagnose::{Finding, Kind},
     net::{Failure, Site},
     presets::Target,
@@ -77,8 +77,8 @@ impl World for Fake {
     fn send_problem(&self, report: &str) -> bool {
         report.contains("example.com")
     }
-    fn lists(&self) -> Option<Vec<List>> {
-        community::parse(include_bytes!("../../server/share/lists.json"))
+    fn lists(&self) -> Option<community::Served> {
+        community::sample()
     }
     fn online(&self) -> bool {
         true
@@ -475,6 +475,17 @@ fn community_lists_are_added_to_the_own_list() {
     h.state_mut().settings.sites = vec!["mine.com".into(), "discord.com".into()];
     h.state_mut().page = Page::Sites;
     until(&mut h, |a| matches!(a.model.lists, Lists::Ready(_)) && !a.model.busy());
+    h.run();
+    assert!(h.query_by_label("Blocked in Russia").is_none(), "baska ulkenin listesi");
+    h.state_mut().page = Page::Community;
+    h.run();
+    h.get_by_role_and_label(egui::accesskit::Role::ComboBox, "Country").click();
+    h.run();
+    shot(&mut h, "community-country");
+    h.get_by_label("All countries").click();
+    h.run();
+    assert_eq!(h.state().settings.country.as_deref(), Some(""));
+    h.state_mut().page = Page::Sites;
     h.run();
     h.get_by_label("Add (11)").click();
     h.run();

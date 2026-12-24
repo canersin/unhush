@@ -1,7 +1,7 @@
 //! Servisle konusan ve siteleri deneyen kisim. Arayuzde ayri is parcaciginda calisir; aramayi servis de kullanir.
 use crate::{
     client,
-    community::List,
+    community::Served,
     config::{EngineConfig, ListMode},
     diagnose::{self, Finding},
     net::{self, Failure, Site, Via},
@@ -63,7 +63,7 @@ pub trait World: Send + Sync + 'static {
     fn send_problem(&self, report: &str) -> bool {
         crate::share::send_problem(report)
     }
-    fn lists(&self) -> Option<Vec<List>> {
+    fn lists(&self) -> Option<Served> {
         crate::share::lists()
     }
     /// Bu saglayicida baskalarinda ise yarayanlar, en iyisi basta
@@ -155,7 +155,7 @@ pub enum Event {
     Shared(bool),
     ProblemSent(bool),
     /// None: ulasilamadi
-    Lists(Option<Vec<List>>),
+    Lists(Option<Served>),
     /// Aramanin sirasi
     Order(Vec<&'static str>),
     Explained(Cause),

@@ -63,7 +63,7 @@ kbd { position: absolute; right: 18px; top: 17px; border: 1px solid var(--line);
 .chips [aria-pressed="true"] { background: var(--ink); color: var(--bg) }
 #advice button::before { content: ""; width: 9px; height: 9px; border-radius: 9px; background: var(--dot2, var(--dot)); margin-right: 8px; display: inline-block }
 .line { display: flex; align-items: center; gap: 12px; min-height: 44px; margin-top: 14px }
-#all { flex: none }
+#all, #place { flex: none } #place { max-width: 190px; text-overflow: ellipsis; cursor: pointer }
 #explain { margin: 0; flex: 1 }
 #invite { display: flex; flex-wrap: wrap; gap: 14px 24px; align-items: center; justify-content: space-between; margin-top: 18px; padding: 22px; border-radius: 26px; border: 1px solid var(--line); background: linear-gradient(110deg, color-mix(in srgb, #5865f2 26%, var(--card)), color-mix(in srgb, #ff3d77 20%, var(--card))) }
 #invite h2 { margin: 0; font-size: 21px } #invite p { margin: 4px 0 0; max-width: 60ch }
@@ -94,7 +94,6 @@ kbd { position: absolute; right: 18px; top: 17px; border: 1px solid var(--line);
 .pop .badge { animation: pop .45s var(--spring) }
 @keyframes pop { 40% { transform: scale(.78) rotate(-9deg) } }
 .good { color: var(--good) } .bad { color: var(--bad) }
-button#abroad { display: block; margin: -16px auto 40px; padding: 10px }
 .empty { grid-column: 1/-1; text-align: center; padding: 48px 0; color: var(--soft) }
 .ghost { height: 84px; border-radius: 22px; background: linear-gradient(100deg, var(--card) 40%, var(--raise) 50%, var(--card) 60%) 0/300% 100%; animation: shine 1.3s linear infinite }
 @keyframes shine { from { background-position: 100% 0 } to { background-position: 0 0 } }
@@ -138,6 +137,7 @@ footer p { margin: 0; max-width: 66ch } footer a { color: var(--ink) } footer na
 ::view-transition-old(root), ::view-transition-new(root) { animation: none; mix-blend-mode: normal }
 
 @media (max-width: 700px) {
+  .line { flex-wrap: wrap } #explain { flex-basis: 100% } #explain:empty { display: none } #place { flex: 1; max-width: none }
   kbd, header .wide { display: none }
   #float .badge { width: 40px; height: 40px; border-radius: 12px; font-size: 17px }
   #float .badge:nth-child(n + 9), #float .badge:nth-child(5), #float .badge:nth-child(6) { display: none }

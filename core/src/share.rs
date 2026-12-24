@@ -1,7 +1,7 @@
 //! Arama sonucunu isteyen kullanicidan toplamak ve toplananlardan yararlanmak. Sonuc yalniz "Gonder"e basinca gider;
 //! giden metin ekranda gosterilenin aynisidir. Alan taraf: server/share. Ulkeyi ve saglayiciyi o ekler, IP adresini saklamaz.
 use crate::{
-    community::{self, List},
+    community::{self, Served},
     dns, net, strategy,
 };
 use std::net::IpAddr;
@@ -23,8 +23,8 @@ pub fn send_problem(report: &str) -> bool {
 }
 
 /// Topluluk listeleri; None: ulasilamadi
-pub fn lists() -> Option<Vec<List>> {
-    servers().find_map(|ip| net::get(ip, HOST, "/lists")).and_then(|b| community::parse(&b))
+pub fn lists() -> Option<Served> {
+    servers().find_map(|ip| net::get(ip, HOST, "/lists?all")).and_then(|b| community::parse(&b))
 }
 
 /// Listenin resmi (PNG). Yolu sunucu soyler: yalniz kendi resim yollarimiz istenir.

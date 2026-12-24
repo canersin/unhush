@@ -70,6 +70,8 @@ enum Field {
 #[derive(Clone, PartialEq, Eq, Debug)]
 enum Act {
     None,
+    /// Listeleri gosterilen ulke
+    Country,
     Power,
     Find {
         deep: bool,
@@ -592,6 +594,7 @@ impl Tui {
                 | Act::AskShare
                 | Act::Update
                 | Act::Lists
+                | Act::Country
                 | Act::Theme(_)
                 | Act::Service(_)
                 | Act::Edit(_)
@@ -627,6 +630,11 @@ impl Tui {
                 }
             }
             Act::Lists => self.model.load_lists(true),
+            Act::Country => {
+                if let Some(served) = self.model.ready_lists() {
+                    self.s.country = served.next_place(&self.s.country);
+                }
+            }
             Act::List(i) => {
                 if let Some(list) = self.model.packs(&self.s).get(i) {
                     if self.s.has_list(list) && list.missing(&self.s).is_empty() {
@@ -807,7 +815,12 @@ impl Tui {
             Lists::Unasked => rows.push(row(title, "", Act::Lists).note(l.t("Enter hazır listeleri getirir.", "Enter loads the ready-made lists."))),
             Lists::Loading => rows.push(row(l.t("Listeler yükleniyor…", "Loading the lists…"), "", Act::None).tone(Tone::Muted)),
             Lists::Failed => rows.push(row(l.t("Listelere ulaşılamadı, yeniden dene", "Lists not loaded, try again"), "", Act::Lists).tone(Tone::Warn)),
-            Lists::Ready(_) => {}
+            Lists::Ready(served) => {
+                if !served.places(l).is_empty() {
+                    let note = l.t("Enter başka ülkenin listelerini gösterir.", "Enter shows another country's lists.");
+                    rows.push(row(l.t("Listelerin ülkesi", "Lists for"), served.place_name(&self.s.country, l), Act::Country).note(note));
+                }
+            }
         }
         rows.extend(self.model.packs(&self.s).iter().enumerate().map(|(i, x)| {
             let (new, on) = (x.missing(&self.s).len(), self.s.has_list(x));
@@ -1349,7 +1362,7 @@ mod tests {
         sync::{Arc, Mutex},
     };
     use unhush_core::{
-        community::List,
+        community,
         diagnose::Finding,
         net::{Failure, Site},
         proto::{Request, Response, Status},
@@ -1401,8 +1414,8 @@ mod tests {
         fn send_problem(&self, report: &str) -> bool {
             report.contains("example.com")
         }
-        fn lists(&self) -> Option<Vec<List>> {
-            community::parse(include_bytes!("../../server/share/lists.json"))
+        fn lists(&self) -> Option<community::Served> {
+            community::sample()
         }
         fn popular(&self) -> Vec<&'static str> {
             vec![]

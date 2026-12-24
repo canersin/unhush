@@ -72,7 +72,9 @@ assert.deepEqual(problems.map((p) => [p.site, p.kind, p.country, p.asn]), [["exa
 assert.ok(!JSON.stringify(problems).includes("203.0.113.7"));
 
 const served = await (await call("/lists")).json();
-const all = await (await call("/lists?all")).json();
+const { country: where, lists: all } = await (await call("/lists?all")).json();
+assert.equal(where, "TR");
+for (const nowhere of ["", "T1", "XX"]) assert.equal((await (await call("/lists?all", null, nowhere)).json()).country, "");
 assert.equal(served[0].country, "TR");
 const seenFrom = async (country, path = "/lists") => (await (await call(path, null, country)).json()).map((l) => l.country);
 assert.ok(served.every((l) => !l.country || l.country === "TR") && served.some((l) => !l.country));

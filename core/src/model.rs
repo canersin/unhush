@@ -7,7 +7,7 @@ pub use crate::{
 };
 use crate::{
     backend::{self, candidates, Command, Event, Tried, World},
-    community::{self, Change, List, Problem, Taken},
+    community::{self, Change, List, Problem, Served, Taken},
     config::{parse_ports, EngineConfig},
     diagnose::Finding,
     i18n::Lang,
@@ -63,7 +63,7 @@ pub enum Lists {
     /// Henuz istenmedi
     Unasked,
     Loading,
-    Ready(Vec<List>),
+    Ready(Served),
     Failed,
 }
 
@@ -341,7 +341,7 @@ impl Model {
     /// Tek dokunusla acilan uygulamalar, simdiki modda: whitelist'te engellenenler, blacklist'te once dokunulmamasi istenenler
     pub fn apps(&self, settings: &Settings) -> Vec<List> {
         let own: Vec<List> = PRESETS.iter().map(List::from).collect();
-        let more = self.served().iter().filter(|x| x.app && !own.iter().any(|o| o.id == x.id)).cloned();
+        let more = self.fitting(settings).filter(|x| x.app && !own.iter().any(|o| o.id == x.id)).cloned();
         let (alone, open): (Vec<List>, Vec<List>) = more.partition(|x| x.mode == ListMode::Except);
         let all = match settings.list_mode {
             ListMode::Only => [own, open].concat(),
@@ -352,7 +352,7 @@ impl Model {
 
     /// Topluluk listeleri simdiki modda, basta kullanicinin acip da baska yerde gorunmeyenler (baglantiyla gelen, oteki moda eklenen)
     pub fn packs(&self, settings: &Settings) -> Vec<List> {
-        let served: Vec<List> = self.served().iter().filter(|x| !x.app).map(|x| List { mode: settings.list_mode, ..x.clone() }).collect();
+        let served: Vec<List> = self.fitting(settings).filter(|x| !x.app).map(|x| List { mode: settings.list_mode, ..x.clone() }).collect();
         let apps = self.apps(settings);
         let known = |t: &Taken| served.iter().chain(&apps).any(|x| x.id == t.id && x.mode == t.mode);
         let taken: Vec<List> = settings.lists.iter().filter(|t| !known(t)).map(List::from).collect();
@@ -360,10 +360,19 @@ impl Model {
     }
 
     fn served(&self) -> &[List] {
+        self.ready_lists().map_or(&[], |x| &x.lists)
+    }
+
+    pub fn ready_lists(&self) -> Option<&Served> {
         match &self.lists {
-            Lists::Ready(all) => all,
-            _ => &[],
+            Lists::Ready(all) => Some(all),
+            _ => None,
         }
+    }
+
+    /// Kullanicinin ulkesinde ise yarayanlar
+    fn fitting<'a>(&'a self, settings: &'a Settings) -> impl Iterator<Item = &'a List> {
+        self.ready_lists().into_iter().flat_map(|x| x.fitting(&settings.country))
     }
 
     /// `text` bir liste baglantisiysa hemen eklenir; `arrived` ne geldigini gosterir. Baglanti yalniz site adi tasir.
@@ -386,10 +395,10 @@ impl Model {
     }
 
     /// Topluluk sayfasindakiler: gelistiricininkiler ya da kullanicilarinkiler, once engellenen uygulamalar
-    pub fn shelf(&self, community: bool) -> Vec<List> {
+    pub fn shelf(&self, community: bool, settings: &Settings) -> Vec<List> {
         let own: Vec<List> = PRESETS.iter().map(List::from).collect();
-        let all = if self.served().is_empty() { &own } else { self.served() };
-        let mut out: Vec<List> = all.iter().filter(|x| x.show.community == community).cloned().collect();
+        let all: Vec<&List> = if self.served().is_empty() { own.iter().collect() } else { self.fitting(settings).collect() };
+        let mut out: Vec<List> = all.into_iter().filter(|x| x.show.community == community).cloned().collect();
         out.sort_by_key(|x| (!x.app, x.mode == ListMode::Except));
         out
     }

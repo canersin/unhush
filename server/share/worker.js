@@ -39,9 +39,10 @@ export default {
     if (!(await env.LIMIT.limit({ key: from })).success) return new Response("slow down", { status: 429 });
     const cf = request.cf ?? {};
     if (community) {
-      // What belongs to one country is of no use elsewhere; "?all" is for those who travel or use a VPN
+      // What belongs to one country is of no use elsewhere. With "?all" the visitor chooses the country, for a VPN may show a wrong one.
       const every = await everyList(env, cf.country);
-      return Response.json(searchParams.has("all") ? every : every.filter((l) => !l.country || l.country === cf.country));
+      if (!searchParams.has("all")) return Response.json(every.filter((l) => !l.country || l.country === cf.country));
+      return Response.json({ country: /^(?!XX)[A-Z]{2}$/.test(cf.country) ? cf.country : "", lists: every });
     }
     if (popular) {
       const engine = searchParams.get("engine") ?? "";

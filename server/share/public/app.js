@@ -15,7 +15,7 @@ const T = {
     badSite: "Geçerli değil: ", noSites: "En az bir site yaz.", sending: "Gönderiliyor…", problemHow: "Sitenin adı, ülken ve sağlayıcının adı kaydedilir. Sık bildirilenler listelere eklenir.",
     site: "Site adresi", wontOpen: "Açılmıyor", breaks: "Unhush açıkken bozuluyor", problemSent: "Bildirildi, teşekkürler!", shared: "Seninle paylaşılan liste",
     n: (n) => `${n} site`, stats: (a, p, s) => `${a} uygulama, ${p ? p + " liste, " : ""}${s} site`,
-    abroad: "Diğer ülkelerin listelerini de göster",
+    place: "Hangi ülkenin listeleri", everywhere: "Tüm ülkeler", global: "Dünya geneli",
   },
   en: {
     hero: "Unblock", lead: "Pick your apps and add them to Unhush with one tap.", ours: "Official", theirs: "Community", picked: "Selected", oursText: "Made by the developer of Unhush.", advice: "The developer suggests", forOnly: "For the whitelist", forExcept: "For the blacklist", whyOnly: "Sites that get blocked. On your whitelist, Unhush unblocks them.", whyExcept: "Sites that already open. On your blacklist, Unhush leaves them alone so they don't break.", theirsText: "Sent by users, approved by the developer.", inviteTitle: "Put your own list here", inviteText: "Add your logo, write your sites, send. Once approved, anyone can add it with one tap.", emptyTheirs: "Nothing here yet. Send the first list!", photo: "Your logo", photoHow: "Optional. It is cropped to a square.", by: "Your name or nickname", email: "E-mail", emailWhy: "Only the developer sees your e-mail; it is not shown on the site. It is erased if your list is refused.", made: (x) => `by ${x}`, badPhoto: "That picture could not be opened.", search: "Search apps, lists or sites", submit: "Submit a list", report: "Report a problem",
@@ -31,7 +31,7 @@ const T = {
     badSite: "Not valid: ", noSites: "Enter at least one site.", sending: "Sending…", problemHow: "The site's name, your country and provider are saved. Sites reported often are added to the lists.",
     site: "Site address", wontOpen: "Won't open", breaks: "Breaks with Unhush on", problemSent: "Reported, thank you!", shared: "A list shared with you",
     n: (n) => `${n} site${n === 1 ? "" : "s"}`, stats: (a, p, s) => `${a} apps, ${p ? `${p} list${p === 1 ? "" : "s"}, ` : ""}${s} sites`,
-    abroad: "Also show lists for other countries",
+    place: "Lists for which country", everywhere: "All countries", global: "Worldwide",
   },
 };
 const COUNTRIES = ["TR", "RU", "AZ", "BY", "CN", "DE", "EG", "ES", "GB", "ID", "IN", "IR", "IT", "KZ", "PK", "SA", "UA", "US", "UZ", "VN"];
@@ -244,7 +244,9 @@ function draw() {
   // What the developer suggests for each list; pressing it again shows everything
   const advised = (l) => mine(l) && (!advice || l.mode === advice);
   // Outside the countries with lists of their own there may be nothing to leave alone, so nothing to choose
-  $("advice").hidden = $("kinds").hidden || (!!lists && new Set(lists.filter(mine).map((l) => l.mode)).size < 2);
+  const oneKind = !!lists && tab === "ours" && new Set(lists.filter(mine).map((l) => l.mode)).size < 2;
+  if (oneKind) advice = "";
+  $("advice").hidden = $("kinds").hidden || oneKind;
   $("advice").ariaLabel = t("advice");
   $("advice").replaceChildren(el("span", { className: "muted", textContent: t("advice") }), ...["Only", "Except"].map((m) => el("button", { className: "quiet " + m, textContent: t("for" + m), ariaPressed: String(advice === m), onclick: () => ((advice = advice === m ? "" : m), draw()) })));
   const kinds = ["all", "social", "play", "shop", "bank", "other", "pack"].filter((k) => k === "all" || !lists || lists.some((l) => advised(l) && kindOf(l) === k));
@@ -376,7 +378,7 @@ document.querySelectorAll("dialog").forEach((d) => (d.onclick = (e) => (e.target
 $("clear").onclick = () => (picked.clear(), chosen());
 for (const x of ["ours", "theirs"]) $("tab-" + x).onclick = () => ((tab = x), draw());
 $("search").oninput = draw;
-$("lang").onclick = () => (saved("lang", (lang = lang === "tr" ? "en" : "tr")), texts(), lists && counts());
+$("lang").onclick = () => (saved("lang", (lang = lang === "tr" ? "en" : "tr")), texts(), lists && (choose(), counts()));
 $("theme").onclick = () => {
   const turn = () => (document.documentElement.dataset.theme = theme);
   saved("theme", (theme = theme === "dark" ? "light" : "dark"));
@@ -437,19 +439,31 @@ function counts() {
   step(start);
 }
 
-function load(path) {
-  fetch(path)
-    .then((r) => (r.ok ? r.json() : Promise.reject()))
-    .then((x) => {
-      const first = !lists;
-      lists = x;
-      // The server sends what fits the visitor's country
-      $("abroad").hidden = path !== "/lists";
-      if (first) float();
-      counts();
-    })
-    .catch(() => (failed = !lists))
-    .then(draw);
+// Starts with the visitor's own country, as the server sees it. A choice is remembered, so a VPN does not change it.
+let every = [], here = "";
+function choose() {
+  const own = [...new Set(every.map((l) => l.country).filter(Boolean))];
+  let chosen = saved("place") ?? here;
+  if (chosen !== "all" && chosen !== here && !own.includes(chosen)) chosen = here; // its lists are gone
+  lists = every.filter((l) => !l.country || chosen === "all" || l.country === chosen);
+  const names = [...new Set([here, ...own])].filter(Boolean).map((c) => [c, country(c)]).sort((a, b) => a[1].localeCompare(b[1], lang));
+  options($("place"), [...(here ? [] : [["", t("global")]]), ...names, ["all", t("everywhere")]]);
+  $("place").value = chosen;
+  $("place").hidden = !own.length;
 }
-$("abroad").onclick = () => load("/lists?all");
-load("/lists");
+$("place").onchange = () => {
+  saved("place", $("place").value);
+  choose();
+  counts();
+  draw();
+};
+fetch("/lists?all")
+  .then((r) => (r.ok ? r.json() : Promise.reject()))
+  .then((x) => {
+    ({ country: here, lists: every } = x);
+    choose();
+    float();
+    counts();
+  })
+  .catch(() => (failed = !lists))
+  .then(draw);

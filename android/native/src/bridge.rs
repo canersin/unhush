@@ -350,8 +350,8 @@ mod tests {
         fn send_problem(&self, report: &str) -> bool {
             report.contains("example.com")
         }
-        fn lists(&self) -> Option<Vec<community::List>> {
-            community::parse(include_bytes!("../../../server/share/lists.json"))
+        fn lists(&self) -> Option<community::Served> {
+            community::sample()
         }
         fn popular(&self) -> Vec<&'static str> {
             vec![]

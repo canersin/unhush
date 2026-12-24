@@ -15,7 +15,10 @@ use std::{
         Arc, Mutex,
     },
 };
-use unhush_core::{community::List, share};
+use unhush_core::{
+    community::{List, Served},
+    share,
+};
 
 #[derive(Default)]
 pub struct Community {
@@ -80,13 +83,33 @@ fn found(list: &List, words: &str) -> bool {
     words.split_whitespace().all(|w| all.contains(w))
 }
 
+/// Hangi ulkenin listeleri gorunsun. Secilene kadar bulundugu ulke; VPN onu yanlis gosterebilir.
+fn country(ui: &mut Ui, served: &Served, choice: &mut Option<String>, l: Lang) {
+    let places = served.places(l);
+    if places.is_empty() {
+        return;
+    }
+    let (now, title) = (served.place(choice).map(str::to_owned), l.t("Ülke", "Country"));
+    setting(ui, title, l.t("Başka ülkelere özel listeler gizlenir.", "Lists made for other countries are hidden."), 190.0, |ui| {
+        let shown = egui::ComboBox::from_id_salt("country").selected_text(served.place_name(choice, l)).width(180.0).show_ui(ui, |ui| {
+            for (code, name) in places {
+                let on = now.as_deref().unwrap_or_default() == code && (now.is_none() || !code.is_empty());
+                if ui.selectable_label(on, name).clicked() {
+                    *choice = Some(code);
+                }
+            }
+        });
+        shown.response.widget_info(|| WidgetInfo::labeled(Role::ComboBox, true, title));
+    });
+}
+
 pub fn show(app: &mut App, ui: &mut Ui, l: Lang) {
     app.model.load_lists(false);
     heading(ui, l.t("Topluluk", "Community"), l.t("Uygulamalarını seç, tek dokunuşla ekle.", "Pick your apps and add them with one tap."));
     let c = &mut app.community;
     let words = c.search.trim().to_lowercase();
     // Arama iki tarafa da bakar
-    let all = [app.model.shelf(false), app.model.shelf(true)];
+    let all = [app.model.shelf(false, &app.settings), app.model.shelf(true, &app.settings)];
     let shown: Vec<&List> = if words.is_empty() {
         all[usize::from(c.theirs)].iter().filter(|x| c.theirs || c.advice.is_none_or(|m| x.mode == m)).collect()
     } else {
@@ -129,6 +152,9 @@ pub fn show(app: &mut App, ui: &mut Ui, l: Lang) {
                 ),
                 None => {}
             }
+        }
+        if let Some(served) = app.model.ready_lists() {
+            country(ui, served, &mut app.settings.country, l);
         }
         let width = ui.available_width();
         text_field(ui, &mut c.search, l.t("Uygulama, liste ya da site ara", "Search apps, lists or sites"), width);
