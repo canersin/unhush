@@ -43,7 +43,7 @@ Name: "{autodesktop}\Unhush"; Filename: "{app}\unhush-app.exe"; Tasks: desktopic
 
 [Registry]
 Root: HKLM; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: string; ValueName: "Unhush"; ValueData: """{app}\unhush-app.exe"" --login"; Flags: uninsdeletevalue
-; Topluluk sitesindeki "Unhush'a ekle": baglantiyi uygulama acar, eklemeden once sorar
+; Topluluk sitesindeki "Unhush'a ekle": baglantiyi uygulama acar, listeyi ekler
 Root: HKLM; Subkey: "Software\Classes\unhush"; ValueType: string; ValueName: ""; ValueData: "URL:Unhush"; Flags: uninsdeletekey
 Root: HKLM; Subkey: "Software\Classes\unhush"; ValueType: string; ValueName: "URL Protocol"; ValueData: ""
 Root: HKLM; Subkey: "Software\Classes\unhush\shell\open\command"; ValueType: string; ValueName: ""; ValueData: """{app}\unhush-app.exe"" ""%1"""

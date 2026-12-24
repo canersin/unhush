@@ -373,7 +373,7 @@ impl App {
 
     pub fn show(&mut self, ui: &mut Ui) {
         let link = self.link.lock().unwrap_or_else(|e| e.into_inner()).take();
-        if link.is_some_and(|x| self.model.offer_link(&x)) {
+        if link.is_some_and(|x| self.model.open_link(&x, &mut self.settings)) {
             self.page = Page::Sites;
         }
         self.update_theme(ui.ctx());

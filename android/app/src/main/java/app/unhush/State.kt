@@ -16,17 +16,17 @@ data class Finder(
 data class Why(val text: String?, val fine: Boolean, val fix: String?)
 
 /** Topluluk listesi; `fresh`: kullanıcıda olmayan site sayısı */
-data class SiteList(val index: Int, val name: String, val about: String, val sites: List<String>, val fresh: Int, val on: Boolean, val link: String)
+data class SiteList(val index: Int, val name: String, val about: String, val sites: List<String>, val fresh: Int, val on: Boolean, val white: Boolean, val effect: String, val link: String)
 
 /** Liste açılınca ya da kapatılınca ne oldu; `shared`: ortak olduğu için kalan */
 data class Change(val added: Int, val removed: Int, val shared: Int)
 
-/** Bağlantıyla gelen, onay bekleyen liste: eklenecek siteler */
-data class Offered(val name: String, val sites: List<String>, val except: Boolean)
+/** Bağlantıyla gelip eklenen liste; `note`: öteki moda aitse neden etkisi görünmediği */
+data class Arrived(val name: String, val sites: List<String>, val white: Boolean, val effect: String, val note: String?)
 
 /** `state`: Loading, Ready ya da Failed; `problem`: Ask, Sending, Sent ya da Failed */
 data class Community(
-    val state: String, val lists: List<SiteList>, val change: Change?, val problem: String, val canReport: Boolean, val offered: Offered?, val link: String?, val page: String,
+    val state: String, val lists: List<SiteList>, val change: Change?, val problem: String, val canReport: Boolean, val arrived: Arrived?, val link: String?, val page: String,
 )
 
 /** Idle, Loading, Ready ya da Failed */
@@ -87,10 +87,10 @@ data class State(
                     Community(
                         c.getString("state"),
                         c.getJSONArray("lists").map {
-                            SiteList(it.getInt("index"), it.getString("name"), it.getString("about"), it.getJSONArray("sites").strings(), it.getInt("new"), it.getBoolean("on"), it.getString("link"))
+                            SiteList(it.getInt("index"), it.getString("name"), it.getString("about"), it.getJSONArray("sites").strings(), it.getInt("new"), it.getBoolean("on"), it.getBoolean("white"), it.getString("effect"), it.getString("link"))
                         },
                         c.optJSONObject("change")?.let { Change(it.getInt("added"), it.getInt("removed"), it.getInt("shared")) }, c.getString("problem"), c.getBoolean("can_report"),
-                        c.optJSONObject("offered")?.let { Offered(it.getString("name"), it.getJSONArray("sites").strings(), it.getBoolean("except")) }, c.text("link"), c.getString("page"),
+                        c.optJSONObject("arrived")?.let { Arrived(it.getString("name"), it.getJSONArray("sites").strings(), it.getBoolean("white"), it.getString("effect"), it.text("note")) }, c.text("link"), c.getString("page"),
                     )
                 },
                 presets = j.getJSONArray("presets").map { Preset(it.getString("name"), it.getBoolean("on")) },

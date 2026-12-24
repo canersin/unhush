@@ -136,8 +136,8 @@ pub struct Model {
     pub lists: Lists,
     /// Son acilan ya da kapatilan listede ne oldu
     pub change: Option<Change>,
-    /// Baglantiyla gelen liste, onay bekliyor
-    pub offered: Option<List>,
+    /// Baglantiyla gelip eklenen liste: kullanici gorsun, istemezse kaldirsin
+    pub arrived: Option<List>,
     /// Site sorununu bildirme; `Ask`: henuz bildirilmedi
     pub problem: Share,
     commands: Sender<Command>,
@@ -182,7 +182,7 @@ impl Model {
             share_open: !crate::share::HOST.is_empty(),
             lists: Lists::Unasked,
             change: None,
-            offered: None,
+            arrived: None,
             problem: Share::Ask,
             commands,
             events,
@@ -325,11 +325,12 @@ impl Model {
     }
 
     pub fn add_list(&mut self, list: &List, settings: &mut Settings) {
-        self.offered = None;
+        self.arrived = None;
         self.change = Some(settings.add_list(list));
     }
 
     pub fn drop_list(&mut self, list: &List, settings: &mut Settings) {
+        self.arrived = None;
         self.change = Some(settings.drop_list(list, false));
     }
 
@@ -337,20 +338,25 @@ impl Model {
         self.change = Some(settings.toggle_app(list));
     }
 
-    /// Tek dokunusla acilan uygulamalar: once yerlesik olanlar, sonra sunucudan gelenler
-    pub fn apps(&self) -> Vec<List> {
+    /// Tek dokunusla acilan uygulamalar, simdiki modda: whitelist'te engellenenler, blacklist'te once dokunulmamasi istenenler
+    pub fn apps(&self, settings: &Settings) -> Vec<List> {
         let own: Vec<List> = PRESETS.iter().map(List::from).collect();
-        let more: Vec<List> = self.served().iter().filter(|x| x.app && !own.iter().any(|o| o.id == x.id)).cloned().collect();
-        own.into_iter().chain(more).collect()
+        let more = self.served().iter().filter(|x| x.app && !own.iter().any(|o| o.id == x.id)).cloned();
+        let (alone, open): (Vec<List>, Vec<List>) = more.partition(|x| x.mode == ListMode::Except);
+        let all = match settings.list_mode {
+            ListMode::Only => [own, open].concat(),
+            ListMode::Except => [alone, own, open].concat(),
+        };
+        all.into_iter().map(|x| List { mode: settings.list_mode, ..x }).collect()
     }
 
-    /// Topluluk listeleri ve kullanicinin acip da sunucuda olmayanlari (baglantiyla gelen gibi)
+    /// Topluluk listeleri ve kullanicinin acip da baska yerde gorunmeyenler (baglantiyla gelen, oteki moddaki uygulama)
     pub fn packs(&self, settings: &Settings) -> Vec<List> {
-        let apps = self.apps();
         let served: Vec<List> = self.served().iter().filter(|x| !x.app).cloned().collect();
-        let known = |t: &Taken| served.iter().chain(&apps).any(|x| x.id == t.id);
+        let apps = self.apps(settings);
+        let known = |t: &Taken| served.iter().chain(&apps).any(|x| x.id == t.id && x.mode == t.mode);
         let taken: Vec<List> = settings.lists.iter().filter(|t| !known(t)).map(List::from).collect();
-        taken.into_iter().chain(served).filter(|x| x.mode == settings.list_mode).collect()
+        taken.into_iter().chain(served).collect()
     }
 
     fn served(&self) -> &[List] {
@@ -360,14 +366,16 @@ impl Model {
         }
     }
 
-    /// `text` bir liste baglantisiysa icindekiler onaya sunulur.
-    pub fn offer_link(&mut self, text: &str) -> bool {
-        let found = community::from_link(text);
-        let ok = found.is_some();
-        if ok {
-            (self.offered, self.change) = (found, None);
-        }
-        ok
+    /// `text` bir liste baglantisiysa hemen eklenir; `arrived` ne geldigini gosterir. Baglanti yalniz site adi tasir.
+    pub fn open_link(&mut self, text: &str, settings: &mut Settings) -> bool {
+        let Some(found) = community::from_link(text) else { return false };
+        // Bildigimiz bir listeyse onun kendisi acilir, ikinci bir kopyasi degil
+        let own: Vec<List> = PRESETS.iter().map(List::from).collect();
+        let same = own.iter().chain(self.served()).find(|x| x.mode == found.mode && x.sites == found.sites);
+        let list = same.cloned().unwrap_or(found);
+        self.add_list(&list, settings);
+        self.arrived = Some(list);
+        true
     }
 
     pub fn report_problem(&mut self, site: &str, problem: Problem) {

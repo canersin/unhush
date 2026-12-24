@@ -52,12 +52,12 @@ pub enum Act {
         index: usize,
         add: bool,
     },
-    /// Dokunulan ya da yapistirilan liste baglantisi: once gosterilir, `Offered` ile eklenir ya da birakilir
+    /// Dokunulan ya da yapistirilan liste baglantisi: hemen eklenir, `Arrived` ile onaylanir ya da kaldirilir
     OpenLink {
         text: String,
     },
-    Offered {
-        add: bool,
+    Arrived {
+        keep: bool,
     },
     /// Bir sitedeki sorunu bildir
     Problem {
@@ -124,7 +124,7 @@ impl App {
             Act::Check => m.check_sites(s),
             Act::NetworkChanged => m.network_changed(),
             Act::Autostart { on } => m.set_autostart(on),
-            Act::AddSite { text } if m.offer_link(&text) => {}
+            Act::AddSite { text } if m.open_link(&text, s) => {}
             Act::AddSite { text } => {
                 if let Some(site) = parse_domain(&text) {
                     let list = list(s);
@@ -135,7 +135,7 @@ impl App {
             }
             Act::RemoveSite { site } => s.remove_site(&site),
             Act::Preset { index, on } => {
-                if let Some(app) = m.apps().get(index).filter(|x| on == !has(s, x)) {
+                if let Some(app) = m.apps(s).get(index).filter(|x| on == !has(s, x)) {
                     m.toggle_app(app, s);
                 }
             }
@@ -149,10 +149,12 @@ impl App {
                     }
                 }
             }
-            Act::OpenLink { text } => drop(m.offer_link(&text)),
-            Act::Offered { add } => {
-                if let Some(list) = m.offered.take().filter(|_| add) {
-                    m.add_list(&list, s);
+            Act::OpenLink { text } => {
+                m.open_link(&text, s);
+            }
+            Act::Arrived { keep } => {
+                if let Some(list) = m.arrived.take().filter(|_| !keep) {
+                    m.drop_list(&list, s);
                 }
             }
             Act::Problem { site, broken } => {
@@ -221,7 +223,7 @@ impl App {
             })
         });
         let sites = if s.list_mode == ListMode::Only { &s.sites } else { &s.except };
-        let presets = m.apps().iter().map(|p| json!({ "name": p.name.get(l), "on": has(s, p) })).collect::<Vec<_>>();
+        let presets = m.apps(s).iter().map(|p| json!({ "name": p.name.get(l), "on": has(s, p) })).collect::<Vec<_>>();
         let why = m.why.as_ref().map(|w| match w {
             Why::Looking => json!({ "looking": true }),
             Why::Found(c) => json!({ "looking": false, "fine": *c == Cause::Fine, "text": c.text(l), "fix": c.fix().map(|f| f.label(l)) }),
@@ -237,14 +239,14 @@ impl App {
             .iter()
             .enumerate()
             .map(|(i, x)| {
-                json!({ "index": i, "name": x.name.get(l), "about": x.about.get(l), "sites": x.sites, "new": x.missing(s).len(), "on": s.has_list(x), "link": x.link() })
+                json!({ "index": i, "name": x.name.get(l), "about": x.about.get(l), "sites": x.sites, "new": x.missing(s).len(), "on": s.has_list(x), "white": x.mode == ListMode::Only, "effect": community::effect(x.mode, l), "link": x.link() })
             })
             .collect();
         let community = json!({
             "state": match m.lists { Lists::Ready(_) => "Ready", Lists::Failed => "Failed", _ => "Loading" },
             "lists": lists, "change": m.change.map(|c| json!({ "added": c.added, "removed": c.removed, "shared": c.shared })), "problem": format!("{:?}", m.problem), "can_report": m.share_open,
             "page": community::page(),
-            "offered": m.offered.as_ref().map(|x| json!({ "name": x.name.get(l), "sites": x.missing(s), "except": x.mode == ListMode::Except })),
+            "arrived": m.arrived.as_ref().map(|x| json!({ "name": x.name.get(l), "sites": x.sites, "white": x.mode == ListMode::Only, "effect": community::effect(x.mode, l), "note": community::other_mode(x.mode, s.list_mode, l) })),
             "link": (!sites.is_empty()).then(|| community::link(s.list_mode, "", sites)),
         });
         let busy = m.power != Power::Off || m.finding() || self.pending.is_some();
@@ -417,10 +419,10 @@ mod tests {
         assert_eq!(app.settings.sites, ["mine.com"]);
         let link = community::link(ListMode::Only, "", &["new.com".into(), "mine.com".into()]);
         app.act(Act::OpenLink { text: link });
-        assert_eq!(app.state(true)["community"]["offered"]["sites"], json!(["new.com"]));
-        assert_eq!(app.settings.sites, ["mine.com"], "onaylanmadan eklenmez");
-        act(&mut app, r#"{"do":"offered","add":true}"#);
+        assert_eq!(app.state(true)["community"]["arrived"]["sites"], json!(["new.com", "mine.com"]));
         assert_eq!(app.settings.sites, ["new.com", "mine.com"]);
+        act(&mut app, r#"{"do":"arrived","keep":false}"#);
+        assert_eq!(app.settings.sites, ["mine.com"]);
         act(&mut app, r#"{"do":"problem","site":"https://example.com/a","broken":false}"#);
         until(&mut app, |a| a.model.problem == Share::Sent);
         assert!(serde_json::from_str::<Act>(r#"{"do":"shell","text":"id"}"#).is_err());

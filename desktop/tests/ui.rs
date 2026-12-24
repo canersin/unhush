@@ -482,7 +482,8 @@ fn community_lists_are_added_to_the_own_list() {
     assert!(sites.contains(&"wattpad.com".to_owned()) && sites.ends_with(&["mine.com".to_owned(), "discord.com".to_owned()]));
     shot(&mut h, "community-added");
     // Ortak siteler kalir: Rusya listesinde de olan Discord, Turkiye listesi kapaninca silinmez
-    h.get_by_label("Add (19)").click();
+    // Alisveris listesi de 19 site; Rusya en altta
+    h.get_all_by_label("Add (19)").last().unwrap().click();
     h.run();
     h.get_all_by_label("Remove").next().unwrap().click();
     h.run();
@@ -493,16 +494,23 @@ fn community_lists_are_added_to_the_own_list() {
     h.run();
     assert_eq!(h.state().settings.sites, ["mine.com", "discord.com"]);
 
-    // Baglantiyla gelen: once gosterilir, onaylaninca eklenir
+    // Baglantiyla gelen: hemen eklenir, tek dokunusla kaldirilir
     h.state_mut().page = Page::Home;
     *h.state().link.lock().unwrap() = Some("unhush:only:Oyunlar,new.com,mine.com".into());
     h.run();
     assert_eq!(h.state().page, Page::Sites, "siteden gelen baglanti sayfayi acar");
-    assert_eq!((h.state().new_site.as_str(), h.state().settings.sites.len()), ("", 2));
-    shot(&mut h, "community-offered");
-    h.get_by_label("Add to my list").click();
+    assert_eq!(h.state().settings.sites, ["new.com", "mine.com", "discord.com"], "sormadan eklenir");
+    shot(&mut h, "community-arrived");
+    h.get_by_label("Remove").click();
     h.run();
-    assert_eq!(h.state().settings.sites, ["new.com", "mine.com", "discord.com"]);
+    assert_eq!(h.state().settings.sites, ["mine.com", "discord.com"]);
+    // Blacklist'e ait liste whitelist modunda da dogru yere gider
+    *h.state().link.lock().unwrap() = Some("unhush:except:sahibinden,sahibinden.com,shbdn.com".into());
+    h.run();
+    let s = &h.state().settings;
+    assert_eq!((s.sites.len(), s.except.as_slice()), (2, &["sahibinden.com".to_owned(), "shbdn.com".to_owned()][..]));
+    assert_eq!(s.lists[0].id, "sahibinden", "sunucudaki listenin kendisi");
+    shot(&mut h, "community-blacklist");
 
     h.state_mut().problem_site = "https://www.example.com/x".into();
     h.run();
@@ -619,7 +627,7 @@ fn apps_can_be_picked() {
         return;
     }
     for (width, lang) in [(400.0, Lang::Tr), (1100.0, Lang::En)] {
-        let mut h = harness((width, 2200.0), lang);
+        let mut h = harness((width, 3200.0), lang);
         let app = |id: &str, name: &str| AppInfo { id: id.into(), name: name.into(), also: vec![] };
         *h.state_mut().apps.lock().unwrap() = Some(vec![app("com.discordapp.Discord", "Discord"), app("firefox", "Firefox"), app("steam-app570", "Dota 2")]);
         h.state_mut().page = Page::Sites;

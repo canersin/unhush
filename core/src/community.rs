@@ -51,6 +51,28 @@ pub struct List {
     pub sites: Vec<String>,
 }
 
+/// Liste ne yapar; her yerde ayni sozlerle
+pub fn effect(mode: ListMode, l: Lang) -> &'static str {
+    match mode {
+        ListMode::Only => l.t("Whitelist: engeli açar", "Whitelist: unblocks"),
+        ListMode::Except => l.t("Blacklist: dokunmaz", "Blacklist: leaves alone"),
+    }
+}
+
+/// Eklenen liste oteki modunkiyse neden bir sey degismedigi
+pub fn other_mode(list: ListMode, now: ListMode, l: Lang) -> Option<&'static str> {
+    (list != now).then(|| match now {
+        ListMode::Only => l.t(
+            "Şu an whitelist modundasın: listende olmayan sitelere zaten dokunulmuyor. Bu liste blacklist moduna geçince işler.",
+            "You are in whitelist mode: sites not on your list are already left alone. This list works in blacklist mode.",
+        ),
+        ListMode::Except => l.t(
+            "Şu an blacklist modundasın: engel zaten bütün sitelerde açılıyor. Bu liste whitelist moduna geçince işler.",
+            "You are in blacklist mode: every site is already unblocked. This list works in whitelist mode.",
+        ),
+    })
+}
+
 /// Kullanicinin actigi liste. Hangi sitenin nereden geldigi bilinir: liste kapatilinca yalniz onun getirdikleri silinir.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Taken {

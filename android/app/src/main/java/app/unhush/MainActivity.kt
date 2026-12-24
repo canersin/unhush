@@ -61,7 +61,7 @@ class MainActivity : ComponentActivity() {
 
     private fun started(intent: Intent?) {
         if (intent?.action == START) withPermission { Unhush.act("resume") }
-        // Liste bağlantısı: hemen eklenmez, Siteler sayfasında gösterilip sorulur
+        // Liste bağlantısı: eklenir, Siteler sayfasında ne geldiği gösterilir
         if (intent?.action == Intent.ACTION_VIEW) intent.dataString?.let { Unhush.act("open_link", "text" to it) }
     }
 

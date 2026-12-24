@@ -30,9 +30,15 @@
       <button role="tab" id="tab-app" data-t="apps"></button>
       <button role="tab" id="tab-pack" data-t="packs"></button>
     </div>
+    <div class="tabs" role="group">
+      <button id="mode-" data-t="all"></button>
+      <button id="mode-Only">Whitelist</button>
+      <button id="mode-Except">Blacklist</button>
+    </div>
     <select id="country" data-l="country"></select>
     <select id="sort" data-l="sort"></select>
   </div>
+  <p id="explain" class="muted"></p>
   <div id="cards" aria-live="polite"></div>
 </main>
 <footer><p data-t="footer"></p><a href="https://github.com/canersin/unhush" data-t="get"></a></footer>

@@ -66,7 +66,7 @@ private fun Page.title(s: State) = when (this) {
 fun Screen(s: State, allowed: (() -> Unit) -> Unit) {
     var page by rememberSaveable { mutableStateOf(Page.Home) }
     BackHandler(page != Page.Home) { page = Page.Home }
-    LaunchedEffect(s.community.offered != null) { if (s.community.offered != null) page = Page.Sites }
+    LaunchedEffect(s.community.arrived != null) { if (s.community.arrived != null) page = Page.Sites }
     Scaffold(bottomBar = {
         NavigationBar {
             Page.entries.forEach { p ->
@@ -301,12 +301,12 @@ private fun Sites(s: State) {
     Title(s.t("Siteler", "Sites"), s.t("Hangi sitelerin engelden geçirileceğini seç.", "Choose which sites get unblocked."))
     val only = s.text("list_mode") == "Only"
     LaunchedEffect(Unit) { Unhush.act("lists", "again" to false) }
-    s.community.offered?.let { OfferedList(s, it) }
+    s.community.arrived?.let { ArrivedList(s, it) }
     Section {
         Choice(listOf(true to s.t("Yalnız bunlar", "Only these"), false to s.t("Bunlar hariç", "All except")), only) { Unhush.set("list_mode" to if (it) "Only" else "Except") }
         Muted(
-            if (only) s.t("Önerilen. Listede olmayan sitelere hiç dokunulmaz.", "Recommended. Sites not on the list are left alone.")
-            else s.t("Bütün sitelere uygulanır. Bozulan bir site olursa buraya ekle.", "Applies to every site. If one breaks, add it here."),
+            if (only) s.t("Whitelist, önerilen. Listede olmayan sitelere hiç dokunulmaz.", "Whitelist, recommended. Sites not on the list are left alone.")
+            else s.t("Blacklist. Bütün sitelere uygulanır. Bozulan bir site olursa buraya ekle.", "Blacklist. Applies to every site. If one breaks, add it here."),
         )
     }
     Section {
@@ -354,24 +354,24 @@ private fun ShareLink(s: State, link: String, label: String) {
     TextButton({ context.startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, link), null)) }) { Text(label) }
 }
 
-/** Bağlantıyla gelen liste: önce ne ekleneceği gösterilir */
+/** Bağlantıyla gelip eklenen liste: ne geldiği görünür, istenmezse tek dokunuşla gider */
 @Composable
-private fun OfferedList(s: State, offered: Offered) = Section {
-    val n = offered.sites.size
-    Text("${s.t("Bu liste eklensin mi?", "Add this list?")} ${offered.name}", style = MaterialTheme.typography.titleMedium)
-    Muted(
-        when {
-            n == 0 -> s.t("Bu siteler zaten listende.", "You already have these sites.")
-            offered.except -> "${count(s, n)} ${s.t("\"Bunlar hariç\" listesine eklenecek:", "will be left alone in \"All except\":")}"
-            else -> "${count(s, n)} ${s.t("engelden geçirileceklere eklenecek:", "will be unblocked:")}"
-        },
-    )
-    SiteNames(s, offered.sites)
+private fun ArrivedList(s: State, list: Arrived) = Section {
+    Text("${s.t("Eklendi:", "Added:")} ${list.name}", style = MaterialTheme.typography.titleMedium)
+    Effect(list.effect, list.white)
+    s.community.change?.let { Muted(changed(s, it)) }
+    list.note?.let { Muted(it) }
+    SiteNames(s, list.sites)
     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        if (n > 0) Button({ Unhush.act("offered", "add" to true) }) { Text(s.t("Listeme ekle", "Add to my list")) }
-        OutlinedButton({ Unhush.act("offered", "add" to false) }) { Text(s.t("Vazgeç", "Cancel")) }
+        Button({ Unhush.act("arrived", "keep" to true) }) { Text(s.t("Tamam", "OK")) }
+        OutlinedButton({ Unhush.act("arrived", "keep" to false) }) { Text(s.t("Kaldır", "Remove")) }
     }
 }
+
+/** "Whitelist: engeli açar" ya da "Blacklist: dokunmaz" */
+@Composable
+private fun Effect(text: String, white: Boolean) =
+    Text(text, style = MaterialTheme.typography.labelLarge, color = if (white) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.tertiary)
 
 @Composable
 private fun SiteNames(s: State, sites: List<String>) {
@@ -386,7 +386,7 @@ private fun CommunityLists(s: State) = Section {
     Text(s.t("Topluluk listeleri", "Community lists"), style = MaterialTheme.typography.titleMedium)
     val context = LocalContext.current
     Muted(s.t("Kendi listene eklenir. Kaldırınca ortak siteler kalır.", "Added to your own list. Shared sites stay when you remove one."))
-    c.change?.let { Text(changed(s, it), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.primary) }
+    if (c.arrived == null) c.change?.let { Text(changed(s, it), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.primary) }
     when {
         c.state == "Loading" -> LinearProgressIndicator(Modifier.fillMaxWidth())
         c.state == "Failed" -> {
@@ -399,6 +399,7 @@ private fun CommunityLists(s: State) = Section {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Column(Modifier.weight(1f)) {
                 Text(list.name)
+                Effect(list.effect, list.white)
                 Muted(listOf(count(s, list.sites.size), list.about).filter { it.isNotEmpty() }.joinToString(" · "))
             }
             when {

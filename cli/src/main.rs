@@ -262,8 +262,7 @@ impl Cli {
             ["lists"] => self.lists().map(|all| {
                 for (i, x) in all.iter().enumerate() {
                     let on = if self.s.has_list(x) { "■ " } else { "" };
-                    let only = x.mode == ListMode::Only;
-                    let mode = if only { l.t("engelden geçir", "unblock") } else { l.t("dokunma", "leave alone") };
+                    let mode = community::effect(x.mode, l);
                     say(format!("{}. {on}{} ({mode}, +{})\n   {}", i + 1, x.name.get(l), x.missing(&self.s).len(), x.sites.join(" ")));
                 }
                 say(l.t(
@@ -403,8 +402,9 @@ impl Cli {
             return self.apply();
         }
         say(format!("{} {}", l.t("Eklendi:", "Added:"), added.join(" ")));
-        if list.mode != self.s.list_mode {
-            say(l.t("Bu siteler öteki modun listesine gitti (unhush mode).", "These went to the other mode's list (unhush mode)."));
+        say(community::effect(list.mode, l));
+        if let Some(note) = community::other_mode(list.mode, self.s.list_mode, l) {
+            say(note);
         }
         self.apply()
     }

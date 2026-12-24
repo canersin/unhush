@@ -6,9 +6,9 @@ const T = {
     footer: "Listeleri topluluk hazırlar. Yalnız site adı taşırlar; gönderilenler yayınlanmadan önce incelenir. IP adresin kaydedilmez.", get: "Unhush'u indir",
     langName: "Switch to English", theme: "Açık ya da koyu görünüm", country: "Ülke", sort: "Sırala", allCountries: "Bütün ülkeler", noCountry: "Ülke yok",
     sName: "Ada göre", sSites: "En çok site", sVotes: "En çok çalışan", add: "Unhush'a ekle", copy: "Bağlantıyı kopyala", copied: "Kopyalandı", close: "Kapat",
-    onlyInfo: "Bu siteler engelden geçirilir.", exceptInfo: "Bu sitelere dokunulmaz (\"Bunlar hariç hepsi\" modu).", none: "Buna uyan bir şey yok.", failed: "Listelere ulaşılamadı. Sayfayı yenile.",
-    toast: "Unhush açılmadıysa bağlantıyı kopyala, Siteler sayfasına yapıştır.", works: "Çalışıyor", trouble: "Sorun çıkarıyor", ask: "Bu liste sende çalışıyor mu?", thanks: "Teşekkürler!",
-    submitHow: "Hesap gerekmez. İnceledikten sonra burada yayınlanır.", name: "Listenin adı", about: "Kısa açıklama", what: "Ne yapsın?", modeOnly: "Engelden geçirsin", modeExcept: "Dokunmasın",
+    all: "Hepsi", Only: "Whitelist: engeli açar", Except: "Blacklist: dokunmaz", onlyInfo: "Engelli siteler. Unhush bunların engelini açar.", exceptInfo: "Engelli olmayan, Unhush açıkken bozulabilen siteler. Unhush bunlara dokunmaz.", none: "Buna uyan bir şey yok.", failed: "Listelere ulaşılamadı. Sayfayı yenile.",
+    toast: "Unhush'a gönderildi. Açılmadıysa bağlantıyı kopyala, Siteler sayfasına yapıştır.", works: "Çalışıyor", trouble: "Sorun çıkarıyor", ask: "Bu liste sende çalışıyor mu?", thanks: "Teşekkürler!",
+    submitHow: "Hesap gerekmez. İnceledikten sonra burada yayınlanır.", name: "Listenin adı", about: "Kısa açıklama", what: "Ne yapsın?", modeOnly: "Whitelist: engeli açsın", modeExcept: "Blacklist: dokunmasın",
     sites: "Siteler, her satıra bir tane", cancel: "Vazgeç", send: "Gönder", sent: "Gönderildi, teşekkürler! İncelenince yayınlanacak.", notSent: "Gönderilemedi. Biraz sonra yeniden dene.",
     badSite: "Geçerli değil: ", noSites: "En az bir site yaz.", sending: "Gönderiliyor…", problemHow: "Sitenin adı, ülken ve sağlayıcının adı kaydedilir. Sık bildirilenler listelere eklenir.",
     site: "Site adresi", wontOpen: "Açılmıyor", breaks: "Unhush açıkken bozuluyor", problemSent: "Bildirildi, teşekkürler!", shared: "Seninle paylaşılan liste",
@@ -19,9 +19,9 @@ const T = {
     footer: "Lists are made by the community. They hold site names only, and submissions are reviewed before they appear. Your IP address is not stored.", get: "Get Unhush",
     langName: "Türkçeye geç", theme: "Light or dark", country: "Country", sort: "Sort", allCountries: "All countries", noCountry: "No country",
     sName: "By name", sSites: "Most sites", sVotes: "Works for most", add: "Add to Unhush", copy: "Copy link", copied: "Copied", close: "Close",
-    onlyInfo: "These sites get unblocked.", exceptInfo: "These sites are left alone (\"All except these\" mode).", none: "Nothing matches that.", failed: "The lists could not be loaded. Reload the page.",
-    toast: "If Unhush did not open, copy the link and paste it on the Sites page.", works: "Works", trouble: "Has problems", ask: "Does this list work for you?", thanks: "Thank you!",
-    submitHow: "No account needed. It appears here once it is reviewed.", name: "Name of the list", about: "Short description", what: "What should it do?", modeOnly: "Unblock them", modeExcept: "Leave them alone",
+    all: "All", Only: "Whitelist: unblocks", Except: "Blacklist: leaves alone", onlyInfo: "Blocked sites. Unhush unblocks them.", exceptInfo: "Sites that are not blocked and may break with Unhush on. Unhush leaves them alone.", none: "Nothing matches that.", failed: "The lists could not be loaded. Reload the page.",
+    toast: "Sent to Unhush. If it did not open, copy the link and paste it on the Sites page.", works: "Works", trouble: "Has problems", ask: "Does this list work for you?", thanks: "Thank you!",
+    submitHow: "No account needed. It appears here once it is reviewed.", name: "Name of the list", about: "Short description", what: "What should it do?", modeOnly: "Whitelist: unblock them", modeExcept: "Blacklist: leave them alone",
     sites: "Sites, one per line", cancel: "Cancel", send: "Send", sent: "Sent, thank you! It will appear after a review.", notSent: "Could not be sent. Try again later.",
     badSite: "Not valid: ", noSites: "Enter at least one site.", sending: "Sending…", problemHow: "The site's name, your country and provider are saved. Sites reported often are added to the lists.",
     site: "Site address", wontOpen: "Won't open", breaks: "Breaks with Unhush on", problemSent: "Reported, thank you!", shared: "A list shared with you",
@@ -46,7 +46,7 @@ const media = (q) => matchMedia(q).matches;
 
 let lang = saved("lang") ?? (navigator.language.startsWith("tr") ? "tr" : "en");
 let theme = saved("theme") ?? (media("(prefers-color-scheme: light)") ? "light" : "dark");
-let kind = "app", lists = null, failed = false;
+let kind = "app", mode = "", lists = null, failed = false;
 const t = (key, ...a) => (typeof T[lang][key] === "function" ? T[lang][key](...a) : T[lang][key]);
 const country = (code) => {
   try {
@@ -66,7 +66,7 @@ const copy = (l, button) => navigator.clipboard.writeText(link(l)).then(() => (b
 
 let toastTimer;
 function add(l) {
-  // Opens the installed app, which shows the sites and asks before adding them
+  // Opens the installed app, which adds the list and shows what came
   location.href = "unhush:" + code(l);
   const button = el("button", { textContent: t("copy"), onclick: () => copy(l, button) });
   $("toast").replaceChildren(el("span", { textContent: t("toast") }), button);
@@ -90,11 +90,13 @@ function votes(l) {
   return out;
 }
 
+const tag = (l) => el("span", { className: "tag " + l.mode, textContent: t(l.mode) });
+
 function card(l) {
   const name = l.name[lang] || l.name.en;
   const about = l.about?.[lang];
   return el("article", { className: "card" }, badge(l),
-    el("div", {}, el("h3", {}, el("button", { textContent: name, onclick: () => detail(l) })), ...(about ? [el("p", { textContent: about })] : []),
+    el("div", {}, tag(l), el("h3", {}, el("button", { textContent: name, onclick: () => detail(l) })), ...(about ? [el("p", { textContent: about })] : []),
       el("p", {}, t("n", l.sites.length), ...(l.country ? [" · " + country(l.country)] : []), ...votes(l))),
     el("button", { className: "quiet round", textContent: "+", ariaLabel: `${t("add")}: ${name}`, title: t("add"), onclick: () => add(l) }));
 }
@@ -104,7 +106,7 @@ function detail(l) {
   const copyButton = el("button", { className: "quiet", textContent: t("copy"), onclick: () => copy(l, copyButton) });
   const parts = [
     el("div", { className: "top" }, badge(l), el("div", {}, el("h2", { textContent: l.name[lang] || l.name.en }), el("span", { className: "muted", textContent: l.shared ? t("shared") : (l.about?.[lang] ?? "") }))),
-    el("p", { className: "muted", textContent: t(l.mode === "Only" ? "onlyInfo" : "exceptInfo") }),
+    el("p", {}, tag(l), " ", el("span", { className: "muted", textContent: t(l.mode === "Only" ? "onlyInfo" : "exceptInfo") })),
     el("div", { className: "actions start" }, el("button", { textContent: t("add"), onclick: () => add(l) }), copyButton, el("button", { className: "quiet", textContent: t("close"), onclick: () => d.close() })),
     el("ul", { className: "sites" }, ...l.sites.map((s) => el("li", { textContent: s }))),
   ];
@@ -133,7 +135,8 @@ const fold = (s) => s.toLocaleLowerCase(lang).normalize("NFD").replace(/\p{M}/gu
 
 function draw() {
   for (const k of ["app", "pack"]) $("tab-" + k).ariaSelected = String(kind === k);
-  $("country").hidden = kind === "app";
+  for (const m of ["", "Only", "Except"]) $("mode-" + m).ariaSelected = String(mode === m);
+  $("explain").textContent = mode && t(mode === "Only" ? "onlyInfo" : "exceptInfo");
   if (!lists) return $("cards").replaceChildren(el("p", { className: "empty", textContent: failed ? t("failed") : "…" }));
   const of = (k) => lists.filter((l) => !!l.app === (k === "app"));
   $("stats").textContent = t("stats", of("app").length, of("pack").length, new Set(lists.flatMap((l) => l.sites)).size);
@@ -142,10 +145,12 @@ function draw() {
   // Searching looks everywhere, not only in the open tab
   const shown = (words.length ? lists : of(kind)).filter((l) => {
     const all = fold([l.name.tr, l.name.en, l.about?.tr, l.about?.en, ...l.sites].join(" "));
-    return words.every((w) => all.includes(w)) && (kind === "app" || !where || l.country === where);
+    return words.every((w) => all.includes(w)) && (!where || !l.country || l.country === where) && (!mode || l.mode === mode);
   });
   const by = $("sort").value;
   const name = (l) => l.name[lang] || l.name.en;
+  // Apps to unblock come first: that is what most people are here for
+  if (!by && kind === "app") shown.sort((a, b) => (a.mode === "Except") - (b.mode === "Except"));
   if (by === "name") shown.sort((a, b) => name(a).localeCompare(name(b), lang));
   if (by === "sites") shown.sort((a, b) => b.sites.length - a.sites.length);
   if (by === "votes") shown.sort((a, b) => (b.good ?? 0) - (b.bad ?? 0) - (a.good ?? 0) + (a.bad ?? 0));
@@ -222,6 +227,7 @@ for (const id of ["submit", "problem"]) {
 }
 document.querySelectorAll("dialog").forEach((d) => (d.onclick = (e) => (e.target === d || e.target.closest("[data-close]")) && d.close()));
 $("tab-app").onclick = () => ((kind = "app"), draw());
+for (const m of ["", "Only", "Except"]) $("mode-" + m).onclick = () => ((mode = m), draw());
 $("tab-pack").onclick = () => ((kind = "pack"), draw());
 for (const id of ["search", "sort", "country"]) $(id).oninput = draw;
 $("lang").onclick = () => (saved("lang", (lang = lang === "tr" ? "en" : "tr")), texts());
@@ -236,8 +242,8 @@ addEventListener("hashchange", openShared);
 
 texts();
 openShared();
-const words = ["Discord", "Roblox", "Wattpad", "YouTube", "Telegram"];
+const names = ["Discord", "Roblox", "Wattpad", "YouTube", "Telegram"];
 let at = 0;
-$("word").textContent = words[0];
-if (!media("(prefers-reduced-motion: reduce)")) setInterval(() => ($("word").textContent = words[(at = (at + 1) % words.length)]), 2200);
+$("word").textContent = names[0];
+if (!media("(prefers-reduced-motion: reduce)")) setInterval(() => ($("word").textContent = names[(at = (at + 1) % names.length)]), 2200);
 fetch("/lists").then((r) => (r.ok ? r.json() : Promise.reject())).then((x) => (lists = x), () => (failed = true)).then(texts);

@@ -5,7 +5,7 @@ use unhush_app::{app::App, model::Settings, tray};
 use unhush_core::{backend::Real, NAME};
 
 fn main() -> eframe::Result {
-    // Tarayicidan "unhush:…" ile acildi. Icerigi `community::from_link` denetler, kullanici onaylar.
+    // Tarayicidan "unhush:…" ile acildi. Icerigi `community::from_link` denetler.
     let link = std::env::args().skip(1).find(|a| a.starts_with("unhush:"));
     match std::env::args().nth(1).as_deref() {
         // Oturum acildi: "bilgisayar acilinca baslat" kapaliysa hicbir sey gorunmez

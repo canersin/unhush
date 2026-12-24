@@ -16,7 +16,7 @@ use crate::{
 use eframe::egui::{self, vec2, Layout, RichText, Sense, Ui};
 use unhush_core::{
     apps,
-    community::{self, Change, List, Problem},
+    community::{self, Change, Problem},
     config::AppMode,
     diagnose, names, strategy, transfer,
     update::{self, Download},
@@ -253,11 +253,16 @@ fn sites(app: &mut App, ui: &mut Ui, l: Lang) {
         muted(
             ui,
             match app.settings.list_mode {
-                ListMode::Only => l.t("Önerilen. Listede olmayan sitelere hiç dokunulmaz.", "Recommended. Sites not on the list are left alone."),
-                ListMode::Except => l.t("Bütün sitelere uygulanır. Bozulan bir site olursa buraya ekle.", "Applies to every site. If one breaks, add it here."),
+                ListMode::Only => {
+                    l.t("Whitelist, önerilen. Listede olmayan sitelere hiç dokunulmaz.", "Whitelist, recommended. Sites not on the list are left alone.")
+                }
+                ListMode::Except => l.t(
+                    "Blacklist. Bütün sitelere uygulanır. Bozulan bir site olursa buraya ekle.",
+                    "Blacklist. Applies to every site. If one breaks, add it here.",
+                ),
             },
         );
-        if app.model.offer_link(&app.new_site) {
+        if app.model.open_link(&app.new_site, &mut app.settings) {
             app.new_site.clear();
         }
         let parsed = parse_domain(&app.new_site);
@@ -283,13 +288,13 @@ fn sites(app: &mut App, ui: &mut Ui, l: Lang) {
             app.new_site.clear();
         }
     });
-    offered(app, ui, l);
+    arrived(app, ui, l);
     card(ui, |ui| {
         ui.label(RichText::new(l.t("Hazır gruplar", "Ready-made groups")).size(15.0));
         ui.horizontal_wrapped(|ui| {
             ui.spacing_mut().item_spacing = vec2(6.0, 6.0);
-            for list in app.model.apps() {
-                let on = List { mode: app.settings.list_mode, ..list.clone() }.missing(&app.settings).is_empty();
+            for list in app.model.apps(&app.settings) {
+                let on = list.missing(&app.settings).is_empty();
                 let (kind, icon) = if on { (Kind::Filled, Icon::Check) } else { (Kind::Tonal, Icon::Add) };
                 if pill(ui, kind, Some(icon), list.name.get(l), 0.0).clicked() {
                     app.model.toggle_app(&list, &mut app.settings);
@@ -347,32 +352,36 @@ fn count(n: usize, l: Lang) -> String {
     format!("{n} {}", l.t("site", if n == 1 { "site" } else { "sites" }))
 }
 
-/// Baglantiyla gelen liste: once ne eklenecegi gosterilir
-fn offered(app: &mut App, ui: &mut Ui, l: Lang) {
-    let Some(list) = app.model.offered.clone() else { return };
-    let new = list.missing(&app.settings);
+/// Baglantiyla gelip eklenen liste: ne geldigi gorunur, istenmezse tek dokunusla gider
+fn arrived(app: &mut App, ui: &mut Ui, l: Lang) {
+    let Some(list) = app.model.arrived.clone() else { return };
     card(ui, |ui| {
-        ui.label(RichText::new(format!("{} {}", l.t("Bu liste eklensin mi?", "Add this list?"), list.name.get(l))).size(15.0));
-        muted(
-            ui,
-            match (new.is_empty(), list.mode) {
-                (true, _) => l.t("Bu siteler zaten listende.", "You already have these sites.").to_owned(),
-                (_, ListMode::Only) => format!("{} {}", count(new.len(), l), l.t("engelden geçirileceklere eklenecek:", "will be unblocked:")),
-                (_, ListMode::Except) => {
-                    format!("{} {}", count(new.len(), l), l.t("\"bunlar hariç\" listesine eklenecek:", "will be left alone in \"All except these\":"))
-                }
-            },
-        );
-        site_names(ui, &new, l);
+        ui.label(RichText::new(format!("{} {}", l.t("Eklendi:", "Added:"), list.name.get(l))).size(15.0));
+        ui.label(RichText::new(community::effect(list.mode, l)).size(12.5).color(effect_color(list.mode)));
+        if let Some(c) = app.model.change {
+            muted(ui, change_text(c, l));
+        }
+        if let Some(note) = community::other_mode(list.mode, app.settings.list_mode, l) {
+            muted(ui, note);
+        }
+        site_names(ui, &list.sites, l);
         ui.horizontal_wrapped(|ui| {
-            if !new.is_empty() && pill(ui, Kind::Filled, Some(Icon::Add), l.t("Listeme ekle", "Add to my list"), 0.0).clicked() {
-                app.model.add_list(&list, &mut app.settings);
+            if pill(ui, Kind::Filled, None, l.t("Tamam", "OK"), 0.0).clicked() {
+                app.model.arrived = None;
             }
-            if pill(ui, Kind::Outline, None, l.t("Vazgeç", "Cancel"), 0.0).clicked() {
-                app.model.offered = None;
+            if pill(ui, Kind::Outline, Some(Icon::Close), l.t("Kaldır", "Remove"), 0.0).clicked() {
+                app.model.drop_list(&list, &mut app.settings);
             }
         });
     });
+}
+
+fn effect_color(mode: ListMode) -> egui::Color32 {
+    if mode == ListMode::Only {
+        pal().ok
+    } else {
+        pal().warn
+    }
 }
 
 fn site_names(ui: &mut Ui, sites: &[String], l: Lang) {
@@ -412,7 +421,7 @@ fn community_lists(app: &mut App, ui: &mut Ui, l: Lang) {
     card(ui, |ui| {
         ui.label(RichText::new(l.t("Topluluk listeleri", "Community lists")).size(15.0));
         muted(ui, l.t("Kendi listene eklenir. Kaldırınca ortak siteler kalır.", "Added to your own list. Shared sites stay when you remove one."));
-        if let Some(c) = app.model.change {
+        if let (Some(c), None) = (app.model.change, &app.model.arrived) {
             ui.label(RichText::new(change_text(c, l)).size(12.5).color(pal().ok));
         }
         for (i, list) in app.model.packs(&app.settings).into_iter().enumerate() {
@@ -424,7 +433,7 @@ fn community_lists(app: &mut App, ui: &mut Ui, l: Lang) {
             let about = list.about.get(l);
             let about = if about.is_empty() { count(list.sites.len(), l) } else { format!("{} · {about}", count(list.sites.len(), l)) };
             setting(ui, list.name.get(l), &about, 210.0, |ui| {
-                if on && pill(ui, Kind::Tonal, Some(Icon::Close), l.t("Kaldır", "Remove"), 0.0).clicked() {
+                if on && app.model.arrived.as_ref() != Some(&list) && pill(ui, Kind::Tonal, Some(Icon::Close), l.t("Kaldır", "Remove"), 0.0).clicked() {
                     app.model.drop_list(&list, &mut app.settings);
                 }
                 if new > 0 && pill(ui, Kind::Filled, Some(Icon::Add), &format!("{} ({new})", l.t("Ekle", "Add")), 0.0).clicked() {
@@ -437,6 +446,7 @@ fn community_lists(app: &mut App, ui: &mut Ui, l: Lang) {
                     ui.ctx().copy_text(list.link());
                 }
             });
+            ui.label(RichText::new(community::effect(list.mode, l)).size(12.5).color(effect_color(list.mode)));
             egui::CollapsingHeader::new(RichText::new(l.t("Siteleri gör", "Show the sites")).size(12.5).color(pal().muted))
                 .id_salt(("community", &list.id))
                 .show(ui, |ui| site_names(ui, &list.sites, l));
