@@ -34,6 +34,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.scale
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -448,6 +449,9 @@ private fun Exchange(s: State) = Section {
     }
     var code by remember { mutableStateOf("") }
     val found = remember(code, s.method.id, s.tr) { if (code.isBlank()) null else Native.preview(code).takeIf { it != "null" }?.let(::JSONObject) }
+    val focus = LocalFocusManager.current
+    // Klavye aşağıdaki düğmeyi kapatmasın
+    LaunchedEffect(found != null) { if (found != null) focus.clearFocus() }
     OutlinedTextField(
         code, { code = it }, Modifier.fillMaxWidth(), label = { Text(s.t("Sana verilen kod", "A code you were given")) }, maxLines = 3, isError = code.isNotBlank() && found == null,
         supportingText = if (code.isNotBlank() && found == null) ({ Text(s.t("Bu geçerli bir ayar kodu değil.", "This is not a valid settings code.")) }) else null,
