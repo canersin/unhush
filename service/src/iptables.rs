@@ -11,6 +11,8 @@ use unhush_core::config::{format_ports, parse_ports, EngineConfig};
 const POST: &str = "unhush_post";
 const PRE: &str = "unhush_pre";
 const DNS: &str = "unhush_dns";
+/// Uygulama secilmisse kurallar burada durur; POST yalniz kimin buraya girecegine bakar
+const APPS: &str = "unhush_apps";
 const FAMILIES: [&str; 2] = ["iptables", "ip6tables"];
 
 fn find(program: &str) -> Option<String> {
@@ -81,14 +83,32 @@ fn rules(program: &str, config: &EngineConfig) -> Result<(), String> {
     };
     chain(program, "mangle", POST, "POSTROUTING")?;
     chain(program, "mangle", PRE, "PREROUTING")?;
-    add(POST, &format!("! -o lo {ours} -p tcp -m multiport --dports {tcp}"), "original", 9)?;
+    let out = if let Some((only, apps)) = config.app_filter() {
+        drop_apps(program);
+        run(program, &format!("-t mangle -N {APPS}"))?;
+        // Kendi denemelerimiz: servis root'tur, uygulamamiz da pakettir. Ad sorularini sistem root ile sorar.
+        let mut uids = uids(&fs::read_to_string(PACKAGES).map_err(|e| format!("{PACKAGES}: {e}"))?, apps, only);
+        if only {
+            uids.insert(0);
+        }
+        for uid in uids {
+            run(program, &format!("-t mangle -A {POST} -m owner --uid-owner {uid} -j {}", if only { APPS } else { "RETURN" }))?;
+        }
+        if !only {
+            run(program, &format!("-t mangle -A {POST} -j {APPS}"))?;
+        }
+        APPS
+    } else {
+        POST
+    };
+    add(out, &format!("! -o lo {ours} -p tcp -m multiport --dports {tcp}"), "original", 9)?;
     if config.voice {
-        add(POST, &format!("! -o lo {ours} -p udp -m multiport --dports {udp}"), "original", 9)?;
+        add(out, &format!("! -o lo {ours} -p udp -m multiport --dports {udp}"), "original", 9)?;
     }
     add(PRE, &format!("! -i lo -p tcp -m multiport --sports {tcp}"), "reply", 3)?;
     // Baglantinin kapanisi: motor izlemeyi biraksin (zapret2 belgesindeki kurallar)
     for flag in ["FIN", "RST"] {
-        run(program, &format!("-t mangle -A {POST} ! -o lo {ours} -p tcp -m multiport --dports {tcp} --tcp-flags {flag} {flag} {queue}"))?;
+        run(program, &format!("-t mangle -A {out} ! -o lo {ours} -p tcp -m multiport --dports {tcp} --tcp-flags {flag} {flag} {queue}"))?;
         run(program, &format!("-t mangle -A {PRE} ! -i lo -p tcp -m multiport --sports {tcp} --tcp-flags {flag} {flag} {queue}"))?;
     }
     Ok(())
@@ -97,6 +117,22 @@ fn rules(program: &str, config: &EngineConfig) -> Result<(), String> {
 fn drop_both(program: &str) {
     drop_chain(program, "mangle", POST, "POSTROUTING");
     drop_chain(program, "mangle", PRE, "PREROUTING");
+    drop_apps(program);
+}
+
+fn drop_apps(program: &str) {
+    let _ = run(program, &format!("-t mangle -F {APPS}"));
+    let _ = run(program, &format!("-t mangle -X {APPS}"));
+}
+
+/// Android'in kurulu paketleri: "paket uid ..."
+const PACKAGES: &str = "/data/system/packages.list";
+const OURS: &str = "app.unhush";
+
+/// Secilen paketlerin numaralari. Telefonun ana kullanicisidir; is profilindeki kopyalar secime girmez.
+fn uids(list: &str, apps: &[String], only: bool) -> std::collections::BTreeSet<u32> {
+    let wanted = |p: &str| apps.iter().any(|a| a == p) || (only && p == OURS);
+    list.lines().filter_map(|l| l.split_once(' ')).filter(|(p, _)| wanted(p)).filter_map(|(_, rest)| rest.split(' ').next()?.parse().ok()).collect()
 }
 
 pub fn detach() {
@@ -125,5 +161,16 @@ pub fn secure_dns(port: Option<u16>) {
             eprintln!("sifreli DNS ({program}): {e}");
             drop_chain(program, "nat", DNS, "OUTPUT");
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn package_numbers() {
+        let list = "com.discord 10234 0 /data/user/0/com.discord default:x\napp.unhush 10300 0 /x\ncom.discord.beta 10400 0 /y\nbozuk\n";
+        let apps = ["com.discord".to_owned()];
+        assert_eq!(super::uids(list, &apps, false).into_iter().collect::<Vec<_>>(), [10234]);
+        assert_eq!(super::uids(list, &apps, true).into_iter().collect::<Vec<_>>(), [10234, 10300]);
     }
 }

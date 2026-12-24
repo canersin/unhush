@@ -1,10 +1,22 @@
 //! Servise gonderilen ayar. Servis `validate` disinda hicbir alana guvenmez.
-use crate::strategy::{self, Strategy};
+use crate::{
+    apps,
+    strategy::{self, Strategy},
+};
 use serde::{Deserialize, Serialize};
 use std::net::IpAddr;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize, Deserialize)]
 pub enum ListMode {
+    Only,
+    Except,
+}
+
+/// Hangi uygulamalarin baglantilari
+#[derive(Clone, Copy, Default, PartialEq, Eq, Debug, Serialize, Deserialize)]
+pub enum AppMode {
+    #[default]
+    All,
     Only,
     Except,
 }
@@ -25,6 +37,11 @@ pub struct EngineConfig {
     pub adapt: bool,
     pub tcp_ports: String,
     pub udp_ports: String,
+    #[serde(default)]
+    pub app_mode: AppMode,
+    /// Adlar `apps` modulundeki gibi
+    #[serde(default)]
+    pub apps: Vec<String>,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize, Deserialize)]
@@ -33,10 +50,12 @@ pub enum ConfigError {
     EmptyList,
     BadSite,
     BadPorts,
+    BadApp,
     TooLong,
 }
 
 const MAX_ENTRIES: usize = 5000;
+const MAX_APPS: usize = 200;
 
 /// Alt alan adlari cok ve degisken oldugu icin bu servislerin kendi IP araliklari eklenir.
 const KNOWN_NETS: &[(&str, &str)] = &[("discord.com", "162.159.128.0/20"), ("roblox.com", "128.116.0.0/17")];
@@ -44,7 +63,7 @@ const KNOWN_NETS: &[(&str, &str)] = &[("discord.com", "162.159.128.0/20"), ("rob
 impl EngineConfig {
     pub fn validate(&self) -> Result<&'static Strategy, ConfigError> {
         let s = strategy::find(&self.strategy).ok_or(ConfigError::UnknownStrategy)?;
-        if self.sites.len().max(self.except.len()).max(self.ips.len()) > MAX_ENTRIES {
+        if self.sites.len().max(self.except.len()).max(self.ips.len()) > MAX_ENTRIES || self.apps.len() > MAX_APPS {
             return Err(ConfigError::TooLong);
         }
         // Yalniz zaten sade yazilmis adlar gecer: parse_domain'in ciktisi kendisidir
@@ -54,11 +73,19 @@ impl EngineConfig {
         if parse_ports(&self.tcp_ports).is_none() || parse_ports(&self.udp_ports).is_none() {
             return Err(ConfigError::BadPorts);
         }
+        if !self.apps.iter().all(|a| apps::valid(a)) {
+            return Err(ConfigError::BadApp);
+        }
         // Bos liste motorda "her site" demektir
         if self.sites.is_empty() && (self.list_mode == ListMode::Only || s.needs_ips) {
             return Err(ConfigError::EmptyList);
         }
         Ok(s)
+    }
+
+    /// Uygulama secimi varsa: (yalniz bunlar mi, adlar). Bos liste secim sayilmaz.
+    pub fn app_filter(&self) -> Option<(bool, &[String])> {
+        (self.app_mode != AppMode::All && !self.apps.is_empty()).then_some((self.app_mode == AppMode::Only, &self.apps))
     }
 
     /// Motorun IP listesi. Bos liste "her adres" demek oldugu icin en az bir satir vardir.
@@ -111,6 +138,8 @@ pub(crate) fn sample() -> EngineConfig {
         adapt: false,
         tcp_ports: "443".into(),
         udp_ports: "50000-50100".into(),
+        app_mode: AppMode::Except,
+        apps: vec!["discord".into()],
     }
 }
 
@@ -148,6 +177,7 @@ mod tests {
         bad(|c| c.except = vec!["a.com\n--new".into()], ConfigError::BadSite);
         bad(|c| c.tcp_ports = "443 accept".into(), ConfigError::BadPorts);
         bad(|c| c.sites.clear(), ConfigError::EmptyList);
+        bad(|c| c.apps = vec!["a\" } accept".into()], ConfigError::BadApp);
     }
 
     #[test]

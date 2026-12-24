@@ -17,6 +17,8 @@ mod socket;
 #[cfg(all(any(target_os = "linux", target_os = "android", target_os = "freebsd"), not(feature = "vpn")))]
 mod users;
 
+#[cfg(all(target_os = "linux", not(feature = "vpn")))]
+mod linux_apps;
 // `vpn`: servis ayri bir program degil, Android uygulamasinin icinde calisir
 #[cfg(all(any(target_os = "linux", target_os = "android"), not(feature = "vpn")))]
 mod linux;

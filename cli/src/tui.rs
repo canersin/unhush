@@ -23,7 +23,9 @@ use std::{
 };
 use traffic::{human, Traffic};
 use unhush_core::{
+    apps,
     backend::{Real, World},
+    config::AppMode,
     i18n::Lang,
     model::{issue_url, parse_domain, problem_report, quick, valid_ports, ListMode, Model, Outcome, Power, Settings, SiteState},
     names,
@@ -53,6 +55,7 @@ const PANELS: [Panel; 4] = [Panel::Status, Panel::Sites, Panel::Methods, Panel::
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum Field {
     Site,
+    App,
     TcpPorts,
     UdpPorts,
     Timeout,
@@ -71,6 +74,8 @@ enum Act {
     Mode,
     Group(usize),
     RemoveSite(String),
+    Apps,
+    RemoveApp(String),
     Method(&'static str),
     Dns,
     Adapt,
@@ -394,7 +399,7 @@ impl Tui {
             KeyCode::Home => 0,
             KeyCode::End => last,
             KeyCode::Enter | KeyCode::Char(' ') => return self.act(rows[at].act.clone()),
-            KeyCode::Delete | KeyCode::Char('x') if matches!(rows[at].act, Act::RemoveSite(_)) => return self.act(rows[at].act.clone()),
+            KeyCode::Delete | KeyCode::Char('x') if matches!(rows[at].act, Act::RemoveSite(_) | Act::RemoveApp(_)) => return self.act(rows[at].act.clone()),
             _ => return,
         };
     }
@@ -446,7 +451,7 @@ impl Tui {
                 if let Some(r) = rows.get(i).filter(|r| r.act != Act::None) {
                     self.cursor[panel] = i;
                     // Yanlislikla site silinmesin: ilk tik secer, ikincisi siler
-                    if again || !matches!(r.act, Act::RemoveSite(_)) {
+                    if again || !matches!(r.act, Act::RemoveSite(_) | Act::RemoveApp(_)) {
                         self.act(r.act.clone());
                     }
                 }
@@ -466,6 +471,14 @@ impl Tui {
                     None
                 }
                 None => Some(l.t("Geçerli bir site adresi yaz.", "Enter a valid site address.")),
+            },
+            Field::App => match apps::resolve(&apps::installed(l), value) {
+                Ok(a) => {
+                    a.pick(&mut self.s.apps);
+                    None
+                }
+                Err(close) if close.is_empty() => Some(l.t("Böyle bir uygulama yok. Liste: unhush apps list", "No such app. See: unhush apps list")),
+                Err(_) => Some(l.t("Birden çok uygulamaya uyuyor, adını tam yaz.", "Matches more than one app, type the full name.")),
             },
             Field::TcpPorts | Field::UdpPorts if !valid_ports(value) => Some(l.t("Örnek: 443 ya da 80,443,50000-50100", "Example: 443 or 80,443,50000-50100")),
             Field::TcpPorts => {
@@ -532,6 +545,14 @@ impl Tui {
                     PRESETS[i].add(list);
                 }
             }
+            Act::Apps => {
+                self.s.app_mode = match self.s.app_mode {
+                    AppMode::All => AppMode::Only,
+                    AppMode::Only => AppMode::Except,
+                    AppMode::Except => AppMode::All,
+                }
+            }
+            Act::RemoveApp(a) => self.s.apps.retain(|x| *x != a),
             Act::RemoveSite(d) => self.list().retain(|s| *s != d),
             Act::Method(id) => self.s.strategy = id.into(),
             Act::Dns => self.s.dns ^= true,
@@ -547,7 +568,7 @@ impl Tui {
             }
             Act::Edit(field) => {
                 let value = match field {
-                    Field::Site => String::new(),
+                    Field::Site | Field::App => String::new(),
                     Field::TcpPorts => self.s.tcp_ports.clone(),
                     Field::UdpPorts => self.s.udp_ports.clone(),
                     Field::Timeout => self.s.timeout.to_string(),
@@ -687,6 +708,25 @@ impl Tui {
                 .key("g")
                 .note(l.t("IP adresin ve site listen içinde yok.", "It has no IP address or site list.")),
         ];
+        if apps::supported() {
+            rows.push(row("", "", Act::None));
+            let text = match s.app_mode {
+                AppMode::All => l.t("Hepsi", "All"),
+                AppMode::Only => l.t("Yalnız bunlar", "Only these"),
+                AppMode::Except => l.t("Bunlar hariç", "All except"),
+            };
+            let mode = row(l.t("Uygulamalar", "Apps"), text, Act::Apps);
+            rows.push(if s.app_mode != AppMode::All && s.apps.is_empty() {
+                mode.note(l.t("Uygulama seçene kadar hepsine uygulanır.", "Applies to every app until you pick one."))
+            } else {
+                mode.note(l.t("Hangi uygulamalara dokunulacağı. Enter değiştirir.", "Which apps are affected. Enter switches."))
+            });
+            if s.app_mode != AppMode::All {
+                rows.push(row(l.t("Uygulama ekle", "Add an app"), "", Act::Edit(Field::App)));
+                let note = l.t("Enter ya da x uygulamayı listeden çıkarır.", "Enter or x takes the app off the list.");
+                rows.extend(s.apps.iter().map(|a| row(a, "×", Act::RemoveApp(a.clone())).tone(Tone::Muted).note(note)));
+            }
+        }
         if LINUX && m.reachable.is_some() {
             rows.push(row("", "", Act::None));
             if m.reachable == Some(false) {
@@ -860,6 +900,7 @@ impl Tui {
         } else if let Some((field, value)) = &self.input {
             let title = match field {
                 Field::Site => l.t("Site adresi, örn. discord.com", "Site address, e.g. discord.com"),
+                Field::App => l.t("Uygulama adı, örn. Discord", "App name, e.g. Discord"),
                 Field::TcpPorts => l.t("TCP portları", "TCP ports"),
                 Field::UdpPorts => l.t("UDP portları", "UDP ports"),
                 Field::Timeout => l.t("Kaç saniye beklensin (1-30)", "Seconds to wait (1-30)"),
@@ -1240,6 +1281,22 @@ mod tests {
         assert!(!t.done(), "kapatma istegi servise ulasmadan cikilmamali");
         until(&mut t, |t| t.done());
         assert_eq!(t.model.power, Power::Off);
+    }
+
+    #[test]
+    fn apps_are_switched_and_removed() {
+        if !apps::supported() {
+            return;
+        }
+        let mut t = open(Fake::default(), Lang::En);
+        t.s.apps = vec!["discord".into(), "firefox".into()];
+        choose(&mut t, Act::Apps);
+        assert_eq!(t.s.app_mode, AppMode::Only);
+        choose(&mut t, Act::RemoveApp("discord".into()));
+        assert_eq!(t.s.engine_config().apps, ["firefox"]);
+        choose(&mut t, Act::Apps);
+        choose(&mut t, Act::Apps);
+        assert_eq!((t.s.app_mode, t.s.engine_config().apps.len()), (AppMode::All, 0));
     }
 
     #[test]

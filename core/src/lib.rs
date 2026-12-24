@@ -1,4 +1,5 @@
 //! Arayuz, komut satiri, servis ve ileride Android'in ortak kismi.
+pub mod apps;
 pub mod backend;
 pub mod client;
 pub mod config;

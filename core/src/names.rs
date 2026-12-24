@@ -47,6 +47,7 @@ pub fn error(e: &ServiceError, l: Lang) -> String {
             l.t("Port ayarı geçersiz. Gelişmiş sayfasından düzelt.", "The port setting is invalid. Fix it on the Advanced page.").into()
         }
         ServiceError::Config(ConfigError::BadSite) => l.t("Listede geçersiz bir site var.", "There is an invalid site on the list.").into(),
+        ServiceError::Config(ConfigError::BadApp) => l.t("Listede geçersiz bir uygulama adı var.", "There is an invalid app name on the list.").into(),
         ServiceError::Config(ConfigError::TooLong) => l.t("Site listesi çok uzun.", "The site list is too long.").into(),
         ServiceError::Config(ConfigError::UnknownStrategy) | ServiceError::BadRequest => {
             l.t("Uygulama ile servis farklı sürüm. Uygulamayı yeniden kur.", "The app and its service are different versions. Reinstall the app.").into()

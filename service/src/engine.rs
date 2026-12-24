@@ -19,11 +19,12 @@ use std::{
     time::{Duration, Instant},
 };
 use unhush_core::{
-    config::{EngineConfig, ListMode},
+    config::{AppMode, EngineConfig, ListMode},
     proto::{Request, Response, ServiceError, Status},
     strategy::Strategy,
 };
 
+#[allow(clippy::large_enum_variant)] // istekler tek tek islenir, kuyrukta birikmez
 pub enum Msg {
     /// `adapting`: istek kullanicidan degil, servisin kendi aramasindan; aramanin basladigi andaki sayac
     Request { request: Request, adapting: Option<u64>, reply: Sender<Response> },
@@ -211,6 +212,8 @@ impl Service {
 
     fn start(&mut self, config: EngineConfig, temporary: bool) -> Result<(), ServiceError> {
         let strategy = config.validate().map_err(ServiceError::Config)?;
+        // Aramayi Unhush'in kendisi yapar: uygulama secimi sonucu etkilememeli
+        let config = if temporary { EngineConfig { app_mode: AppMode::All, ..config } } else { config };
         self.stop();
         let mut command = command(&self.engine, strategy, &config)?;
         platform::before_spawn(&mut command);
@@ -350,6 +353,8 @@ pub fn check(options: Options) -> io::Result<()> {
                 // winws2 ayni filtreyle ikinci kez acilmaz: her denemenin filtresi farkli olsun
                 tcp_ports: format!("443,{}", 1000 + commands.len()),
                 udp_ports: "50000-50100".into(),
+                app_mode: if list_mode == ListMode::Only { AppMode::Only } else { AppMode::Except },
+                apps: vec!["discord.exe".into()],
             };
             let mut c = command(&options.engine, s, &config).map_err(|e| io::Error::other(format!("{e:?}")))?;
             platform::before_spawn(&mut c);

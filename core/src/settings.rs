@@ -1,6 +1,6 @@
 //! Kullanicinin ayarlari; arayuz ve komut satiri ayni dosyayi kullanir.
 use crate::{
-    config::{EngineConfig, ListMode},
+    config::{AppMode, EngineConfig, ListMode},
     i18n::Lang,
     presets::{self, Target, PRESETS},
     strategy::{self, quick, Strategy},
@@ -26,6 +26,8 @@ pub struct Settings {
     pub list_mode: ListMode,
     pub sites: Vec<String>,
     pub except: Vec<String>,
+    pub app_mode: AppMode,
+    pub apps: Vec<String>,
     pub strategy: String,
     pub tcp_ports: String,
     pub udp_ports: String,
@@ -52,6 +54,8 @@ impl Default for Settings {
             list_mode: ListMode::Only,
             sites,
             except: vec![],
+            app_mode: AppMode::All,
+            apps: vec![],
             strategy: quick()[0].id.into(),
             tcp_ports: "443".into(),
             udp_ports: "50000-50100".into(),
@@ -109,6 +113,9 @@ impl Settings {
             adapt: self.adapt,
             tcp_ports: self.tcp_ports.clone(),
             udp_ports: self.udp_ports.clone(),
+            // Etkisi olmayan bir degisiklik motoru yeniden baslatmasin
+            app_mode: if self.apps.is_empty() { AppMode::All } else { self.app_mode },
+            apps: if self.app_mode == AppMode::All { vec![] } else { self.apps.clone() },
         }
     }
 

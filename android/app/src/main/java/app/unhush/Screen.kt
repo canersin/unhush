@@ -43,6 +43,8 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import org.json.JSONArray
 
 private enum class Page(val icon: Icon) { Home(Icon.Home), Sites(Icon.Globe), Methods(Icon.Tune), Settings(Icon.Settings), Advanced(Icon.Code) }
@@ -258,6 +260,7 @@ private fun Sites(s: State) {
             s.presets.forEachIndexed { i, p -> FilterChip(p.on, { Unhush.act("preset", "index" to i, "on" to !p.on) }, { Text(p.name) }) }
         }
     }
+    Apps(s)
     Section {
         var text by rememberSaveable { mutableStateOf("") }
         val add = {
@@ -283,6 +286,52 @@ private fun Sites(s: State) {
         }
         if (s.list.isEmpty()) Muted(s.t("Liste boş.", "The list is empty."))
     }
+}
+
+private data class Installed(val id: String, val name: String)
+
+/** Menüde görünen uygulamalar, ada göre */
+private fun installed(context: Context): List<Installed> {
+    val pm = context.packageManager
+    val found = pm.queryIntentActivities(Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER), 0)
+    return found.map { Installed(it.activityInfo.packageName, it.loadLabel(pm).toString()) }.filter { it.id != context.packageName }.distinctBy { it.id }.sortedBy { it.name.lowercase() }
+}
+
+@Composable
+private fun Apps(s: State) = Section {
+    Text(s.t("Uygulamalar", "Apps"), style = MaterialTheme.typography.titleMedium)
+    Choice(
+        listOf("All" to s.t("Hepsi", "All"), "Only" to s.t("Seçilenler", "Only picked"), "Except" to s.t("Seçilen hariç", "Not picked")), s.appMode,
+    ) { Unhush.set("app_mode" to it) }
+    Muted(
+        when {
+            s.appMode == "All" -> s.t("Bütün uygulamalara uygulanır.", "Applies to every app.")
+            s.apps.isEmpty() -> s.t("Uygulama seçene kadar hepsine uygulanır.", "Applies to every app until you pick some.")
+            s.appMode == "Only" -> s.t("Diğer uygulamalara dokunulmaz.", "Other apps are left alone.")
+            else -> s.t("Seçtiklerine dokunulmaz. Bozulan bir uygulama olursa buraya ekle.", "The apps you pick are left alone. Add an app here if it breaks.")
+        },
+    )
+    if (s.appMode == "All") return@Section
+    val context = LocalContext.current
+    // Yüzlerce uygulamanın adını okumak sürer: ekran beklemesin
+    val all by produceState<List<Installed>?>(null) { value = withContext(Dispatchers.IO) { installed(context) } }
+    var text by rememberSaveable { mutableStateOf("") }
+    val pick = { id: String, on: Boolean -> Unhush.set("apps" to JSONArray(if (on) s.apps + id else s.apps - id)) }
+    val names = all.orEmpty().associate { it.id to it.name }
+    s.apps.forEach { AppRow(names[it] ?: it, true) { on -> pick(it, on) } }
+    OutlinedTextField(text, { text = it }, Modifier.fillMaxWidth(), label = { Text(s.t("Uygulama ara", "Search apps")) }, singleLine = true)
+    if (all == null) LinearProgressIndicator(Modifier.fillMaxWidth())
+    val found = all.orEmpty().filter { it.id !in s.apps && (it.name.contains(text.trim(), true) || it.id.contains(text.trim(), true)) }
+    found.take(if (text.isBlank()) 8 else 30).forEach { AppRow(it.name, false) { on -> pick(it.id, on) } }
+    if (text.isBlank() && found.size > 8) Muted(s.t("${found.size - 8} uygulama daha var, adıyla ara.", "${found.size - 8} more apps, search by name."))
+}
+
+@Composable
+private fun AppRow(name: String, on: Boolean, change: (Boolean) -> Unit) = Row(
+    Modifier.fillMaxWidth().toggleable(on, role = Role.Checkbox, onValueChange = change), verticalAlignment = Alignment.CenterVertically,
+) {
+    Text(name, Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
+    Checkbox(on, null, Modifier.padding(12.dp))
 }
 
 // ---- yöntemler

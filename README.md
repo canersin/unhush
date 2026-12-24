@@ -35,6 +35,7 @@ It runs on Linux, Windows, macOS, Android, OpenWrt and Entware routers, and Free
 - **Adapts.** If sites stop opening on a new network, it searches again by itself and remembers the result for that provider.
 - **Encrypted DNS**, so the provider cannot hand out wrong addresses.
 - **Whitelist or blacklist.** By default only the sites you list are touched. Ready-made groups for Discord, Roblox, YouTube, Instagram, X, Reddit, Wikipedia and more.
+- **Pick the apps.** Apply it to every app, only the ones you pick, or all but those. Linux with systemd and nftables, Windows and Android.
 - **Discord voice** on Linux, Windows, FreeBSD and Android with root.
 - **Cleans up after itself.** Network settings go back when it stops, even if it crashes. If a new setup cuts your internet, it returns to the old one within 15 seconds.
 - **Three ways to use it:** a desktop app, a full-screen terminal interface with shortcuts and mouse, and a scriptable command line. All three share the same settings.
@@ -76,6 +77,7 @@ What has been tried so far:
 
 | | Tried on | Not tried yet |
 |---|---|---|
+| Picking apps | Debian 12, Android's VPN mode in an emulator | real Windows, a phone with root |
 | Linux | systemd, OpenRC, runit, s6, dinit and sysvinit; nftables and iptables | building with Nix |
 | Android | with root on a blocked line | the VPN mode on a blocked line |
 | OpenWrt | 25.12 on x86 in a virtual machine | real routers, ARM |
@@ -223,6 +225,7 @@ unhush find              # find what works and turn it on
 unhush on                # or: off
 unhush add youtube example.com
 unhush mode except       # everything except the listed sites
+unhush apps add discord  # pick an app, then: unhush apps only | except | all
 unhush test              # exits with 0 only if every site opens
 unhush status --json
 unhush doctor            # what is missing, what may conflict
@@ -264,6 +267,7 @@ A second small process watches the service. If the service is killed, it removes
 - When a site's IP address itself is blocked, no such tool can help. Only a VPN can, and Unhush tells you when that is the case.
 - It does not hide your IP address or make you anonymous.
 - It gets in the way of an active VPN. Turn one of them off.
+- Picking apps on Linux works for apps opened from the menu. Apps started in a terminal count as the terminal. A change applies to new connections.
 - Read-only systems such as Silverblue or SteamOS are not supported yet.
 
 ## Files and folders
@@ -282,6 +286,7 @@ Start with `unhush doctor`, or **Advanced > System check** in the app.
 - **Nothing opens:** run the search again, then the deep search. Methods stop working when a provider changes its filter.
 - **It opens in one browser only:** the other one may use its own DNS or still remember the old address. Restart it.
 - **A site broke in blacklist mode:** add that site to the list, or go back to whitelist mode.
+- **A picked app is not affected:** close it fully and open it from the menu again. On Windows the name must match the program file, such as `discord.exe`.
 - **Discord opens but voice does not:** check that Discord voice is on. macOS and Android without root cannot do it.
 - **Another zapret, GoodbyeDPI or VPN is running:** Unhush finds it and tells you. Use one at a time.
 - **The service does not start on Fedora:** `ausearch -m avc -c unhush-service` shows whether SELinux stopped it.

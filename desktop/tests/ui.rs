@@ -502,3 +502,30 @@ fn readme_pictures() {
         film(&mut h, 26);
     }
 }
+
+#[test]
+fn apps_can_be_picked() {
+    use unhush_core::{apps::AppInfo, config::AppMode};
+    if !unhush_core::apps::supported() {
+        return;
+    }
+    for (width, lang) in [(400.0, Lang::Tr), (1100.0, Lang::En)] {
+        let mut h = harness((width, 1100.0), lang);
+        let app = |id: &str, name: &str| AppInfo { id: id.into(), name: name.into(), also: vec![] };
+        *h.state_mut().apps.lock().unwrap() = Some(vec![app("com.discordapp.Discord", "Discord"), app("firefox", "Firefox"), app("steam-app570", "Dota 2")]);
+        h.state_mut().page = Page::Sites;
+        (0..30).for_each(|_| h.step());
+        assert!(h.query_by_label("Firefox").is_none(), "secim kapaliyken liste gorunmez");
+        h.get_by_label(lang.t("Yalnız bu uygulamalar", "Only these apps")).click();
+        (0..30).for_each(|_| h.step());
+        h.get_by_label("Firefox").click();
+        (0..30).for_each(|_| h.step());
+        let c = h.state().settings.engine_config();
+        assert_eq!((c.app_mode, c.apps), (AppMode::Only, vec!["firefox".to_owned()]));
+        assert_fits(&h, width, "uygulamalar");
+        shot(&mut h, &format!("apps-{lang:?}-{width}"));
+        h.get_by_label("Firefox").click();
+        (0..30).for_each(|_| h.step());
+        assert_eq!(h.state().settings.engine_config().app_mode, AppMode::All, "bos secim hepsi demektir");
+    }
+}

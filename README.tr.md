@@ -35,6 +35,7 @@ Linux, Windows, macOS, Android, OpenWrt ve Entware modemler ile FreeBSD'de çal�
 - **Uyum sağlar.** Yeni bir ağda siteler açılmazsa kendiliğinden yeniden arar ve sonucu o sağlayıcı için hatırlar.
 - **Şifreli DNS**, sağlayıcı yanlış adres veremesin diye.
 - **Whitelist ya da blacklist.** Başta yalnız listendeki sitelere dokunur. Discord, Roblox, YouTube, Instagram, X, Reddit, Wikipedia ve başkaları için hazır gruplar var.
+- **Uygulama seçme.** Bütün uygulamalara, yalnız seçtiklerine ya da seçtiklerin dışındakilere uygulanır. systemd ve nftables kullanan Linux'larda, Windows'ta ve Android'de.
 - **Discord sesli sohbet**: Linux, Windows, FreeBSD ve root'lu Android'de.
 - **Arkasını toplar.** Durunca, hatta çökünce bile ağ ayarları eski haline döner. Yeni ayar interneti keserse 15 saniye içinde öncekine geçer.
 - **Üç kullanım yolu:** masaüstü uygulaması, kısayollu ve fareli tam ekran terminal arayüzü, betiklere uygun komut satırı. Üçü aynı ayarları kullanır.
@@ -76,6 +77,7 @@ Aynı sayfadaki `SHA256SUMS.txt` ile indirdiğini denetleyebilirsin: `sha256sum 
 
 | | Denendi | Henüz denenmedi |
 |---|---|---|
+| Uygulama seçme | Debian 12, emülatörde Android'in VPN modu | gerçek Windows, root'lu telefon |
 | Linux | systemd, OpenRC, runit, s6, dinit ve sysvinit; nftables ve iptables | Nix ile derleme |
 | Android | root ile, engelli bir hatta | VPN modu, engelli bir hatta |
 | OpenWrt | 25.12, x86, sanal makinede | gerçek modemler, ARM |
@@ -223,6 +225,7 @@ unhush find              # çalışanı bulur ve açar
 unhush on                # ya da: off
 unhush add youtube example.com
 unhush mode except       # listedekiler hariç hepsi
+unhush apps add discord  # uygulama seçer, sonra: unhush apps only | except | all
 unhush test              # yalnız bütün siteler açılırsa 0 ile çıkar
 unhush status --json
 unhush doctor            # ne eksik, ne çakışabilir
@@ -264,6 +267,7 @@ Küçük ikinci bir süreç servisi izler. Servis öldürülürse güvenlik duva
 - Bir sitenin IP adresi engelliyse bu tür hiçbir araç açamaz. Yalnız VPN açar; durum buysa Unhush söyler.
 - IP adresini gizlemez, seni anonim yapmaz.
 - Açık bir VPN ile çakışır. İkisinden birini kapat.
+- Linux'ta uygulama seçme, menüden açılan uygulamalarda çalışır. Terminalden açılanlar terminalin kendisi sayılır. Değişiklik yeni bağlantılara işler.
 - Silverblue ve SteamOS gibi salt okunur sistemler henüz desteklenmiyor.
 
 ## Dosyalar ve klasörler
@@ -282,6 +286,7 @@ Küçük ikinci bir süreç servisi izler. Servis öldürülürse güvenlik duva
 - **Hiçbir şey açılmıyor:** aramayı, sonra derin aramayı çalıştır. Sağlayıcı filtresini değiştirince eski yöntem işe yaramaz olabilir.
 - **Yalnız bir tarayıcıda açılıyor:** öteki kendi DNS'ini kullanıyor ya da eski adresi hatırlıyor olabilir. Yeniden başlat.
 - **Blacklist modunda bir site bozuldu:** o siteyi listeye ekle ya da whitelist moduna dön.
+- **Seçilen uygulamaya işlemiyor:** tamamen kapatıp menüden yeniden aç. Windows'ta ad, program dosyasının adı olmalı, örneğin `discord.exe`.
 - **Discord açılıyor, ses gelmiyor:** Discord sesli sohbetin açık olduğuna bak. macOS ve root'suz Android bunu yapamaz.
 - **Başka bir zapret, GoodbyeDPI ya da VPN çalışıyor:** Unhush bulup söyler. Aynı anda birini kullan.
 - **Fedora'da servis başlamıyor:** `ausearch -m avc -c unhush-service`, SELinux'un durdurup durdurmadığını gösterir.

@@ -14,7 +14,7 @@ use crate::{
     widgets::*,
 };
 use eframe::egui::{self, vec2, Layout, RichText, Sense, Ui};
-use unhush_core::{names, presets::PRESETS, strategy};
+use unhush_core::{apps, config::AppMode, names, presets::PRESETS, strategy};
 
 pub fn show(app: &mut App, ui: &mut Ui) {
     let l = app.settings.lang;
@@ -234,6 +234,13 @@ fn sites(app: &mut App, ui: &mut Ui, l: Lang) {
             }
         });
     });
+    if apps::supported() {
+        app_choice(app, ui, l);
+    }
+    let list = match app.settings.list_mode {
+        ListMode::Only => &mut app.settings.sites,
+        ListMode::Except => &mut app.settings.except,
+    };
     card(ui, |ui| {
         ui.label(RichText::new(format!("{} {}", list.len(), l.t("site", if list.len() == 1 { "site" } else { "sites" }))).size(12.5).color(pal().muted));
         if list.is_empty() {
@@ -258,6 +265,91 @@ fn sites(app: &mut App, ui: &mut Ui, l: Lang) {
         }
         if let Some(i) = remove {
             list.remove(i);
+        }
+    });
+}
+
+/// Hangi uygulamalara dokunulacagi
+fn app_choice(app: &mut App, ui: &mut Ui, l: Lang) {
+    const SHOWN: usize = 8;
+    card(ui, |ui| {
+        ui.label(RichText::new(l.t("Uygulamalar", "Apps")).size(15.0));
+        segmented(
+            ui,
+            "app-mode",
+            &mut app.settings.app_mode,
+            &[
+                (AppMode::All, l.t("Hepsi", "All apps")),
+                (AppMode::Only, l.t("Yalnız bu uygulamalar", "Only these apps")),
+                (AppMode::Except, l.t("Bu uygulamalar hariç", "All except these apps")),
+            ],
+        );
+        let mode = app.settings.app_mode;
+        muted(
+            ui,
+            match mode {
+                AppMode::All => l.t("Hangi uygulamadan girdiğin fark etmez.", "It does not matter which app you use."),
+                _ if app.settings.apps.is_empty() => l.t("Uygulama seçene kadar hepsine uygulanır.", "Applies to every app until you pick one."),
+                AppMode::Only => l.t("Diğer uygulamalara hiç dokunulmaz.", "Other apps are left alone."),
+                AppMode::Except => l.t("Bozulan ya da takılan bir uygulama olursa buraya ekle.", "Add an app here if it breaks or lags."),
+            },
+        );
+        if mode == AppMode::All {
+            return;
+        }
+        let known = app.apps.lock().unwrap_or_else(|e| e.into_inner()).clone();
+        let asked = ui.scope_id().with("asked");
+        if known.is_none() && !ui.data_mut(|d| std::mem::replace(d.get_temp_mut_or(asked, false), true)) {
+            app.load_apps(ui.ctx());
+        }
+        let known = known.unwrap_or_default();
+        let picked = &mut app.settings.apps;
+        let mut drop = None;
+        ui.horizontal_wrapped(|ui| {
+            ui.spacing_mut().item_spacing = vec2(6.0, 6.0);
+            for a in apps::picked(&known, picked) {
+                if pill(ui, Kind::Filled, Some(Icon::Close), &a.name, 0.0).on_hover_text(l.t("Çıkar", "Remove")).clicked() {
+                    drop = Some(a);
+                }
+            }
+        });
+        if let Some(a) = drop {
+            a.drop_from(picked);
+        }
+        let hint = if cfg!(windows) {
+            l.t("Açık programlarda ara ya da yaz: discord.exe", "Search open programs, or type: discord.exe")
+        } else {
+            l.t("Uygulama ara, örn. Discord", "Search apps, e.g. Discord")
+        };
+        let width = ui.available_width();
+        let enter = text_field(ui, &mut app.new_app, hint, width).lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
+        let word = app.new_app.trim().to_lowercase();
+        let mut add = if enter { apps::resolve(&known, &word).ok() } else { None };
+        let free = known.iter().filter(|a| !picked.iter().any(|p| a.is(p)));
+        let found: Vec<_> = free.filter(|a| a.name.to_lowercase().contains(&word) || a.id.to_lowercase().contains(&word)).collect();
+        ui.horizontal_wrapped(|ui| {
+            ui.spacing_mut().item_spacing = vec2(6.0, 6.0);
+            for a in found.iter().take(SHOWN) {
+                if pill(ui, Kind::Tonal, Some(Icon::Add), &a.name, 0.0).on_hover_text(&a.id).clicked() {
+                    add = Some((*a).clone());
+                }
+            }
+        });
+        if found.len() > SHOWN {
+            muted(ui, format!("{} {}", found.len() - SHOWN, l.t("uygulama daha var, adını yaz.", "more, type a name to find them.")));
+        }
+        if let Some(a) = add {
+            a.pick(picked);
+            app.new_app.clear();
+        }
+        let note = if cfg!(windows) {
+            l.t("Program listede yoksa önce onu aç.", "If a program is missing, open it first.")
+        } else {
+            l.t("Uygulamayı menüden aç; terminalden açılanlar tanınmaz.", "Open the app from your menu; apps started in a terminal are not recognized.")
+        };
+        muted(ui, note);
+        if cfg!(windows) && pill(ui, Kind::Tonal, Some(Icon::Refresh), l.t("Listeyi yenile", "Refresh the list"), 0.0).clicked() {
+            app.load_apps(ui.ctx());
         }
     });
 }

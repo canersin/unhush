@@ -304,7 +304,7 @@ pub fn problem_report(settings: &Settings, model: &Model) -> String {
     let sites = model.sites.iter().map(|(_, s)| format!("{s:?}")).collect::<Vec<_>>().join(", ");
     let system = if crate::system::SUPPORTED { crate::system::summary() + "\n" } else { String::new() };
     let text = format!(
-        "{} {} | {} | {} {}\n{system}service: {:?}, power: {:?}, adapting: {}\nmethod: {}, mode: {:?}, dns: {}, adapt: {}, voice: {}, ports: {} / {}\nsites: {sites}\ntried: {tried}\nother programs: {conflicts}\nerror: {:?}\ncrash: {}\n--- engine\n{}\n",
+        "{} {} | {} | {} {}\n{system}service: {:?}, power: {:?}, adapting: {}\nmethod: {}, mode: {:?}, apps: {:?} ({}), dns: {}, adapt: {}, voice: {}, ports: {} / {}\nsites: {sites}\ntried: {tried}\nother programs: {conflicts}\nerror: {:?}\ncrash: {}\n--- engine\n{}\n",
         crate::NAME,
         crate::VERSION,
         crate::engine_version(),
@@ -315,6 +315,8 @@ pub fn problem_report(settings: &Settings, model: &Model) -> String {
         model.adapting,
         s.strategy,
         s.list_mode,
+        s.app_mode,
+        s.apps.len(),
         s.dns,
         s.adapt,
         s.voice,

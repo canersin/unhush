@@ -54,10 +54,31 @@ pub fn connect(ip: IpAddr, host: &str, timeout: Duration) -> Option<Tls> {
     open_tls(ip, host, Hello::Small, timeout, None)
 }
 
+/// Uygulama secilmisken de Unhush'in kendi denemeleri motordan gecmelidir. Linux'ta kural onlari bu oncelikten tanir:
+/// yalniz cekirdegin icindedir, pakete yazilmaz, yetki istemez ve baska bir seyin varsayilani degildir.
+pub const OWN_PRIORITY: i32 = 5;
+
+#[cfg(target_os = "linux")]
+fn dial(to: &SocketAddr, timeout: Duration) -> std::io::Result<TcpStream> {
+    let s = socket2::Socket::new(socket2::Domain::for_address(*to), socket2::Type::STREAM, None)?;
+    let priority = OWN_PRIORITY;
+    unsafe {
+        let (value, size) = (&raw const priority, size_of::<i32>() as libc::socklen_t);
+        libc::setsockopt(std::os::fd::AsRawFd::as_raw_fd(&s), libc::SOL_SOCKET, libc::SO_PRIORITY, value.cast(), size);
+    }
+    s.connect_timeout(&(*to).into(), timeout)?;
+    Ok(s.into())
+}
+
+#[cfg(not(target_os = "linux"))]
+fn dial(to: &SocketAddr, timeout: Duration) -> std::io::Result<TcpStream> {
+    TcpStream::connect_timeout(to, timeout)
+}
+
 fn open_tls(ip: IpAddr, host: &str, hello: Hello, timeout: Duration, proxy: Option<u16>) -> Option<Tls> {
     let tcp = match proxy {
         Some(port) => socks(port, ip, timeout)?,
-        None => TcpStream::connect_timeout(&SocketAddr::new(ip, 443), timeout).ok()?,
+        None => dial(&SocketAddr::new(ip, 443), timeout).ok()?,
     };
     tcp.set_read_timeout(Some(timeout)).ok()?;
     tcp.set_write_timeout(Some(timeout)).ok()?;

@@ -27,15 +27,21 @@ class Tunnel : VpnService() {
     private val single = Executors.newSingleThreadExecutor().asCoroutineDispatcher()
     private val scope = CoroutineScope(SupervisorJob() + single)
     private var tunnel: ParcelFileDescriptor? = null
-    private var tunnelIpv6 = false
+    /** Kurulu tünelin biçimi: değişince tünel yeniden kurulur */
+    private var shape: Shape? = null
+
+    private data class Shape(val ipv6: Boolean, val appMode: String, val apps: List<String>)
+    private data class Wish(val tunnel: Boolean, val keep: Boolean, val shape: Shape)
 
     override fun onCreate() {
         super.onCreate()
         running = true
         scope.launch {
             var seen = false
-            combine(Unhush.state.filterNotNull(), Unhush.ipv6) { s, v6 -> Triple(s.tunnel, s.keep, v6) }.distinctUntilChanged().collect { (wanted, keep, v6) ->
-                update(wanted, v6)
+            combine(Unhush.state.filterNotNull(), Unhush.ipv6) { s, v6 ->
+                Wish(s.tunnel, s.keep, Shape(v6, s.appMode, if (s.appMode == "All") emptyList() else s.apps))
+            }.distinctUntilChanged().collect { (wanted, keep, shape) ->
+                update(wanted, shape)
                 seen = seen || keep
                 if (seen && !keep && !wanted) stopSelf()
             }
@@ -47,14 +53,14 @@ class Tunnel : VpnService() {
         return START_NOT_STICKY
     }
 
-    private fun update(wanted: Boolean, ipv6: Boolean) {
-        if (tunnel != null && (!wanted || ipv6 != tunnelIpv6)) close()
+    private fun update(wanted: Boolean, new: Shape) {
+        if (tunnel != null && (!wanted || new != shape)) close()
         if (!wanted || tunnel != null) return
         val builder = Builder().setSession("Unhush").setMtu(MTU).setBlocking(false)
             .addAddress("198.18.0.1", 32).addRoute("0.0.0.0", 0).addDnsServer("198.18.0.2")
-            .addDisallowedApplication(packageName) // motorun kendi bağlantıları doğrudan çıkar
+        choose(builder, new)
         // IPv6'sız ağda söz verilmez: uygulamalar IPv6 deneyip takılmasın. Verilmeyince sistem IPv6'yı kapatır, sızıntı olmaz.
-        if (ipv6) builder.addAddress("fd00:7568::1", 128).addRoute("::", 0)
+        if (new.ipv6) builder.addAddress("fd00:7568::1", 128).addRoute("::", 0)
         if (Build.VERSION.SDK_INT >= 29) builder.setMetered(false)
         val fd = try {
             // Telefon yeniden başlayınca izin durur ama önce bu çağrı gerekir; null: izin var
@@ -69,8 +75,20 @@ class Tunnel : VpnService() {
             return
         }
         tunnel = fd
-        tunnelIpv6 = ipv6
+        shape = new
         Native.tunnelStart(fd.fd, MTU)
+    }
+
+    /** Hangi uygulamalar tünelden geçer. Android izin verilenlerle yasaklananları bir arada kabul etmez. */
+    private fun choose(builder: Builder, shape: Shape) {
+        // Silinmiş bir uygulama listede kalmış olabilir
+        val installed = shape.apps.filter { it != packageName && runCatching { packageManager.getPackageInfo(it, 0) }.isSuccess }
+        if (shape.appMode == "Only" && installed.isNotEmpty()) {
+            installed.forEach { builder.addAllowedApplication(it) }
+        } else {
+            builder.addDisallowedApplication(packageName) // motorun kendi bağlantıları doğrudan çıkar
+            if (shape.appMode == "Except") installed.forEach { builder.addDisallowedApplication(it) }
+        }
     }
 
     private fun close() {

@@ -9,9 +9,10 @@ use std::{
     time::{Duration, Instant},
 };
 use unhush_core::{
+    apps::{self, AppInfo},
     backend::{self, candidates, Command, Event, Outcome, Real},
     client,
-    config::{parse_domain, parse_ports, ListMode},
+    config::{parse_domain, parse_ports, AppMode, ListMode},
     diagnose, engine_version,
     i18n::Lang,
     isp,
@@ -42,6 +43,11 @@ const HELP_EN: &str = "Opens blocked sites.
   unhush mode only|except  only listed sites, or everything except listed ones
                            (add and remove work on the active list)
 
+  unhush apps              (Linux, Windows) which apps are affected
+  unhush apps list [NAME]  the apps you can pick
+  unhush apps all|only|except   every app, only the picked ones, or all but those
+  unhush apps add|remove NAME...  pick an app or drop it
+
   unhush methods           list every method
   unhush use METHOD        pick a method yourself
   unhush set KEY VALUE     boot, dns, adapt, voice: on|off
@@ -66,6 +72,11 @@ const HELP_TR: &str = "Engelli siteleri açar.
   unhush remove AD...      site ya da grup çıkarır
   unhush mode only|except  yalnız listedekiler ya da listedekiler hariç hepsi
                            (add ve remove o an kullanılan listeyi değiştirir)
+
+  unhush apps              (Linux, Windows) hangi uygulamalara dokunulduğu
+  unhush apps list [AD]    seçilebilecek uygulamalar
+  unhush apps all|only|except   hepsi, yalnız seçilenler ya da seçilenler hariç
+  unhush apps add|remove AD...  uygulama seçer ya da çıkarır
 
   unhush methods           bütün yöntemleri listeler
   unhush use YÖNTEM        yöntemi kendin seç
@@ -212,6 +223,13 @@ impl Cli {
                 self.s.list_mode = if *mode == "only" { ListMode::Only } else { ListMode::Except };
                 self.apply()
             }
+            ["apps", rest @ ..] if apps::supported() => self.apps(rest),
+            ["apps", ..] => Err(l
+                .t(
+                    "Bu sistemde uygulama seçilemiyor. Linux'ta systemd ve nftables gerekir.",
+                    "Apps cannot be picked on this system. Linux needs systemd and nftables.",
+                )
+                .into()),
             ["methods"] => {
                 for s in strategy::all() {
                     let mark = if s.id == self.s.strategy().id { "*" } else { " " };
@@ -299,6 +317,73 @@ impl Cli {
         match self.s.list_mode {
             ListMode::Only => self.s.sites = list,
             ListMode::Except => self.s.except = list,
+        }
+        self.apply()
+    }
+
+    fn apps(&mut self, args: &[&str]) -> Done {
+        let l = self.l;
+        let line = |a: &AppInfo| format!("{:<32} {}", a.id, a.name);
+        match args {
+            [] => {
+                say(match self.s.app_mode {
+                    _ if self.s.apps.is_empty() => l.t("Bütün uygulamalar", "Every app"),
+                    AppMode::All => l.t("Bütün uygulamalar. Seçim kapalı:", "Every app. The selection is off:"),
+                    AppMode::Only => l.t("Yalnız bunlar:", "Only these:"),
+                    AppMode::Except => l.t("Bunlar hariç hepsi:", "All except these:"),
+                });
+                self.s.apps.iter().for_each(say);
+                return Ok(());
+            }
+            ["list", words @ ..] => {
+                let word = words.join(" ").to_lowercase();
+                let all = apps::installed(l);
+                all.iter().map(line).filter(|t| t.to_lowercase().contains(&word)).for_each(say);
+                return Ok(());
+            }
+            [mode @ ("all" | "only" | "except")] => {
+                self.s.app_mode = match *mode {
+                    "all" => AppMode::All,
+                    "only" => AppMode::Only,
+                    _ => AppMode::Except,
+                };
+                if self.s.apps.is_empty() && *mode != "all" {
+                    say(l.t("Uygulama seçene kadar hepsine uygulanır: unhush apps add AD", "Applies to every app until you pick one: unhush apps add NAME"));
+                }
+            }
+            ["add", names @ ..] if !names.is_empty() => {
+                let all = apps::installed(l);
+                for name in names {
+                    let app = apps::resolve(&all, name).map_err(|close| {
+                        let close = close.iter().map(line).collect::<Vec<_>>().join("\n");
+                        format!(
+                            "{name}: {}\n{close}",
+                            l.t("tam olarak bir uygulamaya uymuyor. Liste: unhush apps list", "does not match exactly one app. See: unhush apps list")
+                        )
+                    })?;
+                    app.pick(&mut self.s.apps);
+                }
+                if self.s.app_mode == AppMode::All {
+                    say(l.t(
+                        "Seçimin işlemesi için: unhush apps only ya da unhush apps except",
+                        "To put the selection to use: unhush apps only, or unhush apps except",
+                    ));
+                }
+            }
+            ["remove", names @ ..] if !names.is_empty() => {
+                let all = apps::installed(l);
+                for name in names {
+                    let before = self.s.apps.len();
+                    self.s.apps.retain(|a| !a.eq_ignore_ascii_case(name));
+                    if let Ok(app) = apps::resolve(&all, name) {
+                        app.drop_from(&mut self.s.apps);
+                    }
+                    if before == self.s.apps.len() {
+                        return Err(format!("{name}: {}", l.t("listede yok", "not on the list")));
+                    }
+                }
+            }
+            _ => return Err(l.t("Komut anlaşılmadı. Yardım: unhush help", "Unknown command. See: unhush help").into()),
         }
         self.apply()
     }

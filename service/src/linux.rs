@@ -1,5 +1,7 @@
 //! Linux ve root'lu Android: nfqws2. Paketler NFQUEUE ile motora gider; kurallar servis durunca silinir.
 //! Kurallar nftables ile, o yoksa ya da cekirdek desteklemiyorsa `iptables` ile kurulur.
+#[cfg(not(target_os = "android"))]
+use crate::linux_apps;
 use crate::{engine::Log, guard, iptables, resolver};
 use std::{
     fs,
@@ -22,6 +24,10 @@ const TABLE: &str = "unhush";
 /// nfqws2 kendi paketlerini bu bitle isaretler (varsayilani)
 pub const MARK: u32 = 0x4000_0000;
 const DNS_TABLE: &str = "unhush_dns";
+/// Secilen uygulamalarin baglantilari conntrack'te bu bitle isaretlenir
+const APP_MARK: u32 = 0x2000_0000;
+/// "user.slice/user-1000.slice/user@1000.service/app.slice/BIRIM"
+const APP_LEVEL: u8 = 5;
 
 pub use crate::{socket::run, users::*};
 
@@ -140,7 +146,16 @@ pub fn terminate(child: &mut Child) {
 pub fn attach(config: &EngineConfig, _temporary: bool) -> Result<(), String> {
     guard::start();
     match apply(&ruleset(config)) {
+        // Uygulama secimi iptables ile yalniz Android'de yapilir; burada secimi sessizce yok saymak yanlis olur
+        Err(e) if config.app_filter().is_some() && !cfg!(target_os = "android") => Err(format!("uygulama secimi / app selection: {e}")),
         Err(_) if iptables::available() => iptables::attach(config),
+        #[cfg(not(target_os = "android"))]
+        Ok(()) => {
+            if let Some((_, apps)) = config.app_filter() {
+                linux_apps::watch(apps.to_vec(), |path| apply(&format!("add element inet {TABLE} apps {{ \"{path}\" }}\n")).is_ok());
+            }
+            Ok(())
+        }
         r => r,
     }
 }
@@ -214,6 +229,8 @@ fn network_ids(dump: &str) -> std::collections::BTreeSet<u32> {
 }
 
 pub fn detach() {
+    #[cfg(not(target_os = "android"))]
+    linux_apps::stop();
     delete(TABLE);
     iptables::detach();
 }
@@ -238,22 +255,43 @@ fn ruleset(config: &EngineConfig) -> String {
     let ports = |s: &str| format!("{{ {} }}", format_ports(&parse_ports(s).unwrap_or_default(), ", "));
     let (tcp, udp) = (ports(&config.tcp_ports), ports(&config.udp_ports));
     let q = format!("queue num {QUEUE} bypass");
-    let out = format!("oifname != \"lo\" meta mark & {MARK:#x} == 0");
+    // Paketin hangi uygulamadan ciktigi yalniz `output` asamasinda bilinir: baglanti orada isaretlenir
+    let (apps, mine) = match config.app_filter() {
+        None => (String::new(), String::new()),
+        Some((only, _)) => {
+            let mark = format!("ct mark set ct mark | {APP_MARK:#x}");
+            let level = APP_LEVEL;
+            let own = if only { format!("    meta priority 0:{:x} {mark}\n", unhush_core::net::OWN_PRIORITY) } else { String::new() };
+            (
+                format!(
+                    "  set apps {{ type cgroupsv2; }}
+  chain apps_out {{
+    type filter hook output priority mangle; policy accept;
+    socket cgroupv2 level {level} @apps {mark}
+{own}  }}
+"
+                ),
+                format!(" ct mark & {APP_MARK:#x} {} 0", if only { "!=" } else { "==" }),
+            )
+        }
+    };
+    let out = format!("oifname != \"lo\" meta mark & {MARK:#x} == 0{mine}");
+    let back = format!("iifname != \"lo\"{mine}");
     let voice = if config.voice { format!("    {out} udp dport {udp} ct original packets 1-9 {q}\n") } else { String::new() };
     format!(
         "add table inet {TABLE}
 delete table inet {TABLE}
 table inet {TABLE} {{
-  chain post {{
+{apps}  chain post {{
     type filter hook postrouting priority srcnat + 1; policy accept;
     {out} tcp dport {tcp} ct original packets 1-9 {q}
     {out} tcp dport {tcp} tcp flags & (fin | rst) != 0 {q}
 {voice}  }}
   chain pre {{
     type filter hook prerouting priority filter; policy accept;
-    iifname != \"lo\" tcp sport {tcp} ct reply packets 1-3 {q}
-    iifname != \"lo\" tcp sport {tcp} tcp flags & (syn | ack) == (syn | ack) {q}
-    iifname != \"lo\" tcp sport {tcp} tcp flags & (fin | rst) != 0 {q}
+    {back} tcp sport {tcp} ct reply packets 1-3 {q}
+    {back} tcp sport {tcp} tcp flags & (syn | ack) == (syn | ack) {q}
+    {back} tcp sport {tcp} tcp flags & (fin | rst) != 0 {q}
   }}
   chain predefrag {{
     type filter hook output priority -401; policy accept;

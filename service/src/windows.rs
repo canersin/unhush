@@ -74,6 +74,21 @@ pub fn arguments(c: &mut Command, lua: &dyn Fn(&str) -> String, config: &EngineC
     for file in ["zapret-lib.lua", "zapret-antidpi.lua", "zapret-gui.lua"] {
         c.arg(format!("--lua-init=@{}", lua(file)));
     }
+    if let Some((only, apps)) = config.app_filter() {
+        // Ilk eslesen profil gecerlidir: dokunulmayacak uygulamalar basta, islemi olmayan bos profillere takilir.
+        // Unhush'in kendi denemeleri "yalniz bunlar"da da motordan gecmelidir.
+        let own = ["unhush.exe", "unhush-app.exe", "unhush-service.exe"].map(String::from);
+        let list: Vec<_> = apps.iter().chain(own.iter().filter(|_| only)).cloned().collect();
+        let file = run_dir().join("apps.txt");
+        let _ = fs::remove_file(&file); // yazilamazsa motor eski listeyle calismasin, acilmasin
+        let _ = fs::write(&file, list.join("\n") + "\n");
+        c.arg(format!("--applist=apps:@{}", file.display().to_string().replace('\\', "/")));
+        c.arg("--filter-applist=apps");
+        if only {
+            c.args(["--filter-applist-neg=1", "--new", "--filter-app-status=unknown"]);
+        }
+        c.arg("--new");
+    }
     c.arg(format!("--filter-tcp={}", config.tcp_ports));
 }
 

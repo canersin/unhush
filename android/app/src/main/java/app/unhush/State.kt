@@ -23,6 +23,9 @@ data class State(
     val tr = settings.optString("lang") == "Tr"
     val root = settings.optBoolean("root")
     val on = power == "On"
+    /** All, Only ya da Except; `apps` paket adlarıdır */
+    val appMode: String = settings.optString("app_mode", "All")
+    val apps: List<String> = settings.optJSONArray("apps")?.let { a -> List(a.length()) { a.getString(it) } } ?: emptyList()
     /** İstek alındı, servis henüz işlemedi */
     val waiting get() = keep && power == "Off" && !finding
 

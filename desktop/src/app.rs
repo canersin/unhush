@@ -7,8 +7,11 @@ use crate::{
     widgets::*,
 };
 use eframe::egui::{self, accesskit::Role, pos2, vec2, Align2, Layout, Margin, Rect, Sense, Stroke, Ui, WidgetInfo};
-use std::sync::{Arc, OnceLock};
-use unhush_core::backend::World;
+use std::sync::{Arc, Mutex, OnceLock};
+use unhush_core::{
+    apps::{self, AppInfo},
+    backend::World,
+};
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Page {
@@ -62,6 +65,9 @@ pub struct App {
     /// Daha yeni bir surum varsa numarasi
     pub update: Arc<OnceLock<String>>,
     pub new_site: String,
+    pub new_app: String,
+    /// Secilebilecek uygulamalar; ilk gerektiginde arka planda okunur
+    pub apps: Arc<Mutex<Option<Vec<AppInfo>>>>,
     pub save_error: Option<String>,
     pub system: pages::system::System,
     /// Beyaz cizim; ust seritte temanin rengine boyanir
@@ -147,6 +153,8 @@ impl App {
             model: Model::new(wake, world),
             update,
             new_site: String::new(),
+            new_app: String::new(),
+            apps: Default::default(),
             save_error: None,
             system: Default::default(),
             logo: OnceLock::new(),
@@ -156,6 +164,15 @@ impl App {
             saved,
             persist,
         }
+    }
+
+    pub fn load_apps(&self, ctx: &egui::Context) {
+        let (list, ctx, l) = (self.apps.clone(), ctx.clone(), self.settings.lang);
+        std::thread::spawn(move || {
+            let found = apps::installed(l);
+            *list.lock().unwrap_or_else(|e| e.into_inner()) = Some(found);
+            ctx.request_repaint();
+        });
     }
 
     fn save_if_changed(&mut self) {
