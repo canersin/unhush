@@ -685,7 +685,7 @@ private fun SettingsPage(s: State, advanced: () -> Unit) {
         Switch(s.t("Telefon açılınca başlat", "Start with the phone"), s.t("Siteler sen bir şey yapmadan açılır.", "Sites open without you doing anything."), s.autostart, s.reachable == true) { Unhush.act("autostart", "on" to it) }
         Switch(s.t("Ağ değişince uyum sağla", "Adapt when the network changes"), s.t("Yeni ağda siteler açılmazsa uygun ayarı bulur ve hatırlar.", "If sites stop opening on a new network, it finds and remembers a setup that works."), s.flag("adapt")) { Unhush.set("adapt" to it) }
         Switch(s.t("Şifreli DNS", "Encrypted DNS"), s.t("Site adresleri Cloudflare'e şifreli sorulur; sağlayıcı yanlış adres veremez.", "Site addresses are asked from Cloudflare over encryption, so your provider cannot fake them."), s.flag("dns")) { Unhush.set("dns" to it) }
-        Switch(s.t("Discord sesli sohbet", "Discord voice chat"), s.t("Ses bağlantısını da açar.", "Unblocks voice connections too."), s.flag("voice")) { Unhush.set("voice" to it) }
+        Switch(s.t("Discord sesli sohbet ve yayın", "Discord voice and streams"), s.t("Ses ve yayın bağlantılarını da açar.", "Unblocks voice and stream connections too."), s.flag("voice")) { Unhush.set("voice" to it) }
         Switch(s.t("Arama sonucunu paylaşmayı sor", "Ask to share search results"), s.t("Sorulur, sen göndermeden bir şey gitmez.", "You are asked; nothing is sent until you press Send."), s.flag("ask_share")) { Unhush.set("ask_share" to it) }
     }
     Exchange(s)
@@ -734,7 +734,7 @@ private fun Advanced(s: State) {
         FilledTonalButton({ copy(s.method.params) }) { Text(s.t("Kopyala", "Copy")) }
     }
     Section {
-        Ports(s.t("TCP portları", "TCP ports"), s.t("Web siteleri 443 kullanır.", "Websites use 443."), s.text("tcp_ports"), s.tcpOk) { Unhush.set("tcp_ports" to it) }
+        Ports(s.t("TCP portları", "TCP ports"), s.t("Web siteleri 443 kullanır. Discord'unkiler kendiliğinden eklenir.", "Websites use 443. Discord's are added by themselves."), s.text("tcp_ports"), s.tcpOk) { Unhush.set("tcp_ports" to it) }
         Ports(s.t("UDP portları", "UDP ports"), s.t("Discord sesli sohbet için.", "For Discord voice chat."), s.text("udp_ports"), s.udpOk) { Unhush.set("udp_ports" to it) }
         Text(s.t("Bekleme süresi", "Timeout"))
         Choice(listOf(3, 5, 10).map { it to s.t("$it sn", "$it s") }, s.settings.optInt("timeout")) { Unhush.set("timeout" to it) }

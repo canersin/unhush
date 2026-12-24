@@ -121,6 +121,21 @@ pub fn parse_ports(s: &str) -> Option<Vec<(u16, u16)>> {
     s.split(',').map(one).collect()
 }
 
+/// Iki port listesi bir arada, sirali ve cakismasiz: nft kesisen araliklari kabul etmez. Bozuk liste oldugu gibi kalir, `validate` yakalar.
+pub fn join_ports(own: &str, more: &str) -> String {
+    let (Some(mut all), Some(more)) = (parse_ports(own), parse_ports(more)) else { return own.into() };
+    all.extend(more);
+    all.sort_unstable();
+    all.dedup_by(|next, kept| {
+        let joined = next.0 <= kept.1;
+        if joined {
+            kept.1 = kept.1.max(next.1);
+        }
+        joined
+    });
+    format_ports(&all, ",")
+}
+
 pub fn format_ports(ports: &[(u16, u16)], sep: &str) -> String {
     ports.iter().map(|(a, b)| if a == b { a.to_string() } else { format!("{a}-{b}") }).collect::<Vec<_>>().join(sep)
 }
@@ -159,6 +174,10 @@ mod tests {
     #[test]
     fn ports() {
         assert_eq!(format_ports(&parse_ports("80,443,50000-50100").unwrap(), ", "), "80, 443, 50000-50100");
+        assert_eq!(join_ports("443", "2053,443"), "443,2053");
+        assert_eq!(join_ports("50000-65535,80", "19294-19344,50000-50100"), "80,19294-19344,50000-65535");
+        assert_eq!(join_ports("1-10,5", "8-12"), "1-12");
+        assert_eq!(join_ports("443 accept", "2053"), "443 accept");
         for bad in ["", "0", "70000", "5-1", "80,", "a", "1-2-3", "443 --new", "+443", "443 }"] {
             assert!(parse_ports(bad).is_none(), "{bad}");
         }

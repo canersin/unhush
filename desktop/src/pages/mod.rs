@@ -781,7 +781,12 @@ fn settings(app: &mut App, ui: &mut Ui, l: Lang) {
         divider(ui);
         // macOS'taki motor yalniz TCP tasir
         if cfg!(not(target_os = "macos")) {
-            row(ui, &mut s.voice, l.t("Discord sesli sohbet", "Discord voice chat"), l.t("Ses bağlantısını da açar.", "Unblocks voice connections too."));
+            row(
+                ui,
+                &mut s.voice,
+                l.t("Discord sesli sohbet ve yayın", "Discord voice and streams"),
+                l.t("Ses ve yayın bağlantılarını da açar.", "Unblocks voice and stream connections too."),
+            );
             divider(ui);
         }
         setting(ui, l.t("Dil", "Language"), "", 200.0, |ui| segmented(ui, "lang", &mut s.lang, &[(Lang::Tr, "Türkçe"), (Lang::En, "English")]));
@@ -924,7 +929,11 @@ fn advanced(app: &mut App, ui: &mut Ui, l: Lang) {
     card(ui, |ui| {
         let bad = l.t("Örnek: 443 ya da 50000-50100", "Example: 443 or 50000-50100");
         for (v, title, desc) in [
-            (&mut s.tcp_ports, l.t("TCP portları", "TCP ports"), l.t("Web siteleri 443 kullanır.", "Websites use 443.")),
+            (
+                &mut s.tcp_ports,
+                l.t("TCP portları", "TCP ports"),
+                l.t("Web siteleri 443 kullanır. Discord'unkiler kendiliğinden eklenir.", "Websites use 443. Discord's are added by themselves."),
+            ),
             (&mut s.udp_ports, l.t("UDP portları", "UDP ports"), l.t("Discord sesli sohbet için.", "For Discord voice chat.")),
         ] {
             let ok = valid_ports(v);

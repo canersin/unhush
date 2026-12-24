@@ -1,7 +1,7 @@
 //! Kullanicinin ayarlari; arayuz ve komut satiri ayni dosyayi kullanir.
 use crate::{
     community::Taken,
-    config::{AppMode, EngineConfig, ListMode},
+    config::{join_ports, AppMode, EngineConfig, ListMode},
     i18n::Lang,
     presets::{self, Target, PRESETS},
     strategy::{self, quick, Strategy},
@@ -45,6 +45,11 @@ pub struct Settings {
     /// Elle secilen resim; bos ise masaustununki bulunur.
     pub theme_wallpaper: String,
 }
+
+/// Discord sesin ve yayinin baglantisini (*.discord.media) bunlardan birine verir; hangisi oldugunu sunucu secer.
+/// Kullanici bilmek zorunda kalmasin: Discord sesi acikken kendiliginden eklenirler.
+const DISCORD_TCP: &str = "443,2053,2083,2087,2096,8443";
+const DISCORD_UDP: &str = "19294-19344,50000-50100";
 
 impl Default for Settings {
     fn default() -> Self {
@@ -121,8 +126,8 @@ impl Settings {
             voice: self.voice,
             dns: self.dns,
             adapt: self.adapt,
-            tcp_ports: self.tcp_ports.clone(),
-            udp_ports: self.udp_ports.clone(),
+            tcp_ports: if self.voice { join_ports(&self.tcp_ports, DISCORD_TCP) } else { self.tcp_ports.clone() },
+            udp_ports: join_ports(&self.udp_ports, DISCORD_UDP),
             // Etkisi olmayan bir degisiklik motoru yeniden baslatmasin
             app_mode: if self.apps.is_empty() { AppMode::All } else { self.app_mode },
             apps: if self.app_mode == AppMode::All { vec![] } else { self.apps.clone() },
@@ -135,5 +140,24 @@ impl Settings {
 
     pub fn targets(&self) -> Vec<Target> {
         presets::targets(&self.sites)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Eski ayar dosyalarinda yalniz 443 yazar: yayin yine de acilmali
+    #[test]
+    fn discord_ports_are_added_while_its_voice_is_on() {
+        let mut s = Settings { tcp_ports: "80,443".into(), udp_ports: "50000-50100".into(), ..Settings::default() };
+        let c = s.engine_config();
+        assert_eq!((c.tcp_ports.as_str(), c.udp_ports.as_str()), ("80,443,2053,2083,2087,2096,8443", "19294-19344,50000-50100"));
+        c.validate().unwrap();
+        s.voice = false;
+        assert_eq!(s.engine_config().tcp_ports, "80,443");
+        s.voice = true;
+        s.tcp_ports = "443 x".into();
+        assert!(s.engine_config().validate().is_err());
     }
 }
