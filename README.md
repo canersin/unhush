@@ -42,7 +42,7 @@ It runs on Linux, Windows, macOS, Android, OpenWrt and Entware routers, and Free
 - **Discord voice** on Linux, Windows, FreeBSD and Android with root.
 - **Cleans up after itself.** Network settings go back when it stops, even if it crashes. If a new setup cuts your internet, it returns to the old one within 15 seconds.
 - **Three ways to use it:** a desktop app, a full-screen terminal interface with shortcuts and mouse, and a scriptable command line. All three share the same settings.
-- **Community lists:** browse official and community lists inside the app or on the site, pick as many as you like and add them to your whitelist or blacklist with one tap, send your own, or give yours to a friend as a link. Lists join yours instead of replacing it, and taking one off leaves the sites it shares with your other lists. A site that won't open or breaks is reported with one button.
+- **Community lists:** browse official and community lists inside the app or on [the site](https://unhush.netlify.app), pick as many as you like and add them to your whitelist or blacklist with one tap, send your own, or give yours to a friend as a link. Lists join yours instead of replacing it, and taking one off leaves the sites it shares with your other lists. A site that won't open or breaks is reported with one button.
 - **24 color themes**, or the color of your wallpaper or system. English and Turkish.
 - **Light.** A small Rust service in the background and no web view.
 

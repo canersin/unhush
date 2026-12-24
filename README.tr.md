@@ -42,7 +42,7 @@ Linux, Windows, macOS, Android, OpenWrt ve Entware modemler ile FreeBSD'de çal�
 - **Discord sesli sohbet**: Linux, Windows, FreeBSD ve root'lu Android'de.
 - **Arkasını toplar.** Durunca, hatta çökünce bile ağ ayarları eski haline döner. Yeni ayar interneti keserse 15 saniye içinde öncekine geçer.
 - **Üç kullanım yolu:** masaüstü uygulaması, kısayollu ve fareli tam ekran terminal arayüzü, betiklere uygun komut satırı. Üçü aynı ayarları kullanır.
-- **Topluluk listeleri:** resmî listelere ve topluluk listelerine uygulamanın içinden ya da siteden bak, istediğin kadarını seç, tek dokunuşla whitelist'e ya da blacklist'e ekle, kendi listeni gönder ya da arkadaşına bağlantıyla ver. Listeler seninkinin yerine geçmez, ona eklenir; birini kaldırınca öteki listelerinle ortak siteler kalır. Açılmayan ya da bozulan siteyi tek düğmeyle bildir.
+- **Topluluk listeleri:** resmî listelere ve topluluk listelerine uygulamanın içinden ya da [siteden](https://unhush.netlify.app) bak, istediğin kadarını seç, tek dokunuşla whitelist'e ya da blacklist'e ekle, kendi listeni gönder ya da arkadaşına bağlantıyla ver. Listeler seninkinin yerine geçmez, ona eklenir; birini kaldırınca öteki listelerinle ortak siteler kalır. Açılmayan ya da bozulan siteyi tek düğmeyle bildir.
 - **24 renk teması**, ya da duvar kâğıdının veya sistemin rengi. Türkçe ve İngilizce.
 - **Hafif.** Arka planda küçük bir Rust servisi var, içinde tarayıcı yok.
 
