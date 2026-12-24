@@ -2,7 +2,7 @@
 use crate::{
     client,
     community::List,
-    config::EngineConfig,
+    config::{EngineConfig, ListMode},
     diagnose::{self, Finding},
     net::{self, Failure, Site, Via},
     presets::{self, Target},
@@ -295,6 +295,10 @@ impl<W: World, E: Fn(Event)> Worker<W, E> {
     fn find(&mut self, mut config: EngineConfig, timeout: Duration, was_on: bool, deep: bool) {
         let previous = config.clone();
         let mut order: Vec<&'static Strategy> = if deep { vec![] } else { self.world.popular().into_iter().filter_map(strategy::find).collect() };
+        // Calisan yontem once denenir: ancak daha iyisi bulunursa yerini birakir
+        order.splice(..0, strategy::find(&config.strategy).filter(|_| was_on && !deep));
+        let mut seen = std::collections::HashSet::new();
+        order.retain(|s| seen.insert(s.id));
         for s in candidates(deep) {
             if !order.iter().any(|o| o.id == s.id) {
                 order.push(s);
@@ -345,6 +349,9 @@ const EXTRA_ROUNDS: usize = 7;
 const MAX_MISSES: usize = 3;
 /// Hicbiri kusursuz degilse, hepsini acan en cok bu kadar yontem karsilastirilir
 const FINALISTS: usize = 3;
+/// "Bunlar haric hepsi"nde yontem butun sitelere uygulanir: engelsizken acilan bu siteleri bozmamali.
+/// Sunuculari birbirinden farkli, cok kullanilan siteler.
+const BYSTANDERS: &[&str] = &["www.google.com", "www.whatsapp.com", "www.microsoft.com", "www.wikipedia.org", "www.amazon.com", "github.com"];
 
 pub struct Search<'a, W> {
     pub world: &'a W,
@@ -395,9 +402,14 @@ impl<W: World> Search<'_, W> {
         }
         config.ips = self.world.resolve_all(&config.sites);
         let probe = Probe { world: self.world, timeout: self.timeout, hosts: &hosts, base };
+        let bystanders = self.bystanders(config, &probe);
+        // Motorsuz acilan bir siteyi kapatan yontem, kac site acarsa acsin secilmez
+        let spoils = |sites: &Sites| before.iter().zip(sites).any(|(b, now)| b.is_ok() && now.is_err());
         // Iyiden kotuye; esitse once denenen
         let mut good: Vec<(Score, &'static str)> = vec![];
         let mut finalists = 0;
+        // Kusursuz ve zararsiz bir yontem bulundu
+        let mut clean = false;
         let mut lanes = usize::from(self.world.lanes().max(1));
         let mut rest = self.order.clone();
         // Listenin basi en umutlu yontemdir ve cogu agda tutar: once o tek basina denenir, tutmazsa gruplara gecilir
@@ -427,7 +439,8 @@ impl<W: World> Search<'_, W> {
                 Ok(Err(_)) => vec![Some((vec![Err(Failure::NoConnection); hosts.len()], 0))],
             };
             let mut unfinished = vec![];
-            for (s, result) in group.into_iter().zip(results) {
+            for (i, (s, result)) in group.into_iter().zip(results).enumerate() {
+                let engine = if together { i as u8 + 1 } else { 0 };
                 let Some((sites, steady)) = result else {
                     unfinished.push(s);
                     continue;
@@ -435,15 +448,21 @@ impl<W: World> Search<'_, W> {
                 let opened = opened(&sites);
                 let missed = sites.iter().enumerate().fold(0, |bits, (i, r)| bits | u8::from(r.is_err()) << i);
                 (self.tried)(Tried { id: s.id, opened, of: hosts.len() as u8, missed });
-                if opened > base {
-                    good.push(((opened, steady), s.id));
+                if opened <= base || spoils(&sites) {
+                    continue;
                 }
-                finalists += usize::from(opened as usize == hosts.len());
+                let harm = probe.harm(&bystanders, engine);
+                // Bozdugundan cogunu acmali
+                if opened > base + harm {
+                    good.push(((opened - harm, steady), s.id));
+                    clean |= harm == 0 && steady == EXTRA_ROUNDS;
+                    finalists += usize::from(harm == 0 && opened as usize == hosts.len());
+                }
             }
             // Kusursuz bulunan tek basina tutmazsa yarim kalanlar yeniden denenir
             rest.splice(..0, unfinished);
             good.sort_by_key(|(score, _)| std::cmp::Reverse(*score));
-            let enough = good.first().is_some_and(|((_, steady), _)| *steady == EXTRA_ROUNDS) || finalists >= FINALISTS;
+            let enough = clean || finalists >= FINALISTS;
             if !(enough || rest.is_empty()) {
                 continue;
             }
@@ -460,7 +479,7 @@ impl<W: World> Search<'_, W> {
                     _ => {}
                 }
                 good.remove(0);
-                finalists = 0;
+                (finalists, clean) = (0, false);
             }
             if !good.is_empty() {
                 break;
@@ -474,10 +493,22 @@ impl<W: World> Search<'_, W> {
     }
 }
 
+impl<W: World> Search<'_, W> {
+    /// Yontem listede olmayan sitelere de uygulanacaksa: simdi, motorsuz acilanlar
+    fn bystanders(&self, config: &EngineConfig, probe: &Probe<W>) -> Vec<(String, Vec<IpAddr>)> {
+        if config.list_mode == ListMode::Only {
+            return vec![];
+        }
+        let hosts: Vec<_> = BYSTANDERS.iter().map(|h| (h.to_string(), self.world.resolve(h))).filter(|(_, ips)| !ips.is_empty()).collect();
+        let open = probe.once(&hosts, None);
+        hosts.into_iter().zip(open).filter(|(_, r)| r.is_ok()).map(|(h, _)| h).collect()
+    }
+}
+
 /// Denemeyi yarida birakmak gerekiyor mu
 type Stop<'a> = &'a (dyn Fn() -> bool + Sync);
 type Sites = Vec<Result<(), Failure>>;
-/// (acilan site, uzun denemede tutan tur): buyuk olan iyidir
+/// (acilan eksi bozulan site, uzun denemede tutan tur): buyuk olan iyidir
 type Score = (u8, usize);
 
 fn opened(sites: &[Result<(), Failure>]) -> u8 {
@@ -513,6 +544,13 @@ impl<W: World> Probe<'_, W> {
             }
         }
         ok
+    }
+
+    /// Kac site bozuldu. Bir kerelik aksama sayilmaz.
+    fn harm(&self, bystanders: &[(String, Vec<IpAddr>)], engine: u8) -> u8 {
+        let first = self.once(bystanders, Some(engine));
+        let left: Vec<_> = bystanders.iter().zip(first).filter(|(_, r)| r.is_err()).map(|(h, _)| h.clone()).collect();
+        left.len() as u8 - opened(&self.once(&left, Some(engine)))
     }
 
     fn measure(&self, engine: u8, stop: Stop) -> (Sites, usize) {
@@ -622,6 +660,92 @@ mod tests {
         };
         assert_eq!(run(false), (Outcome::NotNeeded, None));
         assert_eq!(run(true), (Outcome::Found, Some(order[1].id)));
+    }
+
+    /// Yontemlerin hangi siteyi bozdugu: (yontem, site)
+    struct Spoil {
+        spoils: Vec<(&'static str, &'static str)>,
+        now: Mutex<String>,
+    }
+
+    impl World for Spoil {
+        fn call(&self, request: &Request) -> io::Result<Response> {
+            if let Request::Try(c) | Request::Start(c) = request {
+                *self.now.lock().unwrap() = c.strategy.clone();
+            }
+            Ok(Ok(Status::default()))
+        }
+        fn online(&self) -> bool {
+            true
+        }
+        fn resolve(&self, _: &str) -> Vec<IpAddr> {
+            vec![[1, 1, 1, 1].into()]
+        }
+        fn resolve_all(&self, _: &[String]) -> Vec<IpAddr> {
+            vec![]
+        }
+        fn popular(&self) -> Vec<&'static str> {
+            vec![]
+        }
+        fn conflicts(&self) -> Vec<Finding> {
+            vec![]
+        }
+        fn check_at(&self, host: &str, _: &[IpAddr], _: Duration, engine: Option<u8>) -> Result<(), Failure> {
+            let bad = match engine {
+                None => host.starts_with("blocked"),
+                Some(_) => self.spoils.contains(&(self.now.lock().unwrap().as_str(), host)),
+            };
+            if bad {
+                Err(Failure::Reset)
+            } else {
+                Ok(())
+            }
+        }
+    }
+
+    #[test]
+    fn a_method_that_breaks_open_sites_is_not_chosen() {
+        let order: Vec<_> = quick().iter().collect();
+        let run = |mode, spoils: Vec<(&'static str, &'static str)>| {
+            let sites = ["blocked-1.com", "blocked-2.com", "blocked-3.com", "open.com"].map(String::from).to_vec();
+            let mut config = crate::settings::Settings { list_mode: mode, sites, ..Default::default() }.engine_config();
+            let world = Spoil { spoils, now: Mutex::default() };
+            let search = Search {
+                world: &world,
+                timeout: Duration::from_secs(1),
+                order: order.clone(),
+                stays_on: false,
+                cancelled: &|| false,
+                before: &|_| {},
+                tried: &|_| {},
+            };
+            search.run(&mut config).unwrap()
+        };
+        // 3/4 acar ama onceden acilan siteyi kapatir; otekiler hicbir seyi acmaz
+        let useless = |i: usize| ["blocked-1.com", "blocked-2.com", "blocked-3.com"].map(|h| (order[i].id, h));
+        let none: Vec<_> = (1..order.len()).flat_map(useless).chain([(order[0].id, "open.com")]).collect();
+        assert_eq!(run(ListMode::Only, none), (Outcome::NoneWorked, None));
+        // Listede olmayan bir siteyi bozan, yalniz "bunlar haric hepsi"nde elenir
+        let whatsapp = vec![(order[0].id, "www.whatsapp.com")];
+        assert_eq!(run(ListMode::Only, whatsapp.clone()), (Outcome::Found, Some(order[0].id)));
+        assert_eq!(run(ListMode::Except, whatsapp), (Outcome::Found, Some(order[1].id)));
+    }
+
+    #[test]
+    fn the_running_method_is_tried_first() {
+        let current = quick()[4].id;
+        let world = Spoil { spoils: vec![], now: Mutex::default() };
+        let config = crate::settings::Settings { strategy: current.into(), sites: vec!["blocked.com".into()], ..Default::default() }.engine_config();
+        let (send, commands) = std::sync::mpsc::channel();
+        send.send(Command::Find { config, timeout: Duration::from_secs(1), was_on: true, deep: false }).unwrap();
+        drop(send);
+        let found = Mutex::new(None);
+        super::run(world, commands, Arc::default(), |e| {
+            if let Event::Finished(_, best) = e {
+                *found.lock().unwrap() = best;
+            }
+        });
+        assert_eq!(found.into_inner().unwrap(), Some(current));
     }
 
     #[test]

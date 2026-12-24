@@ -26,12 +26,12 @@ const line = (v, n) => text(v, 1000).replace(/\p{C}/gu, "").trim().slice(0, n);
 async function everyList(env, country) {
   const since = new Date(Date.now() - 90 * 864e5).toISOString().slice(0, 10);
   const [sent, votes] = await Promise.all([
-    env.DB.prepare("SELECT id, name, about, mode, country, sites FROM submissions WHERE state = 'ok' ORDER BY id DESC LIMIT 200").bind().all(),
+    env.DB.prepare("SELECT id, name, about, country, sites FROM submissions WHERE state = 'ok' ORDER BY id DESC LIMIT 200").bind().all(),
     // One provider counts once a day for each answer, so pressing again and again changes little
     env.DB.prepare("SELECT list, good, count(DISTINCT day || ' ' || asn) AS n FROM votes WHERE day >= ? GROUP BY list, good").bind(since).all(),
   ]);
   const both = (x) => ({ tr: x, en: x });
-  const all = [...lists, ...sent.results.map((x) => ({ id: "c" + x.id, mode: x.mode, country: x.country || undefined, name: both(x.name), about: both(x.about), sites: x.sites.split(" ") }))];
+  const all = [...lists, ...sent.results.map((x) => ({ id: "c" + x.id, mode: "Only", country: x.country || undefined, name: both(x.name), about: both(x.about), sites: x.sites.split(" ") }))];
   const count = (id, good) => votes.results.find((v) => v.list === id && v.good === good)?.n;
   return all.map((l) => ({ ...l, good: count(l.id, 1), bad: count(l.id, 0) })).toSorted((a, b) => (b.country === country) - (a.country === country));
 }
@@ -87,13 +87,13 @@ export default {
     if (pathname === "/submit") {
       const name = line(r?.name, 60);
       const sites = Array.isArray(r?.sites) ? [...new Set(r.sites)] : [];
-      const good = name && ["Only", "Except"].includes(r.mode) && sites.length > 0 && sites.length <= 500 && sites.every(isDomain) && /^([A-Z]{2})?$/.test(r.country ?? "");
+      const good = name && sites.length > 0 && sites.length <= 500 && sites.every(isDomain) && /^([A-Z]{2})?$/.test(r.country ?? "");
       if (!good) return new Response("bad request", { status: 400 });
       // A flood must not fill the database: past this many unread ones, new ones are refused
       const { results } = await env.DB.prepare("SELECT count(*) AS n FROM submissions WHERE state = 'new'").bind().all();
       if (results[0].n >= 500) return new Response("try later", { status: 503 });
-      await env.DB.prepare("INSERT INTO submissions (day, from_country, asn, provider, name, about, mode, country, sites) VALUES (?,?,?,?,?,?,?,?,?)")
-        .bind(...place, name, line(r.about, 120), r.mode, r.country ?? "", sites.join(" "))
+      await env.DB.prepare("INSERT INTO submissions (day, from_country, asn, provider, name, about, country, sites) VALUES (?,?,?,?,?,?,?,?)")
+        .bind(...place, name, line(r.about, 120), r.country ?? "", sites.join(" "))
         .run();
       return new Response("ok");
     }

@@ -638,10 +638,8 @@ impl Tui {
                 }
             }
             Act::DropArrived => {
-                if let Some(list) = self.model.arrived.clone() {
-                    self.model.drop_list(&list, &mut self.s);
-                    self.say_change();
-                }
+                self.model.drop_arrived(&mut self.s);
+                self.say_change();
             }
             Act::Apps => {
                 self.s.app_mode = match self.s.app_mode {
@@ -779,15 +777,15 @@ impl Tui {
             )
         };
         let mut rows = vec![];
-        if let Some(list) = &self.model.arrived {
-            let what = format!("{} {}", l.t("Eklendi:", "Added:"), list.name.get(l));
+        if let Some(first) = self.model.arrived.first() {
+            let what = format!("{} {}", l.t("Eklendi:", "Added:"), community::names(&self.model.arrived, l));
             rows.push(
                 row(what, "×", Act::DropArrived)
                     .tone(Tone::Ok)
                     .note(l.t("Aşağıdaki siteler eklendi. Enter hepsini geri kaldırır.", "The sites below were added. Enter takes them off again.")),
             );
-            rows.push(row(format!("  {}", community::effect(list.mode, l)), "", Act::None).tone(Tone::Muted));
-            rows.extend(list.sites.iter().map(|s| row(format!("  {s}"), "", Act::None).tone(Tone::Muted)));
+            rows.push(row(format!("  {}", community::effect(first.mode, l)), "", Act::None).tone(Tone::Muted));
+            rows.extend(community::all_sites(&self.model.arrived).iter().map(|s| row(format!("  {s}"), "", Act::None).tone(Tone::Muted)));
             rows.push(row("", "", Act::None));
         }
         rows.extend([

@@ -505,12 +505,18 @@ fn community_lists_are_added_to_the_own_list() {
     h.run();
     assert_eq!(h.state().settings.sites, ["mine.com", "discord.com"]);
     // Blacklist'e ait liste whitelist modunda da dogru yere gider
-    *h.state().link.lock().unwrap() = Some("unhush:except:sahibinden,sahibinden.com,shbdn.com".into());
+    *h.state().link.lock().unwrap() = Some("unhush:except:sahibinden,sahibinden.com,shbdn.com;Discord,discord.com".into());
     h.run();
     let s = &h.state().settings;
-    assert_eq!((s.sites.len(), s.except.as_slice()), (2, &["sahibinden.com".to_owned(), "shbdn.com".to_owned()][..]));
+    assert_eq!((s.sites.len(), s.except.as_slice()), (2, &["discord.com", "sahibinden.com", "shbdn.com"].map(String::from)[..]));
     assert_eq!(s.lists[0].id, "sahibinden", "sunucudaki listenin kendisi");
     shot(&mut h, "community-blacklist");
+    h.get_by_label("Switch to blacklist mode").click();
+    h.run();
+    assert_eq!(h.state().settings.list_mode, ListMode::Except);
+    h.get_all_by_label("Remove").next().unwrap().click();
+    h.run();
+    assert!(h.state().settings.except.is_empty() && h.state().settings.lists.is_empty());
 
     h.state_mut().problem_site = "https://www.example.com/x".into();
     h.run();

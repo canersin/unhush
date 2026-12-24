@@ -137,7 +137,7 @@ pub struct Model {
     /// Son acilan ya da kapatilan listede ne oldu
     pub change: Option<Change>,
     /// Baglantiyla gelip eklenen liste: kullanici gorsun, istemezse kaldirsin
-    pub arrived: Option<List>,
+    pub arrived: Vec<List>,
     /// Site sorununu bildirme; `Ask`: henuz bildirilmedi
     pub problem: Share,
     commands: Sender<Command>,
@@ -182,7 +182,7 @@ impl Model {
             share_open: !crate::share::HOST.is_empty(),
             lists: Lists::Unasked,
             change: None,
-            arrived: None,
+            arrived: vec![],
             problem: Share::Ask,
             commands,
             events,
@@ -325,12 +325,12 @@ impl Model {
     }
 
     pub fn add_list(&mut self, list: &List, settings: &mut Settings) {
-        self.arrived = None;
+        self.arrived.clear();
         self.change = Some(settings.add_list(list));
     }
 
     pub fn drop_list(&mut self, list: &List, settings: &mut Settings) {
-        self.arrived = None;
+        self.arrived.clear();
         self.change = Some(settings.drop_list(list, false));
     }
 
@@ -350,9 +350,9 @@ impl Model {
         all.into_iter().map(|x| List { mode: settings.list_mode, ..x }).collect()
     }
 
-    /// Topluluk listeleri ve kullanicinin acip da baska yerde gorunmeyenler (baglantiyla gelen, oteki moddaki uygulama)
+    /// Topluluk listeleri simdiki modda, basta kullanicinin acip da baska yerde gorunmeyenler (baglantiyla gelen, oteki moda eklenen)
     pub fn packs(&self, settings: &Settings) -> Vec<List> {
-        let served: Vec<List> = self.served().iter().filter(|x| !x.app).cloned().collect();
+        let served: Vec<List> = self.served().iter().filter(|x| !x.app).map(|x| List { mode: settings.list_mode, ..x.clone() }).collect();
         let apps = self.apps(settings);
         let known = |t: &Taken| served.iter().chain(&apps).any(|x| x.id == t.id && x.mode == t.mode);
         let taken: Vec<List> = settings.lists.iter().filter(|t| !known(t)).map(List::from).collect();
@@ -368,14 +368,23 @@ impl Model {
 
     /// `text` bir liste baglantisiysa hemen eklenir; `arrived` ne geldigini gosterir. Baglanti yalniz site adi tasir.
     pub fn open_link(&mut self, text: &str, settings: &mut Settings) -> bool {
-        let Some(found) = community::from_link(text) else { return false };
-        // Bildigimiz bir listeyse onun kendisi acilir, ikinci bir kopyasi degil
+        let found = community::from_link(text);
+        if found.is_empty() {
+            return false;
+        }
+        // Bildigimiz bir listeyse onun kendisi acilir, ikinci bir kopyasi degil; moda baglantiyi veren karar verir
         let own: Vec<List> = PRESETS.iter().map(List::from).collect();
-        let same = own.iter().chain(self.served()).find(|x| x.mode == found.mode && x.sites == found.sites);
-        let list = same.cloned().unwrap_or(found);
-        self.add_list(&list, settings);
-        self.arrived = Some(list);
+        let known = |x: List| own.iter().chain(self.served()).find(|k| k.sites == x.sites).map_or(x.clone(), |k| List { mode: x.mode, ..k.clone() });
+        let found: Vec<List> = found.into_iter().map(known).collect();
+        self.change = Some(found.iter().map(|x| settings.add_list(x)).sum());
+        self.arrived = found;
         true
+    }
+
+    /// Baglantiyla gelenlerin hepsini geri kaldirir
+    pub fn drop_arrived(&mut self, settings: &mut Settings) {
+        let gone = std::mem::take(&mut self.arrived);
+        self.change = Some(gone.iter().rev().map(|x| settings.drop_list(x, false)).sum());
     }
 
     pub fn report_problem(&mut self, site: &str, problem: Problem) {

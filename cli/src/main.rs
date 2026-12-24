@@ -412,8 +412,9 @@ impl Cli {
     fn change(&mut self, names: &[&str], add: bool) -> Done {
         let l = self.l;
         if let (true, [link]) = (add, names) {
-            if let Some(list) = community::from_link(link) {
-                return self.add_list(&list);
+            let found = community::from_link(link);
+            if !found.is_empty() {
+                return found.iter().try_for_each(|x| self.add_list(x));
             }
         }
         for name in names {

@@ -1,10 +1,10 @@
-:root { color-scheme: dark; --bg: #131217; --card: #1c1b22; --raise: #28262f; --line: #35333e; --ink: #f2f0f7; --soft: #a9a5b5; --good: #5fd08a; --bad: #ff8d85; --warn: #f0b45a }
-:root[data-theme="light"] { color-scheme: light; --bg: #f5f4f8; --card: #fff; --raise: #eae8f0; --line: #d9d6e1; --ink: #1c1b22; --soft: #625e6e; --good: #137a3f; --bad: #b3261e; --warn: #8a5300 }
+:root { color-scheme: dark; --bg: #131217; --card: #1c1b22; --raise: #28262f; --line: #35333e; --ink: #f2f0f7; --soft: #a9a5b5; --good: #5fd08a; --bad: #ff8d85; --warn: #f0b45a; --onfill: #131217 }
+:root[data-theme="light"] { color-scheme: light; --bg: #f5f4f8; --card: #fff; --raise: #eae8f0; --line: #d9d6e1; --ink: #1c1b22; --soft: #625e6e; --good: #137a3f; --bad: #b3261e; --warn: #8a5300; --onfill: #fff }
 * { box-sizing: border-box; min-width: 0 }
 [hidden] { display: none !important }
 body { margin: 0; background: var(--bg); color: var(--ink); font: 16px/1.5 Inter, system-ui, "Segoe UI", Roboto, sans-serif; overflow-x: clip }
 header, main, footer { max-width: 1160px; margin-inline: auto; padding-inline: max(16px, 3vw) }
-header, nav, .bar, .tabs, .actions, .brand { display: flex; align-items: center; gap: 8px }
+header, nav, .bar, .actions, .brand { display: flex; align-items: center; gap: 8px }
 header { justify-content: space-between; padding-block: 14px; flex-wrap: wrap }
 .brand { font-size: 20px; font-weight: 650; color: inherit; text-decoration: none }
 .muted, footer, #stats { color: var(--soft) }
@@ -26,9 +26,8 @@ h1 { margin: 0 0 22px; font-size: clamp(32px, 6vw, 56px); line-height: 1.08; let
 .search input::-webkit-search-cancel-button { display: none }
 kbd { position: absolute; right: 16px; top: 15px; border: 1px solid var(--line); border-radius: 8px; padding: 1px 9px; color: var(--soft); font: inherit; font-size: 14px }
 .bar { flex-wrap: wrap; padding-bottom: 16px; border-bottom: 1px solid var(--line) }
-.tabs { background: var(--card); border: 1px solid var(--line); border-radius: 16px; padding: 3px; gap: 2px }
-.tabs button { min-height: 40px; border-radius: 12px; background: none; color: var(--ink) }
-.tabs [aria-selected="true"] { background: var(--ink); color: var(--bg) }
+.chips { display: flex; flex-wrap: wrap; gap: 8px; flex: 1 }
+.chips [aria-pressed="true"] { background: var(--ink); color: var(--bg) }
 #cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 300px), 1fr)); gap: 12px; padding-block: 18px 40px }
 .card { display: flex; align-items: center; gap: 14px; background: var(--card); border: 1px solid var(--line); border-radius: 20px; padding: 14px; position: relative }
 .card:hover { background: var(--raise) }
@@ -38,8 +37,22 @@ kbd { position: absolute; right: 16px; top: 15px; border: 1px solid var(--line);
 .card h3 button::after { content: ""; position: absolute; inset: 0; border-radius: 20px }
 .card h3 button:focus-visible::after { outline: 3px solid var(--ink) }
 .card p { margin: 2px 0 0; font-size: 14px; color: var(--soft); overflow-wrap: anywhere }
-.card .round { position: relative; z-index: 1; border-radius: 50%; font-size: 24px; font-weight: 400; flex: none }
+.card .more { all: unset; position: relative; z-index: 1; cursor: pointer; text-decoration: underline; text-underline-offset: 3px; padding-block: 4px }
+.card .more:focus-visible { outline: 3px solid var(--ink); border-radius: 4px }
+.card.on { border-color: var(--ink); box-shadow: inset 0 0 0 1px var(--ink); background: var(--raise) }
+.mark { flex: none; width: 30px; height: 30px; border-radius: 50%; border: 2px solid var(--line); display: grid; place-items: center; font-weight: 700 }
+.on .mark { background: var(--ink); border-color: var(--ink); color: var(--bg) }
+.on .mark::after { content: "✓" }
 .badge { width: 52px; height: 52px; flex: none; border-radius: 15px; display: grid; place-items: center; font-weight: 700; font-size: 23px; color: #fff; background: var(--c, #56526a) }
+.badge img { width: 58%; height: 58%; object-fit: contain }
+.badge.own { background: #fff } .badge.own img { width: 68%; height: 68% }
+#pick { position: fixed; inset-inline: 0; bottom: 16px; z-index: 2; margin-inline: auto; width: min(760px, calc(100vw - 24px)); display: flex; flex-wrap: wrap; align-items: center; gap: 10px; background: var(--raise); border: 1px solid var(--line); border-radius: 22px; padding: 12px; box-shadow: 0 12px 40px #0006 }
+#pick div { flex: 1 1 220px; display: flex; align-items: center; justify-content: space-between; gap: 10px; padding-left: 6px }
+#pick > button { flex: 1 1 150px; display: grid; line-height: 1.25; padding-block: 8px }
+#pick small { font-weight: 500; opacity: .8 }
+#add-Only { background: var(--good); color: var(--onfill) } #add-Except { background: var(--warn); color: var(--onfill) }
+#cards { min-height: 40vh }
+.picking footer { padding-bottom: 170px }
 .good { color: var(--good) } .bad { color: var(--bad) }
 .empty { grid-column: 1/-1; text-align: center; padding: 48px 0; color: var(--soft) }
 dialog { width: min(560px, calc(100vw - 24px)); max-height: 88vh; overflow: auto; border: 1px solid var(--line); border-radius: 26px; background: var(--card); color: var(--ink); padding: 24px }
@@ -55,11 +68,8 @@ dialog label { display: block; margin-top: 14px } dialog label span { display: b
 .sites li { background: var(--raise); border-radius: 10px; padding: 4px 11px; font-size: 14px; overflow-wrap: anywhere }
 .votes { border-top: 1px solid var(--line); margin-top: 20px; padding-top: 6px }
 .state { margin: 14px 0 0; min-height: 1.5em }
-#toast { position: fixed; inset-inline: 0; bottom: 20px; margin-inline: auto; width: min(520px, calc(100vw - 24px)); background: var(--ink); color: var(--bg); border-radius: 18px; padding: 12px 12px 12px 18px; display: flex; gap: 12px; align-items: center; justify-content: space-between }
+#toast { position: fixed; z-index: 3; inset-inline: 0; bottom: 20px; margin-inline: auto; width: min(520px, calc(100vw - 24px)); background: var(--ink); color: var(--bg); border-radius: 18px; padding: 12px 12px 12px 18px; display: flex; gap: 12px; align-items: center; justify-content: space-between }
 #toast button { background: var(--bg); color: var(--ink); flex: none }
 footer { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 6px 24px; border-top: 1px solid var(--line); padding-block: 20px; font-size: 14px }
 footer p { margin: 0; max-width: 66ch } footer a { color: var(--ink) }
-@media (max-width: 640px) { nav { width: 100%; flex-wrap: wrap } kbd { display: none } #open-submit { order: -1 } nav button { padding-inline: 11px; font-size: 14px } nav .round { padding: 0 } .bar select { flex: 1 1 140px } }
-.tag { display: inline-block; font-size: 13px; font-weight: 600; border-radius: 8px; padding: 1px 8px; margin-bottom: 4px; color: var(--good); background: color-mix(in srgb, var(--good) 14%, transparent) }
-.tag.Except { color: var(--warn); background: color-mix(in srgb, var(--warn) 14%, transparent) }
-#explain { margin: 14px 0 0 } #explain:empty { display: none }
+@media (max-width: 640px) { .chips { flex: 1 1 100%; flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; margin-inline: -16px; padding: 4px 16px } .chips button { flex: none } nav { width: 100%; flex-wrap: wrap } kbd { display: none } #open-submit { order: -1 } nav button { padding-inline: 11px; font-size: 14px } nav .round { padding: 0 } }

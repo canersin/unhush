@@ -2,26 +2,30 @@
 // Everything that comes from the server or the address bar is untrusted: it only ever becomes text.
 const T = {
   tr: {
-    hero: "Engeli aş:", search: "Uygulama, liste ya da site ara", apps: "Uygulamalar", packs: "Listeler", submit: "Liste gönder", report: "Sorun bildir",
-    footer: "Listeleri topluluk hazırlar. Yalnız site adı taşırlar; gönderilenler yayınlanmadan önce incelenir. IP adresin kaydedilmez.", get: "Unhush'u indir",
-    langName: "Switch to English", theme: "Açık ya da koyu görünüm", country: "Ülke", sort: "Sırala", allCountries: "Bütün ülkeler", noCountry: "Ülke yok",
-    sName: "Ada göre", sSites: "En çok site", sVotes: "En çok çalışan", add: "Unhush'a ekle", copy: "Bağlantıyı kopyala", copied: "Kopyalandı", close: "Kapat",
-    all: "Hepsi", Only: "Whitelist: engeli açar", Except: "Blacklist: dokunmaz", onlyInfo: "Engelli siteler. Unhush bunların engelini açar.", exceptInfo: "Engelli olmayan, Unhush açıkken bozulabilen siteler. Unhush bunlara dokunmaz.", none: "Buna uyan bir şey yok.", failed: "Listelere ulaşılamadı. Sayfayı yenile.",
+    hero: "Engeli aş:", search: "Uygulama, liste ya da site ara", submit: "Liste gönder", report: "Sorun bildir",
+    footer: "Listeleri topluluk hazırlar. Yalnız site adı taşırlar; gönderilenler yayınlanmadan önce incelenir. IP adresin kaydedilmez. Logolar sahiplerinindir.", get: "Unhush'u indir",
+    langName: "Switch to English", theme: "Açık ya da koyu görünüm", country: "Ülke", noCountry: "Ülke yok",
+    copy: "Bağlantıyı kopyala", copied: "Kopyalandı", close: "Kapat",
+    all: "Hepsi", social: "Sosyal", play: "Oyun ve medya", shop: "Alışveriş ve seyahat", bank: "Banka ve resmî", other: "Diğer", pack: "Hazır listeler",
+    toOnly: "Whitelist'e ekle", doesOnly: "engelini aç", toExcept: "Blacklist'e ekle", doesExcept: "dokunma", clear: "Temizle", selectAll: "Hepsini seç", unselectAll: "Seçimi kaldır", select: "Seç", unselect: "Seçimi kaldır",
+    show: "Siteleri gör", chosen: (n, s) => `${n} seçildi, ${s} site`, long: "Seçim bağlantıya sığmadı. Kopyala, Unhush'ta Siteler sayfasına yapıştır.",
     toast: "Unhush'a gönderildi. Açılmadıysa bağlantıyı kopyala, Siteler sayfasına yapıştır.", works: "Çalışıyor", trouble: "Sorun çıkarıyor", ask: "Bu liste sende çalışıyor mu?", thanks: "Teşekkürler!",
-    submitHow: "Hesap gerekmez. İnceledikten sonra burada yayınlanır.", name: "Listenin adı", about: "Kısa açıklama", what: "Ne yapsın?", modeOnly: "Whitelist: engeli açsın", modeExcept: "Blacklist: dokunmasın",
+    submitHow: "Hesap gerekmez. İnceledikten sonra burada yayınlanır.", name: "Listenin adı", about: "Kısa açıklama",
     sites: "Siteler, her satıra bir tane", cancel: "Vazgeç", send: "Gönder", sent: "Gönderildi, teşekkürler! İncelenince yayınlanacak.", notSent: "Gönderilemedi. Biraz sonra yeniden dene.",
     badSite: "Geçerli değil: ", noSites: "En az bir site yaz.", sending: "Gönderiliyor…", problemHow: "Sitenin adı, ülken ve sağlayıcının adı kaydedilir. Sık bildirilenler listelere eklenir.",
     site: "Site adresi", wontOpen: "Açılmıyor", breaks: "Unhush açıkken bozuluyor", problemSent: "Bildirildi, teşekkürler!", shared: "Seninle paylaşılan liste",
     n: (n) => `${n} site`, stats: (a, p, s) => `${a} uygulama, ${p} liste, ${s} site`,
   },
   en: {
-    hero: "Unblock", search: "Search apps, lists or sites", apps: "Apps", packs: "Lists", submit: "Submit a list", report: "Report a problem",
-    footer: "Lists are made by the community. They hold site names only, and submissions are reviewed before they appear. Your IP address is not stored.", get: "Get Unhush",
-    langName: "Türkçeye geç", theme: "Light or dark", country: "Country", sort: "Sort", allCountries: "All countries", noCountry: "No country",
-    sName: "By name", sSites: "Most sites", sVotes: "Works for most", add: "Add to Unhush", copy: "Copy link", copied: "Copied", close: "Close",
-    all: "All", Only: "Whitelist: unblocks", Except: "Blacklist: leaves alone", onlyInfo: "Blocked sites. Unhush unblocks them.", exceptInfo: "Sites that are not blocked and may break with Unhush on. Unhush leaves them alone.", none: "Nothing matches that.", failed: "The lists could not be loaded. Reload the page.",
+    hero: "Unblock", search: "Search apps, lists or sites", submit: "Submit a list", report: "Report a problem",
+    footer: "Lists are made by the community. They hold site names only, and submissions are reviewed before they appear. Your IP address is not stored. Logos belong to their owners.", get: "Get Unhush",
+    langName: "Türkçeye geç", theme: "Light or dark", country: "Country", noCountry: "No country",
+    copy: "Copy link", copied: "Copied", close: "Close",
+    all: "All", social: "Social", play: "Games and media", shop: "Shopping and travel", bank: "Banks and official", other: "Other", pack: "Ready-made lists",
+    toOnly: "Add to whitelist", doesOnly: "unblock", toExcept: "Add to blacklist", doesExcept: "leave alone", clear: "Clear", selectAll: "Select all", unselectAll: "Unselect all", select: "Select", unselect: "Unselect",
+    show: "Show the sites", chosen: (n, s) => `${n} selected, ${s} site${s === 1 ? "" : "s"}`, long: "Too many for a link that opens Unhush. Copy it and paste it on the Sites page.",
     toast: "Sent to Unhush. If it did not open, copy the link and paste it on the Sites page.", works: "Works", trouble: "Has problems", ask: "Does this list work for you?", thanks: "Thank you!",
-    submitHow: "No account needed. It appears here once it is reviewed.", name: "Name of the list", about: "Short description", what: "What should it do?", modeOnly: "Whitelist: unblock them", modeExcept: "Blacklist: leave them alone",
+    submitHow: "No account needed. It appears here once it is reviewed.", name: "Name of the list", about: "Short description",
     sites: "Sites, one per line", cancel: "Cancel", send: "Send", sent: "Sent, thank you! It will appear after a review.", notSent: "Could not be sent. Try again later.",
     badSite: "Not valid: ", noSites: "Enter at least one site.", sending: "Sending…", problemHow: "The site's name, your country and provider are saved. Sites reported often are added to the lists.",
     site: "Site address", wontOpen: "Won't open", breaks: "Breaks with Unhush on", problemSent: "Reported, thank you!", shared: "A list shared with you",
@@ -46,7 +50,8 @@ const media = (q) => matchMedia(q).matches;
 
 let lang = saved("lang") ?? (navigator.language.startsWith("tr") ? "tr" : "en");
 let theme = saved("theme") ?? (media("(prefers-color-scheme: light)") ? "light" : "dark");
-let kind = "app", mode = "", lists = null, failed = false;
+let kind = "all", lists = null, failed = false, last = "";
+const picked = new Set(); // ids
 const t = (key, ...a) => (typeof T[lang][key] === "function" ? T[lang][key](...a) : T[lang][key]);
 const country = (code) => {
   try {
@@ -60,16 +65,19 @@ const domain = (text) => {
   const s = text.trim().toLowerCase().replace(/^[a-z]+:\/\//, "").split(/[/?#:]/)[0].replace(/\.$/, "").replace(/^www\./, "");
   return /^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z][a-z0-9-]*[a-z0-9]$/.test(s) && s.length <= 253 ? s : null;
 };
-const code = (l) => `${l.mode.toLowerCase()}:${encodeURIComponent(l.name[lang] || l.name.en)},${l.sites.join(",")}`;
-const link = (l) => `${location.origin}/l#${code(l)}`;
-const copy = (l, button) => navigator.clipboard.writeText(link(l)).then(() => (button.textContent = t("copied")));
+// One link carries any number of lists: only:Name,a.com;Other,b.com
+const code = (mode, all) => `${mode.toLowerCase()}:` + all.map((l) => [encodeURIComponent(l.name[lang] || l.name.en), ...l.sites].join(",")).join(";");
+const copy = (text, button) => navigator.clipboard.writeText(`${location.origin}/l#${text}`).then(() => (button.textContent = t("copied")));
 
 let toastTimer;
-function add(l) {
-  // Opens the installed app, which adds the list and shows what came
-  location.href = "unhush:" + code(l);
-  const button = el("button", { textContent: t("copy"), onclick: () => copy(l, button) });
-  $("toast").replaceChildren(el("span", { textContent: t("toast") }), button);
+function add(mode, all) {
+  last = code(mode, all);
+  // Windows hands an app at most about 2000 characters
+  const fits = last.length < 2000 || !navigator.userAgent.includes("Windows");
+  // Opens the installed app, which adds the lists and shows what came
+  if (fits) location.href = "unhush:" + last;
+  const button = el("button", { textContent: t("copy"), onclick: () => copy(last, button) });
+  $("toast").replaceChildren(el("span", { textContent: t(fits ? "toast" : "long") }), button);
   $("toast").hidden = false;
   clearTimeout(toastTimer);
   toastTimer = setTimeout(() => ($("toast").hidden = true), 9000);
@@ -78,7 +86,11 @@ function add(l) {
 const post = (path, body) => fetch(path, { method: "POST", body: JSON.stringify(body) }).then((r) => r.ok, () => false);
 
 function badge(l) {
-  const b = el("span", { className: "badge", textContent: [...(l.name[lang] || "?")][0].toLocaleUpperCase(lang), ariaHidden: "true" });
+  const b = el("span", { className: "badge", ariaHidden: "true" });
+  if (/^[a-z0-9-]+\.(svg|png)$/.test(l.logo ?? "")) {
+    b.append(el("img", { src: "/logos/" + l.logo, alt: "", loading: "lazy" }));
+    if (l.logo.endsWith("png")) b.classList.add("own");
+  } else b.textContent = [...(l.name[lang] || "?")][0].toLocaleUpperCase(lang);
   if (/^#[0-9a-f]{6}$/i.test(l.color ?? "")) b.style.setProperty("--c", l.color);
   return b;
 }
@@ -90,24 +102,29 @@ function votes(l) {
   return out;
 }
 
-const tag = (l) => el("span", { className: "tag " + l.mode, textContent: t(l.mode) });
+const pick = (l) => {
+  if (!picked.delete(l.id)) picked.add(l.id);
+  draw();
+};
 
 function card(l) {
   const name = l.name[lang] || l.name.en;
   const about = l.about?.[lang];
-  return el("article", { className: "card" }, badge(l),
-    el("div", {}, tag(l), el("h3", {}, el("button", { textContent: name, onclick: () => detail(l) })), ...(about ? [el("p", { textContent: about })] : []),
-      el("p", {}, t("n", l.sites.length), ...(l.country ? [" · " + country(l.country)] : []), ...votes(l))),
-    el("button", { className: "quiet round", textContent: "+", ariaLabel: `${t("add")}: ${name}`, title: t("add"), onclick: () => add(l) }));
+  const on = picked.has(l.id);
+  return el("article", { className: on ? "card on" : "card" }, badge(l),
+    el("div", {}, el("h3", {}, el("button", { id: "pick-" + l.id, textContent: name, ariaPressed: String(on), onclick: () => pick(l) })), ...(about ? [el("p", { textContent: about })] : []),
+      el("p", {}, el("button", { className: "more", textContent: t("n", l.sites.length), title: t("show"), ariaLabel: `${name}: ${t("show")}`, onclick: () => detail(l) }), ...votes(l))),
+    el("span", { className: "mark", ariaHidden: "true" }));
 }
 
 function detail(l) {
   const d = $("detail");
-  const copyButton = el("button", { className: "quiet", textContent: t("copy"), onclick: () => copy(l, copyButton) });
+  const shared = l.shared; // [mode, lists] of a link someone gave
+  const go = (mode, key) => el("button", { className: shared && shared[0] !== mode ? "quiet" : "", textContent: t(key), onclick: () => add(mode, shared[1]) });
+  const buttons = shared ? [go("Only", "toOnly"), go("Except", "toExcept")] : [el("button", { textContent: t(picked.has(l.id) ? "unselect" : "select"), onclick: () => (d.close(), pick(l)) })];
   const parts = [
-    el("div", { className: "top" }, badge(l), el("div", {}, el("h2", { textContent: l.name[lang] || l.name.en }), el("span", { className: "muted", textContent: l.shared ? t("shared") : (l.about?.[lang] ?? "") }))),
-    el("p", {}, tag(l), " ", el("span", { className: "muted", textContent: t(l.mode === "Only" ? "onlyInfo" : "exceptInfo") })),
-    el("div", { className: "actions start" }, el("button", { textContent: t("add"), onclick: () => add(l) }), copyButton, el("button", { className: "quiet", textContent: t("close"), onclick: () => d.close() })),
+    el("div", { className: "top" }, badge(l), el("div", {}, el("h2", { textContent: l.name[lang] || l.name.en }), el("span", { className: "muted", textContent: shared ? t("shared") : (l.about?.[lang] ?? "") }))),
+    el("div", { className: "actions start" }, ...buttons, el("button", { className: "quiet", textContent: t("close"), onclick: () => d.close() })),
     el("ul", { className: "sites" }, ...l.sites.map((s) => el("li", { textContent: s }))),
   ];
   if (l.id) {
@@ -134,27 +151,31 @@ function detail(l) {
 const fold = (s) => s.toLocaleLowerCase(lang).normalize("NFD").replace(/\p{M}/gu, "").replaceAll("ı", "i");
 
 function draw() {
-  for (const k of ["app", "pack"]) $("tab-" + k).ariaSelected = String(kind === k);
-  for (const m of ["", "Only", "Except"]) $("mode-" + m).ariaSelected = String(mode === m);
-  $("explain").textContent = mode && t(mode === "Only" ? "onlyInfo" : "exceptInfo");
+  const kindOf = (l) => (l.app ? (T.en[l.kind] ? l.kind : "other") : "pack");
+  $("kinds").replaceChildren(...["all", "social", "play", "shop", "bank", "other", "pack"].map((k) => el("button", { className: "quiet", textContent: t(k), ariaPressed: String(kind === k), onclick: () => ((kind = k), draw()) })));
   if (!lists) return $("cards").replaceChildren(el("p", { className: "empty", textContent: failed ? t("failed") : "…" }));
-  const of = (k) => lists.filter((l) => !!l.app === (k === "app"));
-  $("stats").textContent = t("stats", of("app").length, of("pack").length, new Set(lists.flatMap((l) => l.sites)).size);
+  $("stats").textContent = t("stats", lists.filter((l) => l.app).length, lists.filter((l) => !l.app).length, new Set(lists.flatMap((l) => l.sites)).size);
   const words = fold($("search").value).split(/\s+/).filter(Boolean);
-  const where = $("country").value;
-  // Searching looks everywhere, not only in the open tab
-  const shown = (words.length ? lists : of(kind)).filter((l) => {
+  // Searching looks everywhere, not only in the chosen kind
+  const shown = lists.filter((l) => {
     const all = fold([l.name.tr, l.name.en, l.about?.tr, l.about?.en, ...l.sites].join(" "));
-    return words.every((w) => all.includes(w)) && (!where || !l.country || l.country === where) && (!mode || l.mode === mode);
+    return words.length ? words.every((w) => all.includes(w)) : kind === "all" || kindOf(l) === kind;
   });
-  const by = $("sort").value;
-  const name = (l) => l.name[lang] || l.name.en;
-  // Apps to unblock come first: that is what most people are here for
-  if (!by && kind === "app") shown.sort((a, b) => (a.mode === "Except") - (b.mode === "Except"));
-  if (by === "name") shown.sort((a, b) => name(a).localeCompare(name(b), lang));
-  if (by === "sites") shown.sort((a, b) => b.sites.length - a.sites.length);
-  if (by === "votes") shown.sort((a, b) => (b.good ?? 0) - (b.bad ?? 0) - (a.good ?? 0) + (a.bad ?? 0));
+  // The most wanted first: blocked apps, the other apps, lists
+  const rank = (l) => (l.app ? (l.mode === "Except" ? 1 : 0) : 2);
+  shown.sort((a, b) => rank(a) - rank(b));
+  const every = shown.length > 0 && shown.every((l) => picked.has(l.id));
+  $("all").textContent = t(every ? "unselectAll" : "selectAll");
+  $("all").disabled = !shown.length;
+  $("all").onclick = () => (shown.forEach((l) => (every ? picked.delete(l.id) : picked.add(l.id))), draw());
+  const chosen = lists.filter((l) => picked.has(l.id));
+  $("pick").hidden = !chosen.length;
+  document.body.classList.toggle("picking", chosen.length > 0);
+  $("count").textContent = t("chosen", chosen.length, new Set(chosen.flatMap((l) => l.sites)).size);
+  for (const mode of ["Only", "Except"]) $("add-" + mode).onclick = () => add(mode, chosen);
+  const focus = document.activeElement?.id;
   $("cards").replaceChildren(...(shown.length ? shown.map(card) : [el("p", { className: "empty", textContent: t("none") })]));
+  if (focus?.startsWith("pick-")) $(focus)?.focus(); // drawn anew
 }
 
 const options = (select, items) => {
@@ -171,25 +192,29 @@ function texts() {
   document.querySelectorAll("[data-l]").forEach((e) => (e.ariaLabel = e.title = t(e.dataset.l)));
   $("lang").textContent = lang === "tr" ? "EN" : "TR";
   const names = COUNTRIES.map((c) => [c, country(c)]).sort((a, b) => a[1].localeCompare(b[1], lang));
-  const used = new Set((lists ?? []).map((l) => l.country));
-  options($("country"), [["", t("allCountries")], ...names.filter(([c]) => used.has(c))]);
   options($("s-country"), [["", t("noCountry")], ...names]);
-  options($("sort"), [["", t("sort")], ["name", t("sName")], ["sites", t("sSites")], ["votes", t("sVotes")]]);
   draw();
 }
 
-// A shared link: /l#only:Name,a.com,b.com
+// A shared link: /l#only:Name,a.com,b.com;Other,c.com
 function openShared() {
-  const [head, ...sites] = location.hash.slice(1).split(",");
-  const [mode, name = ""] = head.split(":");
-  if (location.pathname !== "/l" || !["only", "except"].includes(mode)) return;
-  const good = [...new Set(sites.map(domain).filter(Boolean))].slice(0, 2000);
-  if (!good.length) return;
-  let title = good[0];
-  try {
-    title = decodeURIComponent(name).slice(0, 120) || title;
-  } catch {} // broken code: the first site stands in for the name
-  detail({ shared: true, name: { tr: title, en: title }, mode: mode === "only" ? "Only" : "Except", sites: good });
+  const [, mode, rest] = location.hash.match(/^#(only|except)[:,](.*)$/) ?? [];
+  if (location.pathname !== "/l" || !mode) return;
+  const all = [];
+  for (const part of rest.split(";").slice(0, 300)) {
+    const [name, ...tail] = part.split(",");
+    // Without a name the first part is a site
+    const sites = [...new Set((location.hash.startsWith(`#${mode},`) ? [name, ...tail] : tail).map(domain).filter(Boolean))].slice(0, 2000);
+    if (!sites.length) continue;
+    let title = sites[0];
+    try {
+      title = (location.hash.startsWith(`#${mode},`) ? "" : decodeURIComponent(name).slice(0, 120)) || title;
+    } catch {} // broken code: the first site stands in for the name
+    all.push({ name: { tr: title, en: title }, sites });
+  }
+  if (!all.length) return;
+  const names = all.map((l) => l.name.tr).join(", ");
+  detail({ shared: [mode === "only" ? "Only" : "Except", all], name: { tr: names, en: names }, sites: [...new Set(all.flatMap((l) => l.sites))] });
 }
 
 const formState = (id, key, extra = "", good = false) => {
@@ -205,7 +230,7 @@ $("submit").querySelector("form").onsubmit = async (e) => {
   $("s-send").disabled = true;
   formState("s-state", "sending", "", true);
   const sites = [...new Set(typed.map(domain))];
-  const ok = await post("/submit", { name: $("s-name").value, about: $("s-about").value, mode: $("s-mode").value, country: $("s-country").value, sites });
+  const ok = await post("/submit", { name: $("s-name").value, about: $("s-about").value, country: $("s-country").value, sites });
   $("s-send").disabled = false;
   formState("s-state", ok ? "sent" : "notSent", "", ok);
   if (ok) for (const id of ["s-name", "s-about", "s-sites"]) $(id).value = "";
@@ -226,10 +251,8 @@ for (const id of ["submit", "problem"]) {
   };
 }
 document.querySelectorAll("dialog").forEach((d) => (d.onclick = (e) => (e.target === d || e.target.closest("[data-close]")) && d.close()));
-$("tab-app").onclick = () => ((kind = "app"), draw());
-for (const m of ["", "Only", "Except"]) $("mode-" + m).onclick = () => ((mode = m), draw());
-$("tab-pack").onclick = () => ((kind = "pack"), draw());
-for (const id of ["search", "sort", "country"]) $(id).oninput = draw;
+$("clear").onclick = () => (picked.clear(), draw());
+$("search").oninput = draw;
 $("lang").onclick = () => (saved("lang", (lang = lang === "tr" ? "en" : "tr")), texts());
 $("theme").onclick = () => (saved("theme", (theme = theme === "dark" ? "light" : "dark")), texts());
 addEventListener("keydown", (e) => {

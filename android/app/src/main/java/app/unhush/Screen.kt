@@ -360,7 +360,12 @@ private fun ArrivedList(s: State, list: Arrived) = Section {
     Text("${s.t("Eklendi:", "Added:")} ${list.name}", style = MaterialTheme.typography.titleMedium)
     Effect(list.effect, list.white)
     s.community.change?.let { Muted(changed(s, it)) }
-    list.note?.let { Muted(it) }
+    list.note?.let {
+        Muted(it)
+        FilledTonalButton({ Unhush.act("arrived_mode") }) {
+            Text(if (list.white) s.t("Whitelist moduna geç", "Switch to whitelist mode") else s.t("Blacklist moduna geç", "Switch to blacklist mode"))
+        }
+    }
     SiteNames(s, list.sites)
     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         Button({ Unhush.act("arrived", "keep" to true) }) { Text(s.t("Tamam", "OK")) }
@@ -399,7 +404,7 @@ private fun CommunityLists(s: State) = Section {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Column(Modifier.weight(1f)) {
                 Text(list.name)
-                Effect(list.effect, list.white)
+                list.effect?.let { Effect(it, list.white) } // öteki moda eklenmiş
                 Muted(listOf(count(s, list.sites.size), list.about).filter { it.isNotEmpty() }.joinToString(" · "))
             }
             when {

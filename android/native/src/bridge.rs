@@ -59,6 +59,8 @@ pub enum Act {
     Arrived {
         keep: bool,
     },
+    /// Gelen listelerin moduna gec
+    ArrivedMode,
     /// Bir sitedeki sorunu bildir
     Problem {
         site: String,
@@ -153,10 +155,13 @@ impl App {
                 m.open_link(&text, s);
             }
             Act::Arrived { keep } => {
-                if let Some(list) = m.arrived.take().filter(|_| !keep) {
-                    m.drop_list(&list, s);
+                if keep {
+                    m.arrived.clear();
+                } else {
+                    m.drop_arrived(s);
                 }
             }
+            Act::ArrivedMode => s.list_mode = m.arrived.first().map_or(s.list_mode, |x| x.mode),
             Act::Problem { site, broken } => {
                 if let Some(site) = parse_domain(&site) {
                     m.report_problem(&site, if broken { Problem::Broken } else { Problem::Blocked });
@@ -239,14 +244,14 @@ impl App {
             .iter()
             .enumerate()
             .map(|(i, x)| {
-                json!({ "index": i, "name": x.name.get(l), "about": x.about.get(l), "sites": x.sites, "new": x.missing(s).len(), "on": s.has_list(x), "white": x.mode == ListMode::Only, "effect": community::effect(x.mode, l), "link": x.link() })
+                json!({ "index": i, "name": x.name.get(l), "about": x.about.get(l), "sites": x.sites, "new": x.missing(s).len(), "on": s.has_list(x), "white": x.mode == ListMode::Only, "effect": (x.mode != s.list_mode).then(|| community::effect(x.mode, l)), "link": x.link() })
             })
             .collect();
         let community = json!({
             "state": match m.lists { Lists::Ready(_) => "Ready", Lists::Failed => "Failed", _ => "Loading" },
             "lists": lists, "change": m.change.map(|c| json!({ "added": c.added, "removed": c.removed, "shared": c.shared })), "problem": format!("{:?}", m.problem), "can_report": m.share_open,
             "page": community::page(),
-            "arrived": m.arrived.as_ref().map(|x| json!({ "name": x.name.get(l), "sites": x.sites, "white": x.mode == ListMode::Only, "effect": community::effect(x.mode, l), "note": community::other_mode(x.mode, s.list_mode, l) })),
+            "arrived": m.arrived.first().map(|x| json!({ "name": community::names(&m.arrived, l), "sites": community::all_sites(&m.arrived), "white": x.mode == ListMode::Only, "effect": community::effect(x.mode, l), "note": community::other_mode(x.mode, s.list_mode, l) })),
             "link": (!sites.is_empty()).then(|| community::link(s.list_mode, "", sites)),
         });
         let busy = m.power != Power::Off || m.finding() || self.pending.is_some();

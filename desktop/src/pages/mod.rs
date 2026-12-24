@@ -354,23 +354,32 @@ fn count(n: usize, l: Lang) -> String {
 
 /// Baglantiyla gelip eklenen liste: ne geldigi gorunur, istenmezse tek dokunusla gider
 fn arrived(app: &mut App, ui: &mut Ui, l: Lang) {
-    let Some(list) = app.model.arrived.clone() else { return };
+    let lists = app.model.arrived.clone();
+    let Some(mode) = lists.first().map(|x| x.mode) else { return };
     card(ui, |ui| {
-        ui.label(RichText::new(format!("{} {}", l.t("Eklendi:", "Added:"), list.name.get(l))).size(15.0));
-        ui.label(RichText::new(community::effect(list.mode, l)).size(12.5).color(effect_color(list.mode)));
+        ui.label(RichText::new(format!("{} {}", l.t("Eklendi:", "Added:"), community::names(&lists, l))).size(15.0));
+        ui.label(RichText::new(community::effect(mode, l)).size(12.5).color(effect_color(mode)));
         if let Some(c) = app.model.change {
             muted(ui, change_text(c, l));
         }
-        if let Some(note) = community::other_mode(list.mode, app.settings.list_mode, l) {
+        if let Some(note) = community::other_mode(mode, app.settings.list_mode, l) {
             muted(ui, note);
+            let go = if mode == ListMode::Only {
+                l.t("Whitelist moduna geç", "Switch to whitelist mode")
+            } else {
+                l.t("Blacklist moduna geç", "Switch to blacklist mode")
+            };
+            if pill(ui, Kind::Tonal, None, go, 0.0).clicked() {
+                app.settings.list_mode = mode;
+            }
         }
-        site_names(ui, &list.sites, l);
+        site_names(ui, &community::all_sites(&lists), l);
         ui.horizontal_wrapped(|ui| {
             if pill(ui, Kind::Filled, None, l.t("Tamam", "OK"), 0.0).clicked() {
-                app.model.arrived = None;
+                app.model.arrived.clear();
             }
             if pill(ui, Kind::Outline, Some(Icon::Close), l.t("Kaldır", "Remove"), 0.0).clicked() {
-                app.model.drop_list(&list, &mut app.settings);
+                app.model.drop_arrived(&mut app.settings);
             }
         });
     });
@@ -421,7 +430,7 @@ fn community_lists(app: &mut App, ui: &mut Ui, l: Lang) {
     card(ui, |ui| {
         ui.label(RichText::new(l.t("Topluluk listeleri", "Community lists")).size(15.0));
         muted(ui, l.t("Kendi listene eklenir. Kaldırınca ortak siteler kalır.", "Added to your own list. Shared sites stay when you remove one."));
-        if let (Some(c), None) = (app.model.change, &app.model.arrived) {
+        if let (Some(c), None) = (app.model.change, app.model.arrived.first()) {
             ui.label(RichText::new(change_text(c, l)).size(12.5).color(pal().ok));
         }
         for (i, list) in app.model.packs(&app.settings).into_iter().enumerate() {
@@ -433,7 +442,7 @@ fn community_lists(app: &mut App, ui: &mut Ui, l: Lang) {
             let about = list.about.get(l);
             let about = if about.is_empty() { count(list.sites.len(), l) } else { format!("{} · {about}", count(list.sites.len(), l)) };
             setting(ui, list.name.get(l), &about, 210.0, |ui| {
-                if on && app.model.arrived.as_ref() != Some(&list) && pill(ui, Kind::Tonal, Some(Icon::Close), l.t("Kaldır", "Remove"), 0.0).clicked() {
+                if on && !app.model.arrived.contains(&list) && pill(ui, Kind::Tonal, Some(Icon::Close), l.t("Kaldır", "Remove"), 0.0).clicked() {
                     app.model.drop_list(&list, &mut app.settings);
                 }
                 if new > 0 && pill(ui, Kind::Filled, Some(Icon::Add), &format!("{} ({new})", l.t("Ekle", "Add")), 0.0).clicked() {
@@ -446,7 +455,10 @@ fn community_lists(app: &mut App, ui: &mut Ui, l: Lang) {
                     ui.ctx().copy_text(list.link());
                 }
             });
-            ui.label(RichText::new(community::effect(list.mode, l)).size(12.5).color(effect_color(list.mode)));
+            // Oteki moda eklenmis: burada neden etkisiz oldugu gorunsun
+            if list.mode != app.settings.list_mode {
+                ui.label(RichText::new(community::effect(list.mode, l)).size(12.5).color(effect_color(list.mode)));
+            }
             egui::CollapsingHeader::new(RichText::new(l.t("Siteleri gör", "Show the sites")).size(12.5).color(pal().muted))
                 .id_salt(("community", &list.id))
                 .show(ui, |ui| site_names(ui, &list.sites, l));

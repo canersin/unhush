@@ -26,31 +26,25 @@
     <p id="stats"></p>
   </section>
   <div class="bar">
-    <div class="tabs" role="tablist">
-      <button role="tab" id="tab-app" data-t="apps"></button>
-      <button role="tab" id="tab-pack" data-t="packs"></button>
-    </div>
-    <div class="tabs" role="group">
-      <button id="mode-" data-t="all"></button>
-      <button id="mode-Only">Whitelist</button>
-      <button id="mode-Except">Blacklist</button>
-    </div>
-    <select id="country" data-l="country"></select>
-    <select id="sort" data-l="sort"></select>
+    <div id="kinds" class="chips" role="group"></div>
+    <button id="all" class="quiet"></button>
   </div>
-  <p id="explain" class="muted"></p>
-  <div id="cards" aria-live="polite"></div>
+  <div id="cards"></div>
 </main>
 <footer><p data-t="footer"></p><a href="https://github.com/canersin/unhush" data-t="get"></a></footer>
+<div id="pick" role="region" hidden>
+  <div><strong id="count" role="status"></strong><button id="clear" class="quiet" data-t="clear"></button></div>
+  <button id="add-Only"><b data-t="toOnly"></b><small data-t="doesOnly"></small></button>
+  <button id="add-Except"><b data-t="toExcept"></b><small data-t="doesExcept"></small></button>
+</div>
 <dialog id="detail"></dialog>
 <dialog id="submit">
   <form method="dialog">
     <h2 data-t="submit"></h2>
     <p class="muted" data-t="submitHow"></p>
     <label><span data-t="name"></span><input id="s-name" maxlength="60" required></label>
-    <label><span data-t="about"></span><input id="s-about" maxlength="120"></label>
     <div class="two">
-      <label><span data-t="what"></span><select id="s-mode"><option value="Only" data-t="modeOnly"></option><option value="Except" data-t="modeExcept"></option></select></label>
+      <label><span data-t="about"></span><input id="s-about" maxlength="120"></label>
       <label><span data-t="country"></span><select id="s-country"></select></label>
     </div>
     <label><span data-t="sites"></span><textarea id="s-sites" rows="6" spellcheck="false" placeholder="example.com&#10;example.org" required></textarea></label>

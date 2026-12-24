@@ -84,9 +84,9 @@ const shared = await call("/l");
 assert.match(shared.headers.get("content-security-policy"), /default-src 'none'/);
 assert.equal(await shared.text(), "/");
 
-const sent = { name: " Oyun\n siteleri ", about: "", mode: "Only", country: "TR", sites: ["a.com", "b.com", "a.com"] };
+const sent = { name: " Oyun\n siteleri ", about: "", country: "TR", sites: ["a.com", "b.com", "a.com"] };
 assert.equal((await call("/submit", sent)).status, 200);
-for (const bad of [{ name: "" }, { name: 5 }, { mode: "x" }, { country: "tr'" }, { sites: [] }, { sites: "a.com" }, { sites: ["<b>"] }, { sites: [["a.com"]] }, { sites: Array(501).fill(0).map((_, i) => `s${i}.com`) }])
+for (const bad of [{ name: "" }, { name: 5 }, { country: "tr'" }, { sites: [] }, { sites: "a.com" }, { sites: ["<b>"] }, { sites: [["a.com"]] }, { sites: Array(501).fill(0).map((_, i) => `s${i}.com`) }])
   assert.equal((await call("/submit", { ...sent, ...bad })).status, 400, JSON.stringify(bad).slice(0, 60));
 const find = async () => (await (await call("/lists")).json()).find((l) => l.id === "c1");
 assert.equal(await find(), undefined, "waits for approval");

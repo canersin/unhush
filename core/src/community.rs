@@ -93,6 +93,23 @@ pub struct Change {
     pub shared: usize,
 }
 
+impl std::iter::Sum for Change {
+    fn sum<I: Iterator<Item = Self>>(all: I) -> Self {
+        all.fold(Self::default(), |a, b| Self { added: a.added + b.added, removed: a.removed + b.removed, shared: a.shared + b.shared })
+    }
+}
+
+/// "Discord, Roblox"
+pub fn names(lists: &[List], l: Lang) -> String {
+    lists.iter().map(|x| x.name.get(l)).collect::<Vec<_>>().join(", ")
+}
+
+/// Birden cok listenin siteleri, birer kez
+pub fn all_sites(lists: &[List]) -> Vec<String> {
+    let mut seen = std::collections::HashSet::new();
+    lists.iter().flat_map(|x| &x.sites).filter(|s| seen.insert(s.as_str())).cloned().collect()
+}
+
 impl List {
     /// Kullanicida olmayanlar
     pub fn missing(&self, settings: &Settings) -> Vec<String> {
@@ -250,25 +267,33 @@ fn decode(code: &str) -> String {
     String::from_utf8_lossy(&out).into_owned()
 }
 
-/// `text` icindeki liste baglantisi; cevresinde baska yazi olabilir.
-pub fn from_link(text: &str) -> Option<List> {
+/// `text` icindeki baglantinin listeleri, "…#only:Ad,a.com;Oteki,b.com"; cevresinde baska yazi olabilir. Bos: liste baglantisi degil.
+pub fn from_link(text: &str) -> Vec<List> {
+    parse_link(text).unwrap_or_default()
+}
+
+fn parse_link(text: &str) -> Option<Vec<List>> {
     let rest = text.split_once(&format!("{HOST}/l#")).or_else(|| text.split_once(SCHEME))?.1;
-    let mut parts = rest.split(char::is_whitespace).next()?.split(',');
-    let head = parts.next()?;
-    let (mode, name) = head.split_once(':').unwrap_or((head, ""));
+    let rest = rest.split(char::is_whitespace).next()?;
+    let (mode, rest) = rest.split_at(rest.find([':', ','])?);
     let mode = match mode {
         "only" => ListMode::Only,
         "except" => ListMode::Except,
         _ => return None,
     };
-    let sites = clean(parts);
-    let mut name = Text { tr: decode(name), en: decode(name) };
-    name.clean();
-    if name.tr.is_empty() {
-        name = Text { tr: sites.first()?.clone(), en: sites.first()?.clone() };
-    }
-    // Basi "link:": sunucudaki bir listenin yerine gecemez
-    (!sites.is_empty()).then(|| List { id: format!("link:{}", name.en), name, about: Text::default(), app: false, mode, sites })
+    let one = |part: &str| {
+        let (name, sites) = part.split_once(',')?;
+        let sites = clean(sites.split(','));
+        let mut name = Text { tr: decode(name), en: decode(name) };
+        name.clean();
+        if name.tr.is_empty() {
+            name = Text { tr: sites.first()?.clone(), en: sites.first()?.clone() };
+        }
+        // Basi "link:": sunucudaki bir listenin yerine gecemez
+        (!sites.is_empty()).then(|| List { id: format!("link:{}", name.en), name, about: Text::default(), app: false, mode, sites })
+    };
+    // Adsiz: "only,a.com"
+    Some(rest.strip_prefix(':').unwrap_or(rest).split(';').take(MAX_LISTS).filter_map(one).collect())
 }
 
 /// Kullanicinin bildirdigi sorun
@@ -374,28 +399,32 @@ mod tests {
     #[test]
     fn links_carry_the_name_and_the_mode() {
         let mut list = given("Türkçe, ad: %", &["a.com", "b.com"]);
-        let got = from_link(&format!("al kanka {} iste", list.link())).unwrap();
+        let got = from_link(&format!("al kanka {} iste", list.link())).remove(0);
         assert_eq!((got.name.clone(), got.sites, got.id.as_str()), (list.name.clone(), list.sites.clone(), "link:Türkçe, ad: %"));
         list.mode = ListMode::Except;
         let app = list.link().replace(&format!("https://{HOST}/l#"), SCHEME);
         let mut s = with(&[]);
-        s.add_list(&from_link(&app).unwrap());
+        s.add_list(&from_link(&app)[0]);
         assert_eq!((s.sites.len(), s.except.len()), (0, 2));
-        assert_eq!(from_link(&link(ListMode::Only, "", &["a.com".into()])).unwrap().name.get(Lang::Tr), "a.com");
+        assert_eq!(from_link(&link(ListMode::Only, "", &["a.com".into()]))[0].name.get(Lang::Tr), "a.com");
+        // Bir baglantida birden cok liste; bozuk olani otekileri dusurmez
+        let many = from_link(&format!("{SCHEME}except:Discord,discord.com;;Bos,<b>;%C5%9Eey,a.com,discord.com"));
+        assert_eq!((names(&many, Lang::Tr).as_str(), all_sites(&many).len()), ("Discord, Şey", 2));
+        assert!(many.iter().all(|x| x.mode == ListMode::Except));
         for odd in ["only:%", "only:%4", "only:%ZZ", "only:%FF%FE"] {
-            assert!(from_link(&format!("{SCHEME}{odd},a.com")).is_some());
+            assert!(from_link(&format!("{SCHEME}{odd},a.com")).len() == 1);
         }
     }
 
     #[test]
     fn harmful_lists_are_cleaned_or_refused() {
         let at = |x: &str| from_link(&format!("https://{HOST}/l#{x}"));
-        assert_eq!(at("only,a.com,--exec=x,a.com,B.com,1.2.3.4,../x").unwrap().sites, ["a.com"]);
-        assert!(at("only").is_none() && at("only,<b>").is_none() && at("method,a.com").is_none() && from_link("https://a.com/l#only,a.com").is_none());
+        assert_eq!(at("only,a.com,--exec=x,a.com,B.com,1.2.3.4,../x")[0].sites, ["a.com"]);
+        assert!(at("only").is_empty() && at("only,<b>").is_empty() && at("method,a.com").is_empty() && from_link("https://a.com/l#only,a.com").is_empty());
         assert!(parse(b"<html>").is_none());
         let got = parse(r#"[{"id":"x","name":{"tr":"A\nB","en":"C"},"mode":"Only","sites":["a.com","x\ny.com"]},{"id":"y","name":{"tr":"bos","en":""},"mode":"Only","sites":["-"]},{"id":"x","name":{"tr":"ikinci","en":""},"mode":"Only","sites":["b.com"]}]"#.as_bytes()).unwrap();
         assert_eq!((got.len(), got[0].name.get(Lang::Tr), got[0].sites.as_slice()), (1, "AB", &["a.com".to_owned()][..]));
         let many: Vec<String> = (0..5000).map(|i| format!("s{i}.com")).collect();
-        assert_eq!(from_link(&link(ListMode::Only, "", &many)).unwrap().sites.len(), MAX_SITES);
+        assert_eq!(from_link(&link(ListMode::Only, "", &many))[0].sites.len(), MAX_SITES);
     }
 }
