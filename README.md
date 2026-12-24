@@ -318,7 +318,7 @@ There is no telemetry and no account. Unhush talks to these services, and only f
 - Cloudflare (1.1.1.1), or Google (8.8.8.8) if that fails, for encrypted DNS and to see whether you are online
 - Cloudflare for your public IP address, then Team Cymru's public DNS records to turn its first three parts into a provider name
 - GitHub, a few times a day, to see whether there is a newer version (not for pacman installs, and not from the plain command line)
-- When a search ends, Unhush may offer to send the result. Nothing is sent unless you press **Send**, and **Details** shows the exact text. Your country and provider name are saved with it; your IP address, site list and user name are not. `unhush set ask-share off` stops the question
+- When a search ends, Unhush may offer to send the result. Nothing is sent unless you press **Send**, and **Details** shows the exact text. It has the method, your system's version, how long the search took and how each ready-made site such as Discord or Roblox failed. Your country and provider name are saved with it. Your IP address, your user name and the sites you added yourself are not. `unhush set ask-share off` stops the question
 - When a search starts, the same server is asked which methods worked for others on your provider and in your country, so new findings reach you without an update. Only the engine's name is sent; your IP address is not stored
 - The sites on your list, to test whether they open
 

@@ -12,4 +12,4 @@ Root olmadan Android'in yerel VPN yerini kullanır. "VPN" kendi telefonunda bite
 
 Unhush IP adresini gizlemez, trafiğini şifrelemez. IP adresinden engellenen siteleri açamaz.
 
-Veri: Uygulama sitelerini denemek için onlara bağlanır. Şifreli DNS açıkken site adları Cloudflare'e, olmazsa Google'a sorulur. Sağlayıcını tanımak için dış IP adresin Cloudflare'den öğrenilir, bir bölümü Team Cymru'nun açık DNS kayıtlarında aranır. Arama sırasında, sağlayıcında ve ülkende başkalarında hangi yöntemlerin çalıştığı projenin kendi sunucusuna sorulur. Sonucunu oraya sen de gönderebilirsin; Gönder'e basmadan sonuç gitmez. IP adresin kaydedilmez.
+Veri: Uygulama sitelerini denemek için onlara bağlanır. Şifreli DNS açıkken site adları Cloudflare'e, olmazsa Google'a sorulur. Sağlayıcını tanımak için dış IP adresin Cloudflare'den öğrenilir, bir bölümü Team Cymru'nun açık DNS kayıtlarında aranır. Arama sırasında, sağlayıcında ve ülkende başkalarında hangi yöntemlerin çalıştığı projenin kendi sunucusuna sorulur. Sonucunu oraya sen de gönderebilirsin; Gönder'e basmadan sonuç gitmez. IP adresin ve kendi eklediğin siteler kaydedilmez.

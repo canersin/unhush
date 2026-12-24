@@ -318,7 +318,7 @@ Kullanım verisi toplanmaz, hesap yoktur. Unhush şu servislerle, yalnızca kend
 - Şifreli DNS ve internet kontrolü için Cloudflare (1.1.1.1), olmazsa Google (8.8.8.8)
 - Dış IP adresini öğrenmek için Cloudflare; ilk üç bölümünden sağlayıcı adını bulmak için Team Cymru'nun açık DNS kayıtları
 - Yeni sürüm var mı diye günde birkaç kez GitHub (pacman kurulumunda ve düz komut satırında bakılmaz)
-- Arama bitince Unhush sonucu göndermek isteyip istemediğini sorabilir. **Gönder**'e basmadıkça hiçbir şey gitmez, **Ayrıntılar** giden metnin aynısını gösterir. Yanına ülken ve sağlayıcının adı kaydedilir; IP adresin, site listen ve kullanıcı adın kaydedilmez. `unhush set ask-share off` soruyu kapatır
+- Arama bitince Unhush sonucu göndermek isteyip istemediğini sorabilir. **Gönder**'e basmadıkça hiçbir şey gitmez, **Ayrıntılar** giden metnin aynısını gösterir. İçinde yöntem, sisteminin sürümü, aramanın süresi ve Discord, Roblox gibi hazır sitelerin nasıl kapandığı vardır. Yanına ülken ve sağlayıcının adı kaydedilir. IP adresin, kullanıcı adın ve kendi eklediğin siteler kaydedilmez. `unhush set ask-share off` soruyu kapatır
 - Arama başlarken aynı sunucuya, sağlayıcında ve ülkende başkalarında hangi yöntemlerin çalıştığı sorulur; yeni bulunanlar sana güncelleme beklemeden ulaşır. Yalnız motorun adı gider; IP adresin kaydedilmez
 - Açılıp açılmadığını görmek için listendeki siteler
 

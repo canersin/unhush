@@ -446,8 +446,8 @@ private fun Share(s: State) {
         Text(s.t("Sonucu paylaşmak ister misin?", "Share the result?"), style = MaterialTheme.typography.titleMedium)
         Muted(
             s.t(
-                "Aynı sağlayıcıyı kullananlara yardım eder. Sağlayıcının adı ve ülken de kaydedilir; IP adresin ve site listen kaydedilmez.",
-                "It helps others on your provider. Your provider's name and country are saved too; your IP address and site list are not.",
+                "Aynı sağlayıcıyı kullananlara yardım eder. Sağlayıcının adı ve ülken de kaydedilir; IP adresin ve kendi eklediğin siteler kaydedilmez.",
+                "It helps others on your provider. Your provider's name and country are saved too; your IP address and the sites you added yourself are not.",
             ),
         )
         if (state == "Failed") Text(s.t("Gönderilemedi. Biraz sonra yeniden dene.", "Could not be sent. Try again later."), color = MaterialTheme.colorScheme.error)

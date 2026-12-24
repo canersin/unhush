@@ -5,6 +5,7 @@ use std::{
     fs,
     path::{Path, PathBuf},
     process::{Command, Stdio},
+    sync::OnceLock,
 };
 
 /// Servisi bu programin kurdugu, eksikleri sinanabilen sistemler
@@ -403,10 +404,57 @@ pub fn missing() -> Option<Check> {
     checks(true).into_iter().find(|c| c.state == State::Missing)
 }
 
+/// "Android 17", "Windows 11 (26100)", "Arch Linux"
+pub fn version() -> String {
+    static VERSION: OnceLock<String> = OnceLock::new();
+    VERSION.get_or_init(os_version).clone()
+}
+
+#[cfg(windows)]
+fn os_version() -> String {
+    #[repr(C)]
+    struct Info {
+        size: u32,
+        major: u32,
+        minor: u32,
+        build: u32,
+        platform: u32,
+        pack: [u16; 128],
+    }
+    #[link(name = "ntdll")]
+    extern "system" {
+        fn RtlGetVersion(info: *mut Info) -> i32;
+    }
+    let mut i = Info { size: size_of::<Info>() as u32, major: 0, minor: 0, build: 0, platform: 0, pack: [0; 128] };
+    unsafe { RtlGetVersion(&mut i) };
+    // Windows 11 de kendini 10.0 diye tanitir
+    let name = if i.build >= 22000 { 11 } else { i.major };
+    format!("Windows {name} ({})", i.build)
+}
+
+#[cfg(not(windows))]
+fn os_version() -> String {
+    let ask = |program: &str, argument: &str| {
+        let out = Command::new(program).arg(argument).output();
+        out.map(|o| String::from_utf8_lossy(&o.stdout).trim().to_owned()).unwrap_or_default()
+    };
+    if cfg!(target_os = "android") {
+        return format!("Android {}", ask("/system/bin/getprop", "ro.build.version.release"));
+    }
+    if cfg!(target_os = "macos") {
+        return format!("macOS {}", ask("/usr/bin/sw_vers", "-productVersion"));
+    }
+    distro()
+}
+
+fn distro() -> String {
+    let release = read("/etc/os-release");
+    release.lines().find_map(|l| l.strip_prefix("PRETTY_NAME=")).unwrap_or("?").trim_matches('"').to_owned()
+}
+
 /// Sorun raporundaki sistem satiri
 pub fn summary() -> String {
-    let release = read("/etc/os-release");
-    let distro = release.lines().find_map(|l| l.strip_prefix("PRETTY_NAME=")).unwrap_or("?").trim_matches('"').to_owned();
+    let distro = distro();
     let bad: Vec<_> = checks(true).into_iter().filter(|c| c.state != State::Ok).map(|c| format!("{:?} ({})", c.item, c.detail)).collect();
     let firewall = [("nft", "nftables"), ("iptables", "iptables"), ("firewall-cmd", "firewalld"), ("ufw", "ufw")];
     let firewall: Vec<_> = firewall.into_iter().filter(|(p, _)| program(p).is_some()).map(|(_, n)| n).collect();

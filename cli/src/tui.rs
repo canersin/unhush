@@ -686,8 +686,8 @@ impl Tui {
         });
         if m.asks_share(&self.s) {
             let note = l.t(
-                "Aynı sağlayıcıyı kullananlara yardım eder. Sağlayıcı ve ülke de kaydedilir; IP adresin ve site listen kaydedilmez.",
-                "Helps others on your provider. Your provider and country are saved too; your IP address and site list are not.",
+                "Aynı sağlayıcıyı kullananlara yardım eder. Sağlayıcı ve ülke de kaydedilir; IP adresin ve kendi eklediğin siteler kaydedilmez.",
+                "Helps others on your provider. Your provider and country are saved too; your IP address and the sites you added yourself are not.",
             );
             let text = match m.share {
                 Share::Ask => l.t("Sonucu paylaş", "Share the result"),
@@ -1253,7 +1253,7 @@ mod tests {
     };
     use unhush_core::{
         diagnose::Finding,
-        net::Site,
+        net::{Failure, Site},
         proto::{Request, Response, Status},
     };
 
@@ -1310,14 +1310,15 @@ mod tests {
             None
         }
         fn check(&self, _: &str, _: Duration, _: bool, _: bool) -> Site {
-            if self.check_at("", &[], Duration::ZERO, true) {
+            if self.check_at("", &[], Duration::ZERO, true).is_ok() {
                 Site::Open
             } else {
                 Site::Blocked
             }
         }
-        fn check_at(&self, _: &str, _: &[IpAddr], _: Duration, _: bool) -> bool {
-            self.status.lock().unwrap().strategy.as_deref() == Some(self.works)
+        fn check_at(&self, _: &str, _: &[IpAddr], _: Duration, _: bool) -> Result<(), Failure> {
+            let works = self.status.lock().unwrap().strategy.as_deref() == Some(self.works);
+            works.then_some(()).ok_or(Failure::Reset)
         }
     }
 

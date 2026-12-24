@@ -9,7 +9,7 @@ fn main() {
     let hosts = ["discord.com", "cdn.discordapp.com", "www.roblox.com"];
     let ips = hosts.map(unhush_core::dns::resolve);
     let row = |port| {
-        let one = |i: usize| net::check_at(hosts[i], &ips[i], Duration::from_secs(5), port);
+        let one = |i: usize| net::check_at(hosts[i], &ips[i], Duration::from_secs(5), port).is_ok();
         std::thread::scope(|s| [0, 1, 2].map(|i| s.spawn(move || one(i))).map(|j| if j.join().unwrap_or(false) { "acik " } else { "KAPALI " })).concat()
     };
     println!("{:<18} {}", "motorsuz", row(None));

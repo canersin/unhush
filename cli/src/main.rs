@@ -661,7 +661,9 @@ impl Cli {
         let l = self.l;
         let was_on = self.call(&Request::Status)?.running;
         let live = std::io::stdout().is_terminal();
+        let started = Instant::now();
         let mut total = candidates(deep).len();
+        let mut before = vec![];
         let (mut tried, mut result, mut error) = (vec![], (Outcome::Cancelled, None), None);
         if live {
             print!("{}", l.t("Deneniyor…", "Trying…"));
@@ -670,6 +672,7 @@ impl Cli {
         self.work(Command::Find { config: self.s.engine_config(), timeout: self.s.timeout(), was_on, deep }, |e| {
             match e {
                 Event::Order(ids) => total = ids.len(),
+                Event::Before(sites) => before = sites,
                 Event::Tried(t) => {
                     tried.push(t);
                     let n = tried.len();
@@ -692,6 +695,7 @@ impl Cli {
         if let Some(e) = error {
             return Err(e);
         }
+        let took = Some(started.elapsed());
         let done = match result {
             (Outcome::Found, Some(id)) => {
                 self.s.strategy = id.into();
@@ -702,7 +706,7 @@ impl Cli {
             (outcome, _) => Err(names::outcome(outcome, deep, l).1.into()),
         };
         if live && std::io::stdin().is_terminal() {
-            self.offer_share(Finder { deep, results: tried, outcome: Some(result.0), ..Finder::default() })?;
+            self.offer_share(Finder { deep, results: tried, before, took, outcome: Some(result.0), ..Finder::default() })?;
         }
         done
     }
@@ -717,8 +721,8 @@ impl Cli {
         }
         let report = share_report(&self.s, &model);
         say(l.t(
-            "\nBu sonucu paylaşmak ister misin? Aynı sağlayıcıyı kullananlara yardım eder.\nSağlayıcının adı ve ülken de kaydedilir; IP adresin ve site listen kaydedilmez.",
-            "\nShare this result? It helps others on your provider.\nYour provider's name and country are saved too; your IP address and site list are not.",
+            "\nBu sonucu paylaşmak ister misin? Aynı sağlayıcıyı kullananlara yardım eder.\nSağlayıcının adı ve ülken de kaydedilir; IP adresin ve kendi eklediğin siteler kaydedilmez.",
+            "\nShare this result? It helps others on your provider.\nYour provider's name and country are saved too; your IP address and the sites you added yourself are not.",
         ));
         loop {
             print!(

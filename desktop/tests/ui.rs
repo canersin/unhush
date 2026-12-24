@@ -19,7 +19,7 @@ use unhush_app::{
 use unhush_core::{
     backend::{Tried, World},
     diagnose::{Finding, Kind},
-    net::Site,
+    net::{Failure, Site},
     presets::Target,
     proto::{Request, Response, ServiceError, Status},
     system::{Check, Item, RootError, State},
@@ -112,8 +112,8 @@ impl World for Fake {
             Site::Blocked
         }
     }
-    fn check_at(&self, _: &str, _: &[IpAddr], _: Duration, _: bool) -> bool {
-        self.open()
+    fn check_at(&self, _: &str, _: &[IpAddr], _: Duration, _: bool) -> Result<(), Failure> {
+        self.open().then_some(()).ok_or(Failure::Reset)
     }
 }
 
@@ -207,7 +207,7 @@ fn every_page_fits(size: (f32, f32)) {
                     app.page = page;
                     app.settings.sites.push(format!("{}.example.com", "cok-uzun-bir-alan-adi".repeat(3)));
                     if page == Page::Strategies {
-                        let results = quick()[..9].iter().enumerate().map(|(i, s)| Tried { id: s.id, opened: (i % 4) as u8, of: 3 }).collect();
+                        let results = quick()[..9].iter().enumerate().map(|(i, s)| Tried { id: s.id, opened: (i % 4) as u8, of: 3, missed: 0 }).collect();
                         app.model.finder = Some(Finder { results, outcome: Some(Outcome::NoneWorked), ..Finder::default() });
                         app.model.conflicts = vec![Finding { kind: Kind::Bypass, name: "zapret", stop: Some(stop_zapret()) }];
                     }

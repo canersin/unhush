@@ -34,6 +34,11 @@ pub struct Target {
     pub host: String,
 }
 
+/// Hazir gruplardan birinin adresi mi: degilse kullanicinin kendi ekledigidir
+pub fn is_test(host: &str) -> bool {
+    PRESETS.iter().any(|p| p.test.contains(&host))
+}
+
 /// Cok site sinamak aramayi uzatir; ilk birkaci yeterince fikir verir.
 const MAX_TARGETS: usize = 6;
 

@@ -867,8 +867,8 @@ fn share(app: &mut App, ui: &mut Ui, l: Lang) {
         now => {
             let title = l.t("Sonucu paylaşmak ister misin?", "Share the result?");
             let text = l.t(
-                "Aynı sağlayıcıyı kullananlara yardım eder. Sağlayıcının adı ve ülken de kaydedilir; IP adresin ve site listen kaydedilmez.",
-                "It helps others on your provider. Your provider's name and country are saved too; your IP address and site list are not.",
+                "Aynı sağlayıcıyı kullananlara yardım eder. Sağlayıcının adı ve ülken de kaydedilir; IP adresin ve kendi eklediğin siteler kaydedilmez.",
+                "It helps others on your provider. Your provider's name and country are saved too; your IP address and the sites you added yourself are not.",
             );
             ui.label(RichText::new(title).size(15.0));
             muted(ui, text);

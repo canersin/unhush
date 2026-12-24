@@ -3,7 +3,7 @@ use crate::{
     client,
     config::EngineConfig,
     diagnose::{self, Finding},
-    net::{self, Site},
+    net::{self, Failure, Site},
     presets::{self, Target},
     proto::{proxy_port, Request, Response, ServiceError, Status},
     strategy::{self, quick, Strategy},
@@ -37,7 +37,7 @@ pub trait World: Send + Sync + 'static {
     fn check(&self, host: &str, timeout: Duration, engine_on: bool, dns: bool) -> Site {
         net::check(host, timeout, proxy_port().filter(|_| engine_on), dns)
     }
-    fn check_at(&self, host: &str, ips: &[IpAddr], timeout: Duration, engine_on: bool) -> bool {
+    fn check_at(&self, host: &str, ips: &[IpAddr], timeout: Duration, engine_on: bool) -> Result<(), Failure> {
         net::check_at(host, ips, timeout, proxy_port().filter(|_| engine_on))
     }
     fn conflicts(&self) -> Vec<Finding> {
@@ -122,6 +122,8 @@ pub enum Event {
     /// Istenen is yapilamadi
     Failed(ServiceError),
     Site(usize, Site),
+    /// Arama baslarken, hicbir yontem yokken: denenen adresler ve nasil kapandiklari
+    Before(Vec<(String, Option<Failure>)>),
     Tried(Tried),
     /// Arama sonucunu etkilemis olabilecek programlar
     Conflicts(Vec<Finding>),
@@ -139,6 +141,8 @@ pub struct Tried {
     pub id: &'static str,
     pub opened: u8,
     pub of: u8,
+    /// Acilmayanlar: `Event::Before`'daki sirayla birer bit
+    pub missed: u8,
 }
 
 /// Sirayla denenecekler
@@ -274,6 +278,7 @@ impl<W: World, E: Fn(Event)> Worker<W, E> {
             order,
             stays_on: false,
             cancelled: &|| self.cancel.load(Ordering::Relaxed),
+            before: &|b| (self.emit)(Event::Before(b)),
             tried: &|t| (self.emit)(Event::Tried(t)),
         };
         let (outcome, best) = match search.run(&mut config) {
@@ -319,6 +324,7 @@ pub struct Search<'a, W> {
     /// Motor nasil olsa acik kalacak: agda engel yoksa da siteleri bozmayan bir ayar aranir
     pub stays_on: bool,
     pub cancelled: &'a dyn Fn() -> bool,
+    pub before: &'a dyn Fn(Vec<(String, Option<Failure>)>),
     pub tried: &'a dyn Fn(Tried),
 }
 
@@ -338,7 +344,7 @@ impl<W: World> Search<'_, W> {
         if hosts.is_empty() {
             return Ok((Outcome::Offline, None));
         }
-        let total = |v: &[bool]| v.iter().filter(|ok| **ok).count() as u8;
+        let total = |v: &[Result<(), Failure>]| v.iter().filter(|r| r.is_ok()).count() as u8;
         // Servise ulasilamamasi ayrica durum olayiyla gorunur
         match self.world.call(&Request::Stop) {
             Ok(Ok(_)) => {}
@@ -346,6 +352,7 @@ impl<W: World> Search<'_, W> {
             Ok(Err(e)) => return Err(e),
         }
         let before = self.probe(&hosts, false);
+        (self.before)(hosts.iter().zip(&before).map(|((h, _), r)| (h.clone(), r.err())).collect());
         let mut base = total(&before);
         if base as usize == hosts.len() {
             if !self.stays_on {
@@ -354,7 +361,7 @@ impl<W: World> Search<'_, W> {
             base -= 1; // yalniz hepsini acan yeterlidir
         }
         // Acilmayanlarin hicbirine TCP bile kurulamiyorsa engel IP duzeyindedir
-        let mut closed = hosts.iter().zip(&before).filter(|(_, open)| !**open).peekable();
+        let mut closed = hosts.iter().zip(&before).filter(|(_, r)| r.is_err()).peekable();
         if closed.peek().is_some() && closed.all(|((_, ips), _)| !ips.iter().any(|ip| self.world.reachable(*ip, self.timeout))) {
             return Ok((Outcome::IpBlocked, None));
         }
@@ -367,23 +374,25 @@ impl<W: World> Search<'_, W> {
                 return Ok((Outcome::Cancelled, None));
             }
             config.strategy = s.id.into();
-            let opened = match self.world.call(&Request::Try(config.clone())) {
+            let result = match self.world.call(&Request::Try(config.clone())) {
                 Ok(Ok(_)) => {
                     let mut ok = self.probe(&hosts, true);
                     // Sans eseri acilan secilmesin: uc turda da acilan siteler sayilir
                     for _ in 0..2 {
                         if total(&ok) > base && !(self.cancelled)() {
-                            ok = ok.iter().zip(self.probe(&hosts, true)).map(|(a, b)| *a && b).collect();
+                            ok = ok.iter().zip(self.probe(&hosts, true)).map(|(a, b)| a.and(b)).collect();
                         }
                     }
-                    total(&ok)
+                    ok
                 }
                 // Ayar ya da servis hatasi stratejiyle ilgili degil: aramayi surdurmek anlamsiz
                 Ok(Err(e @ (ServiceError::Config(_) | ServiceError::EngineMissing(_) | ServiceError::Rules(_) | ServiceError::BadRequest))) => return Err(e),
                 Ok(Err(ServiceError::Superseded)) | Err(_) => return Ok((Outcome::Cancelled, None)),
-                Ok(Err(_)) => 0,
+                Ok(Err(_)) => vec![Err(Failure::NoConnection); hosts.len()],
             };
-            (self.tried)(Tried { id: s.id, opened, of: hosts.len() as u8 });
+            let opened = total(&result);
+            let missed = result.iter().enumerate().fold(0, |bits, (i, r)| bits | u8::from(r.is_err()) << i);
+            (self.tried)(Tried { id: s.id, opened, of: hosts.len() as u8, missed });
             let full = opened as usize == hosts.len();
             let steady = if full { self.steady(&hosts) } else { 0 };
             if opened > base && best.is_none_or(|(n, _)| (opened, steady) > n) {
@@ -407,7 +416,7 @@ impl<W: World> Search<'_, W> {
         let (mut good, mut missed) = (0, 0);
         while good + missed < EXTRA_ROUNDS && missed < MAX_MISSES && !(self.cancelled)() {
             hosts.iter_mut().for_each(|(_, ips)| ips.rotate_left(1));
-            match self.probe(&hosts, true).iter().all(|ok| *ok) {
+            match self.probe(&hosts, true).iter().all(Result::is_ok) {
                 true => good += 1,
                 false => missed += 1,
             }
@@ -415,11 +424,11 @@ impl<W: World> Search<'_, W> {
         good
     }
 
-    fn probe(&self, hosts: &[(String, Vec<IpAddr>)], on: bool) -> Vec<bool> {
+    fn probe(&self, hosts: &[(String, Vec<IpAddr>)], on: bool) -> Vec<Result<(), Failure>> {
         let (world, timeout) = (self.world, self.timeout);
         thread::scope(|s| {
             let jobs: Vec<_> = hosts.iter().map(|(h, ips)| s.spawn(move || world.check_at(h, ips, timeout, on))).collect();
-            jobs.into_iter().map(|j| j.join().unwrap_or(false)).collect()
+            jobs.into_iter().map(|j| j.join().unwrap_or(Err(Failure::NoConnection))).collect()
         })
     }
 }
@@ -456,14 +465,18 @@ mod tests {
         fn resolve_all(&self, _: &[String]) -> Vec<IpAddr> {
             vec![]
         }
-        fn check_at(&self, _: &str, _: &[IpAddr], _: Duration, on: bool) -> bool {
+        fn check_at(&self, _: &str, _: &[IpAddr], _: Duration, on: bool) -> Result<(), Failure> {
             let now = self.now.lock().unwrap();
             if !on {
-                return !self.blocked;
+                return if self.blocked { Err(Failure::Reset) } else { Ok(()) };
             }
             // Ilk uc tur (uc site) tutar, sonra arada bir bozulur
             let slips = *now == self.flaky && matches!(self.asked.fetch_add(1, Ordering::Relaxed), n if n >= 9 && n % 5 == 0);
-            *now != self.breaks && !slips
+            if *now != self.breaks && !slips {
+                Ok(())
+            } else {
+                Err(Failure::Reset)
+            }
         }
     }
 
@@ -473,7 +486,15 @@ mod tests {
         let order: Vec<_> = quick().iter().collect();
         let world = Net { breaks: order[0].id, ..Net::default() };
         let run = |stays_on| {
-            let search = Search { world: &world, timeout: Duration::from_secs(1), order: order.clone(), stays_on, cancelled: &|| false, tried: &|_| {} };
+            let search = Search {
+                world: &world,
+                timeout: Duration::from_secs(1),
+                order: order.clone(),
+                stays_on,
+                cancelled: &|| false,
+                before: &|_| {},
+                tried: &|_| {},
+            };
             search.run(&mut crate::settings::Settings::default().engine_config()).unwrap()
         };
         assert_eq!(run(false), (Outcome::NotNeeded, None));
@@ -491,6 +512,7 @@ mod tests {
                 order: order.clone(),
                 stays_on: false,
                 cancelled: &|| false,
+                before: &|_| {},
                 tried: &|t| tried.borrow_mut().push(t.id),
             };
             let found = search.run(&mut crate::settings::Settings::default().engine_config()).unwrap();

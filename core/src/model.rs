@@ -10,10 +10,10 @@ use crate::{
     config::{parse_ports, EngineConfig},
     diagnose::Finding,
     i18n::Lang,
-    net::Site,
-    presets::Target,
+    net::{Failure, Site},
+    presets::{self, Target},
     proto::ServiceError,
-    strategy::{self, Strategy},
+    strategy::{self, Engine, Strategy},
     system::RootError,
     why::{Cause, Fix},
 };
@@ -22,6 +22,7 @@ use std::sync::{
     mpsc::{self, Receiver, Sender},
     Arc,
 };
+use std::time::{Duration, Instant};
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Power {
@@ -69,7 +70,11 @@ pub struct Finder {
     pub order: Vec<&'static str>,
     /// Denenme sirasiyla
     pub results: Vec<Tried>,
+    /// Arama baslarken adreslerin durumu; None: aciliyordu
+    pub before: Vec<(String, Option<Failure>)>,
     pub outcome: Option<Outcome>,
+    pub started: Option<Instant>,
+    pub took: Option<Duration>,
 }
 
 impl Finder {
@@ -228,7 +233,7 @@ impl Model {
         self.cancel.store(false, Ordering::Relaxed);
         self.conflicts.clear();
         self.why = None;
-        self.finder = Some(Finder { deep, ..Finder::default() });
+        self.finder = Some(Finder { deep, started: Some(Instant::now()), ..Finder::default() });
         self.share = Share::Ask;
         self.sites.iter_mut().for_each(|(_, s)| *s = SiteState::Unknown);
         self.send(Command::Find { config: settings.engine_config(), timeout: settings.timeout(), was_on: self.power == Power::On, deep });
@@ -375,6 +380,7 @@ impl Model {
             Event::Order(ids) => self.finder.iter_mut().for_each(|f| f.order = ids.clone()),
             Event::Explained(cause) => self.why = self.why.is_some().then_some(Why::Found(cause)),
             Event::ProgramStopped(done) => self.stop_error = done.err(),
+            Event::Before(sites) => self.finder.iter_mut().for_each(|f| f.before = sites.clone()),
             Event::Tried(t) => self.finder.iter_mut().for_each(|f| f.results.push(t)),
             Event::Conflicts(found) => self.conflicts = found,
             Event::Finished(outcome, best) => {
@@ -384,12 +390,25 @@ impl Model {
                 }
                 match outcome {
                     Outcome::Cancelled => self.finder = None,
-                    _ => self.finder.iter_mut().for_each(|f| f.outcome = Some(outcome)),
+                    _ => self.finder.iter_mut().for_each(|f| {
+                        f.outcome = Some(outcome);
+                        f.took = f.started.map(|s| s.elapsed());
+                    }),
                 }
                 self.check_sites(settings);
             }
         }
     }
+}
+
+/// "Android 17, root": sistemin surumu, Android'de calisma bicimi
+fn system() -> String {
+    let mode = match strategy::engine() {
+        _ if cfg!(not(target_os = "android")) => "",
+        Engine::ByeDpi => ", VPN",
+        _ => ", root",
+    };
+    crate::system::version() + mode
 }
 
 /// Yardim isterken paylasilacak metin. IP adresi, site listesi, kullanici ya da bilgisayar adi bilerek yoktur.
@@ -402,7 +421,7 @@ pub fn problem_report(settings: &Settings, model: &Model) -> String {
     };
     let conflicts = crate::diagnose::conflicts().iter().map(|f| f.name).collect::<Vec<_>>().join(", ");
     let sites = model.sites.iter().map(|(_, s)| format!("{s:?}")).collect::<Vec<_>>().join(", ");
-    let system = if crate::system::SUPPORTED { crate::system::summary() + "\n" } else { String::new() };
+    let system = if crate::system::SUPPORTED { crate::system::summary() } else { system() } + "\n";
     let text = format!(
         "{} {} | {} | {} {}\n{system}service: {:?}, power: {:?}, adapting: {}\nmethod: {}, mode: {:?}, apps: {:?} ({}), dns: {}, adapt: {}, voice: {}, ports: {} / {}\nsites: {sites}\ntried: {tried}\nother programs: {conflicts}\nwhy: {why}\nerror: {:?}\ncrash: {}\n--- engine\n{}\n",
         crate::NAME,
@@ -429,20 +448,32 @@ pub fn problem_report(settings: &Settings, model: &Model) -> String {
     scrub(&text, &s.sites)
 }
 
-/// "Gonder"e basinca giden metin; arayuz aynisini gosterir. IP adresi, site listesi ve kullanici adi yoktur.
+/// "Gonder"e basinca giden metin; arayuz aynisini gosterir. IP adresi, kullanici adi ve kullanicinin kendi ekledigi
+/// siteler yoktur: onlar yalniz "own site" diye sayilir.
 pub fn share_report(settings: &Settings, model: &Model) -> String {
     let s = settings;
     let f = model.finder.as_ref();
     let log = scrub(&model.log, &[&s.sites[..], &s.except[..]].concat());
     let log = log.char_indices().rev().nth(2999).map_or(log.as_str(), |(i, _)| &log[i..]);
+    let empty = Finder::default();
+    let before = &f.unwrap_or(&empty).before;
+    let site = |h: &str| if presets::is_test(h) { h.to_owned() } else { "own site".into() };
+    let tried = |t: &Tried| {
+        let missed: Vec<_> = before.iter().enumerate().filter(|(i, _)| t.missed >> i & 1 == 1).map(|(_, (h, _))| site(h)).collect();
+        let missed = if missed.is_empty() || t.opened == 0 { String::new() } else { format!(" (not {})", missed.join(" + ")) };
+        format!("{} {}/{}{missed}", t.id, t.opened, t.of)
+    };
     let report = serde_json::json!({
         "app": crate::VERSION,
         "engine": crate::engine_version(),
         "os": format!("{} {}", std::env::consts::OS, std::env::consts::ARCH),
+        "system": system(),
         "result": format!("{:?}", f.and_then(|f| f.outcome).unwrap_or(Outcome::Cancelled)),
         "method": s.strategy().id,
         "deep": f.is_some_and(|f| f.deep),
-        "tried": f.iter().flat_map(|f| &f.results).map(|t| format!("{} {}/{}", t.id, t.opened, t.of)).collect::<Vec<_>>(),
+        "seconds": f.and_then(|f| f.took).map(|t| t.as_secs()),
+        "before": before.iter().map(|(h, r)| format!("{}: {}", site(h), r.map_or("open", Failure::text))).collect::<Vec<_>>(),
+        "tried": f.iter().flat_map(|f| &f.results).map(tried).collect::<Vec<_>>(),
         "dns": s.dns,
         "ports": s.tcp_ports,
         "other_programs": model.conflicts.iter().map(|c| c.name).collect::<Vec<_>>(),
@@ -515,10 +546,17 @@ mod tests {
             assert_eq!(model.asks_share(&settings), asks, "{outcome:?}");
         }
         assert!(!model.asks_share(&Settings { ask_share: false, ..settings.clone() }));
-        model.finder = Some(Finder { outcome: Some(Outcome::Found), results: vec![Tried { id: "record-mid", opened: 2, of: 3 }], ..Finder::default() });
+        model.finder = Some(Finder {
+            outcome: Some(Outcome::Found),
+            results: vec![Tried { id: "record-mid", opened: 1, of: 3, missed: 0b110 }],
+            before: vec![("discord.com".into(), None), ("www.roblox.com".into(), Some(Failure::Reset)), ("gizli.com".into(), Some(Failure::NoAnswer))],
+            took: Some(Duration::from_millis(8300)),
+            ..Finder::default()
+        });
         model.log = "x".repeat(9000) + " host gizli.com banka.com 1.2.3.4";
         let report = share_report(&settings, &model);
-        assert!(report.contains("\"Found\"") && report.contains("record-mid 2/3") && report.len() < 4000, "{report}");
+        assert!(report.contains("\"Found\"") && report.contains("record-mid 1/3 (not www.roblox.com + own site)") && report.len() < 4000, "{report}");
+        assert!(report.contains("www.roblox.com: reset") && report.contains("own site: no answer") && report.contains("\"seconds\": 8"), "{report}");
         assert!(["gizli", "banka", "1.2.3.4"].iter().all(|w| !report.contains(w)), "{report}");
     }
 

@@ -227,7 +227,7 @@ fn count(world: &Own, config: &EngineConfig) -> u8 {
     let hosts = presets::targets(&config.sites);
     thread::scope(|s| {
         let jobs: Vec<_> = hosts.iter().map(|t| s.spawn(|| world.check_at(&t.host, &world.resolve(&t.host), TIMEOUT, true))).collect();
-        jobs.into_iter().filter_map(|j| j.join().ok()).filter(|ok| *ok).count() as u8
+        jobs.into_iter().filter_map(|j| j.join().ok()).filter(|r| r.is_ok()).count() as u8
     })
 }
 
@@ -240,6 +240,7 @@ fn search(world: &Own, shared: &Shared, memory: &Memory, isp: Option<u32>, confi
         order: memory.order(isp, &config.strategy),
         stays_on: true,
         cancelled: &|| shared.generation.load(SeqCst) != world.generation,
+        before: &|_| {},
         tried: &|t| results.borrow_mut().push(t),
     };
     let mut new = config.clone();
