@@ -85,6 +85,9 @@ impl World for Fake {
     fn reachable(&self, _: IpAddr, _: Duration) -> bool {
         !self.ip_blocked
     }
+    fn popular(&self) -> Vec<&'static str> {
+        vec![]
+    }
     fn dead_dns(&self) -> bool {
         false
     }

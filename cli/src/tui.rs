@@ -1300,6 +1300,9 @@ mod tests {
         fn conflicts(&self) -> Vec<Finding> {
             vec![]
         }
+        fn popular(&self) -> Vec<&'static str> {
+            vec![]
+        }
         fn dead_dns(&self) -> bool {
             false
         }

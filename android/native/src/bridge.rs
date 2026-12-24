@@ -275,6 +275,9 @@ mod tests {
             }
             Ok(Ok(s.clone()))
         }
+        fn popular(&self) -> Vec<&'static str> {
+            vec![]
+        }
         fn check(&self, _: &str, _: Duration, on: bool, _: bool) -> Site {
             if on {
                 Site::Open

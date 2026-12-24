@@ -4,7 +4,7 @@ use crate::{dns, net, strategy};
 use std::net::IpAddr;
 
 /// Toplayan adres. Bossa paylasma hic onerilmez ve hicbir sey sorulmaz.
-pub const HOST: &str = "";
+pub const HOST: &str = "unhush-share.unhush.workers.dev";
 
 fn servers() -> impl Iterator<Item = IpAddr> {
     dns::resolve(HOST).into_iter().filter(|ip| ip.is_ipv4()).take(2)
@@ -39,5 +39,15 @@ mod tests {
         let first = strategy::quick()[0].id;
         assert_eq!(known(format!(r#"["--lua=x", "{first}", "yok"]"#).as_bytes()), [first]);
         assert!(known(b"<html>").is_empty() && known(br#"{"a":1}"#).is_empty());
+    }
+
+    /// Gercek sunucuya bir deneme kaydi yollar: `cargo test -p unhush-core live_share -- --ignored --nocapture`
+    #[test]
+    #[ignore]
+    fn live_share() {
+        let report = crate::model::share_report(&Default::default(), &crate::model::Model::new(|| {}, crate::backend::Real));
+        println!("{report}");
+        assert!(send(&report));
+        println!("ise yarayanlar: {:?}", popular());
     }
 }

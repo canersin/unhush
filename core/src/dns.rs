@@ -18,13 +18,31 @@ const AAAA: u16 = 28;
 /// Bosta duran baglantilar: her soru icin yeniden TLS kurulmaz.
 static IDLE: [Mutex<Vec<(Instant, Tls)>>; 2] = [const { Mutex::new(vec![]) }; 2];
 
-/// Ham bir DNS sorusunu sifreli yoldan yanitlar. None: hicbir sunucuya ulasilamadi.
+/// Ham bir DNS sorusunu sifreli yoldan yanitlar. None: hicbir sunucuya ulasilamadi. Sunucu "su an yanitlayamiyorum"
+/// derse otekine sorulur.
 pub fn ask(query: &[u8]) -> Option<Vec<u8>> {
     let mut q = query.to_vec();
     q.get_mut(..2)?.fill(0); // kimlik sunucuya gitmesin; yanita geri konur
-    let mut answer = (0..SERVERS.len()).find_map(|i| post(i, &q)).filter(|a| a.len() >= 12)?;
+    let mut answer = first_good((0..SERVERS.len()).filter_map(|i| post(i, &q)))?;
     answer[..2].copy_from_slice(&query[..2]);
     Some(answer)
+}
+
+/// Gercek yanit veren ilk sunucu; hepsi bozuksa sonuncunun dedigi
+fn first_good(answers: impl Iterator<Item = Vec<u8>>) -> Option<Vec<u8>> {
+    let mut last = None;
+    for a in answers.filter(|a| a.len() >= 12) {
+        if !is_failure(&a) {
+            return Some(a);
+        }
+        last = Some(a);
+    }
+    last
+}
+
+/// SERVFAIL ya da REFUSED: ad hakkinda bir sey soylemez, gecicidir
+fn is_failure(answer: &[u8]) -> bool {
+    answer.get(3).is_some_and(|f| matches!(f & 15, 2 | 5))
 }
 
 fn post(server: usize, query: &[u8]) -> Option<Vec<u8>> {
@@ -163,7 +181,9 @@ pub fn answer(cache: &Cache, query: &[u8], network: impl Fn(&[u8]) -> Option<Vec
             None => return failed(query),
         },
     };
-    cache.put(query, &a);
+    if !is_failure(&a) {
+        cache.put(query, &a);
+    }
     a
 }
 
@@ -250,6 +270,15 @@ mod tests {
         let f = failed(&q);
         assert_eq!((f[2] & 0x80, f[3] & 15), (0x80, 2));
         assert!(answer(&Cache::default(), &[1, 2, 3], |_| None).is_empty());
+    }
+
+    #[test]
+    fn a_server_that_cannot_answer_is_skipped() {
+        let with = |code: u8| vec![0, 0, 0x81, 0x80 | code, 0, 0, 0, 0, 0, 0, 0, 0];
+        assert_eq!(first_good([with(2), with(0)].into_iter()), Some(with(0)));
+        assert_eq!(first_good([with(3), with(0)].into_iter()), Some(with(3)), "olmayan ad gercek bir yanittir");
+        assert_eq!(first_good([vec![1], with(5)].into_iter()), Some(with(5)));
+        assert_eq!(first_good(std::iter::empty()), None);
     }
 
     #[test]
