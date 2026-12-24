@@ -32,7 +32,7 @@ pub trait World: Send + Sync + 'static {
         crate::dns::resolve(host)
     }
     fn resolve_all(&self, domains: &[String]) -> Vec<IpAddr> {
-        net::resolve_all(domains, &["cdn.discordapp.com", "gateway.discord.gg", "apis.roblox.com"])
+        net::resolve_all(domains, &["cdn.discordapp.com", "gateway.discord.gg", "apis.roblox.com", "clientsettingscdn.roblox.com"])
     }
     fn check(&self, host: &str, timeout: Duration, engine_on: bool, dns: bool) -> Site {
         net::check(host, timeout, proxy_port().filter(|_| engine_on), dns)

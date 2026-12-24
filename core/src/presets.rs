@@ -13,7 +13,8 @@ pub const PRESETS: &[Preset] = &[
         sites: &["discord.com", "discord.gg", "discordapp.com", "discordapp.net", "discord.media", "discordcdn.com", "discord.dev", "discordstatus.com"],
         test: &["discord.com", "cdn.discordapp.com"],
     },
-    Preset { name: "Roblox", sites: &["roblox.com", "rbxcdn.com", "rbx.com"], test: &["www.roblox.com"] },
+    // Uygulama (Sober dahil) ayarlarini ikinci adresten alir; o baska sunuculardadir ve ayrica engellenir
+    Preset { name: "Roblox", sites: &["roblox.com", "rbxcdn.com", "rbx.com"], test: &["www.roblox.com", "clientsettingscdn.roblox.com"] },
     Preset { name: "YouTube", sites: &["youtube.com", "youtu.be", "ytimg.com", "googlevideo.com", "ggpht.com"], test: &["www.youtube.com", "i.ytimg.com"] },
     Preset { name: "Instagram", sites: &["instagram.com", "cdninstagram.com"], test: &["www.instagram.com"] },
     Preset { name: "Facebook", sites: &["facebook.com", "fbcdn.net", "fb.com", "messenger.com"], test: &["www.facebook.com"] },
@@ -94,7 +95,7 @@ mod tests {
     #[test]
     fn targets_follow_the_list() {
         let hosts = |l: &[&str]| targets(&l.iter().map(|s| s.to_string()).collect::<Vec<_>>()).into_iter().map(|t| t.host).collect::<Vec<_>>();
-        assert_eq!(hosts(&["roblox.com", "rbxcdn.com", "example.com"]), ["www.roblox.com", "example.com"]);
+        assert_eq!(hosts(&["roblox.com", "rbxcdn.com", "example.com"]), ["www.roblox.com", "clientsettingscdn.roblox.com", "example.com"]);
         assert_eq!(hosts(&["discord.com"]), ["discord.com"]);
         assert_eq!(hosts(&[]), ["discord.com", "cdn.discordapp.com"]);
         let all: Vec<&str> = PRESETS.iter().flat_map(|p| p.sites.iter().copied()).chain(["example.com"]).collect();
