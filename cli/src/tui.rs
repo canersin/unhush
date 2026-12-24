@@ -30,9 +30,7 @@ use unhush_core::{
     config::AppMode,
     i18n::Lang,
     model::{issue_url, parse_domain, problem_report, quick, valid_ports, ListMode, Lists, Model, Outcome, Power, Settings, Share, SiteState, Why},
-    names,
-    presets::PRESETS,
-    strategy,
+    names, strategy,
     system::{self, open_page},
     update,
     why::Fix,
@@ -80,11 +78,11 @@ enum Act {
     Check,
     Service(Service),
     Mode,
+    /// `Model::apps` sirasiyla
     Group(usize),
-    /// Topluluk listelerini getir, `Model::lists` sirasindakini ekle, son ekleneni geri al
+    /// Topluluk listelerini getir, `Model::packs` sirasindakini ekle ya da kaldir
     Lists,
-    AddList(usize),
-    UndoList,
+    List(usize),
     /// Baglantiyla gelen listeyi ekle
     Offered,
     RemoveSite(String),
@@ -561,6 +559,22 @@ impl Tui {
         }
     }
 
+    /// Ortak siteler neden durdu, kullanici bilsin
+    fn say_change(&mut self) {
+        let l = self.s.lang;
+        let Some(c) = self.model.change else { return };
+        self.message = if c.shared > 0 {
+            format!(
+                "−{}, {} {}",
+                c.removed,
+                c.shared,
+                l.t("ortak site kaldı (başka listede de var ya da senin).", "shared kept (in another list too, or your own).")
+            )
+        } else {
+            format!("+{} −{}", c.added, c.removed)
+        };
+    }
+
     fn act(&mut self, act: Act) {
         let l = self.s.lang;
         let free = self.model.can_toggle() && !self.model.busy();
@@ -607,26 +621,28 @@ impl Tui {
             Act::Service(s) => self.confirm = Some(s),
             Act::Mode => self.s.list_mode = if self.s.list_mode == ListMode::Only { ListMode::Except } else { ListMode::Only },
             Act::Group(i) => {
-                let list = self.list();
-                if PRESETS[i].complete(list) {
-                    PRESETS[i].remove(list);
-                } else {
-                    PRESETS[i].add(list);
+                if let Some(list) = self.model.apps().get(i) {
+                    self.model.toggle_app(list, &mut self.s);
+                    self.say_change();
                 }
             }
             Act::Lists => self.model.load_lists(true),
-            Act::AddList(i) => {
-                if let Lists::Ready(all) = &self.model.lists {
-                    let list = all[i].clone();
-                    self.model.add_list(&list, &mut self.s);
+            Act::List(i) => {
+                if let Some(list) = self.model.packs(&self.s).get(i) {
+                    if self.s.has_list(list) && list.missing(&self.s).is_empty() {
+                        self.model.drop_list(list, &mut self.s);
+                    } else {
+                        self.model.add_list(list, &mut self.s);
+                    }
+                    self.say_change();
                 }
             }
             Act::Offered => {
                 if let Some(list) = self.model.offered.clone() {
                     self.model.add_list(&list, &mut self.s);
+                    self.say_change();
                 }
             }
-            Act::UndoList => self.model.undo_list(&mut self.s),
             Act::Apps => {
                 self.s.app_mode = match self.s.app_mode {
                     AppMode::All => AppMode::Only,
@@ -635,7 +651,7 @@ impl Tui {
                 }
             }
             Act::RemoveApp(a) => self.s.apps.retain(|x| *x != a),
-            Act::RemoveSite(d) => self.list().retain(|s| *s != d),
+            Act::RemoveSite(d) => self.s.remove_site(&d),
             Act::Method(id) => self.s.strategy = id.into(),
             Act::Dns => self.s.dns ^= true,
             Act::Adapt => self.s.adapt ^= true,
@@ -780,9 +796,9 @@ impl Tui {
                 .note(l.t("Site adresi ya da sana verilen liste bağlantısı.", "A site address or a list link you were given.")),
             row("", "", Act::None),
         ]);
-        rows.extend(PRESETS.iter().enumerate().map(|(i, p)| {
-            let on = p.complete(list);
-            row(format!("{} {}", if on { "■" } else { "□" }, p.name), "", Act::Group(i))
+        rows.extend(self.model.apps().iter().enumerate().map(|(i, p)| {
+            let on = p.sites.iter().all(|s| list.contains(s));
+            row(format!("{} {}", if on { "■" } else { "□" }, p.name.get(l)), "", Act::Group(i))
                 .tone(if on { Tone::Ok } else { Tone::Plain })
                 .note(l.t("Hazır grup: Enter ekler ya da çıkarır.", "Ready-made group: Enter adds or removes it."))
         }));
@@ -792,20 +808,16 @@ impl Tui {
             Lists::Unasked => rows.push(row(title, "", Act::Lists).note(l.t("Enter hazır listeleri getirir.", "Enter loads the ready-made lists."))),
             Lists::Loading => rows.push(row(l.t("Listeler yükleniyor…", "Loading the lists…"), "", Act::None).tone(Tone::Muted)),
             Lists::Failed => rows.push(row(l.t("Listelere ulaşılamadı, yeniden dene", "Lists not loaded, try again"), "", Act::Lists).tone(Tone::Warn)),
-            Lists::Ready(all) => rows.extend(all.iter().enumerate().filter(|(_, x)| x.mode == self.s.list_mode).map(|(i, x)| {
-                let new = x.missing(&self.s).len();
-                let right = if new > 0 { format!("+{new}") } else { String::new() };
-                row(format!("{} {}", if new == 0 { "■" } else { "□" }, x.name.get(l)), right, Act::AddList(i))
-                    .tone(if new == 0 { Tone::Ok } else { Tone::Plain })
-                    .note(l.t(
-                        "Enter ekler; kendi listen silinmez. İçindekiler: unhush lists",
-                        "Enter adds it; your own list is kept. What is in it: unhush lists",
-                    ))
-            })),
+            Lists::Ready(_) => {}
         }
-        if let Some(a) = &self.model.added {
-            rows.push(row(l.t("Son ekleneni geri al", "Undo the last addition"), format!("−{}", a.sites.len()), Act::UndoList).tone(Tone::Warn));
-        }
+        rows.extend(self.model.packs(&self.s).iter().enumerate().map(|(i, x)| {
+            let (new, on) = (x.missing(&self.s).len(), self.s.has_list(x));
+            let right = if new > 0 { format!("+{new}") } else { String::new() };
+            row(format!("{} {}", if on { "■" } else { "□" }, x.name.get(l)), right, Act::List(i)).tone(if on { Tone::Ok } else { Tone::Plain }).note(l.t(
+                "Enter ekler ya da kaldırır; ortak siteler kalır. İçindekiler: unhush lists",
+                "Enter adds or removes it; shared sites stay. What is in it: unhush lists",
+            ))
+        }));
         if self.model.share_open {
             let state = match self.model.problem {
                 Share::Ask => "",
@@ -1556,6 +1568,7 @@ mod tests {
 
     #[test]
     fn edits_the_site_list() {
+        use unhush_core::presets::PRESETS;
         let mut t = open(Fake::default(), Lang::En);
         choose(&mut t, Act::Edit(Field::Site));
         "bad site".chars().for_each(|c| press(&mut t, KeyCode::Char(c)));
@@ -1578,11 +1591,11 @@ mod tests {
         t.s.sites = vec!["mine.com".into()];
         choose(&mut t, Act::Lists);
         until(&mut t, |t| matches!(t.model.lists, Lists::Ready(_)));
-        choose(&mut t, Act::AddList(0));
+        choose(&mut t, Act::List(0));
         assert!(t.s.sites.len() > 1 && t.s.sites.ends_with(&["mine.com".to_owned()]));
-        choose(&mut t, Act::UndoList);
+        choose(&mut t, Act::List(0));
         assert_eq!(t.s.sites, ["mine.com"]);
-        t.submit(Field::Site, &community::link(ListMode::Only, &["new.com".into()]));
+        t.submit(Field::Site, &community::link(ListMode::Only, "", &["new.com".into()]));
         assert_eq!(t.s.sites, ["mine.com"], "once gosterilir");
         assert!(screen(&mut t, 110, 40).contains("new.com"));
         press(&mut t, KeyCode::Enter);

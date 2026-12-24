@@ -74,8 +74,9 @@ impl Preset {
         list.splice(0..0, missing);
     }
 
-    pub fn remove(&self, list: &mut Vec<String>) {
-        list.retain(|l| !self.sites.contains(&l.as_str()));
+    /// Topluluk sitesindeki adi
+    pub fn id(&self) -> String {
+        self.name.to_lowercase()
     }
 }
 
@@ -84,7 +85,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn presets_are_valid_and_reversible() {
+    fn presets_are_valid() {
         let mut list = vec!["example.com".to_owned(), "x.com".to_owned()];
         for p in PRESETS {
             assert!(p.sites.iter().all(|s| crate::config::parse_domain(s).as_deref() == Some(s)), "{}", p.name);
@@ -93,8 +94,6 @@ mod tests {
             p.add(&mut list);
             assert!(p.complete(&list));
         }
-        PRESETS.iter().for_each(|p| p.remove(&mut list));
-        assert_eq!(list, ["example.com"]);
     }
 
     #[test]

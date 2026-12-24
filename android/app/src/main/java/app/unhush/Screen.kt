@@ -358,7 +358,7 @@ private fun ShareLink(s: State, link: String, label: String) {
 @Composable
 private fun OfferedList(s: State, offered: Offered) = Section {
     val n = offered.sites.size
-    Text(s.t("Bu liste eklensin mi?", "Add this list?"), style = MaterialTheme.typography.titleMedium)
+    Text("${s.t("Bu liste eklensin mi?", "Add this list?")} ${offered.name}", style = MaterialTheme.typography.titleMedium)
     Muted(
         when {
             n == 0 -> s.t("Bu siteler zaten listende.", "You already have these sites.")
@@ -384,39 +384,44 @@ private fun SiteNames(s: State, sites: List<String>) {
 private fun CommunityLists(s: State) = Section {
     val c = s.community
     Text(s.t("Topluluk listeleri", "Community lists"), style = MaterialTheme.typography.titleMedium)
-    Muted(s.t("Kendi listene eklenir, seninkiler silinmez.", "Added to your own list. Yours is kept."))
-    if (c.added != null) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Text("${count(s, c.added)} ${s.t("eklendi.", "added.")}", Modifier.weight(1f), color = MaterialTheme.colorScheme.primary)
-            TextButton({ Unhush.act("undo_list") }) { Text(s.t("Geri al", "Undo")) }
-        }
-    }
+    val context = LocalContext.current
+    Muted(s.t("Kendi listene eklenir. Kaldırınca ortak siteler kalır.", "Added to your own list. Shared sites stay when you remove one."))
+    c.change?.let { Text(changed(s, it), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.primary) }
     when {
         c.state == "Loading" -> LinearProgressIndicator(Modifier.fillMaxWidth())
         c.state == "Failed" -> {
             Muted(s.t("Listelere ulaşılamadı.", "The lists could not be loaded."))
             OutlinedButton({ Unhush.act("lists", "again" to true) }) { Text(s.t("Yeniden dene", "Try again")) }
         }
-        c.lists.isEmpty() -> Muted(s.t("Henüz liste yok.", "No lists yet."))
     }
     c.lists.forEach { list ->
         var open by rememberSaveable(list.index) { mutableStateOf(false) }
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Column(Modifier.weight(1f)) {
                 Text(list.name)
-                Muted("${count(s, list.sites.size)} · ${list.about}")
+                Muted(listOf(count(s, list.sites.size), list.about).filter { it.isNotEmpty() }.joinToString(" · "))
             }
-            FilledTonalButton({ Unhush.act("add_list", "index" to list.index) }, enabled = list.fresh > 0) {
-                Text(if (list.fresh > 0) "${s.t("Ekle", "Add")} (${list.fresh})" else s.t("Ekli", "Added"))
+            when {
+                list.fresh > 0 -> Button({ Unhush.act("list", "index" to list.index, "add" to true) }) { Text("${s.t("Ekle", "Add")} (${list.fresh})") }
+                !list.on -> Muted(s.t("Zaten listende", "Already yours"))
             }
         }
         Row {
             TextButton({ open = !open }) { Text(if (open) s.t("Gizle", "Hide") else s.t("Siteleri gör", "Show the sites")) }
             ShareLink(s, list.link, s.t("Paylaş", "Share"))
+            if (list.on) TextButton({ Unhush.act("list", "index" to list.index, "add" to false) }) { Text(s.t("Kaldır", "Remove")) }
         }
         if (open) SiteNames(s, list.sites)
     }
+    OutlinedButton({ browse(context, s, c.page) }) { Text(s.t("Topluluk sitesini aç", "Open the community site")) }
 }
+
+/** Ortak siteler neden durdu, kullanıcı bilsin */
+private fun changed(s: State, c: Change) = listOfNotNull(
+    if (c.added > 0) "${count(s, c.added)} ${s.t("eklendi.", "added.")}" else null,
+    if (c.removed > 0) "${count(s, c.removed)} ${s.t("silindi.", "removed.")}" else null,
+    if (c.shared > 0) "${count(s, c.shared)} ${s.t("kaldı: başka listende de var ya da önceden sendeydi.", "kept: also in another list, or yours from before.")}" else null,
+).joinToString(" ").ifEmpty { s.t("Bu siteler zaten listende.", "You already have these sites.") }
 
 /** Açılmayan ya da bozulan siteyi bildirme; bildirilenler incelenip topluluk listelerine girer */
 @OptIn(ExperimentalLayoutApi::class)

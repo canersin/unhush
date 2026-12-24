@@ -46,7 +46,8 @@ const HELP_EN: &str = "Opens blocked sites.
   unhush sites [--link]    show the site list, or a link to share it
   unhush add LINK          add the sites from a link you were given
   unhush lists             show the community lists
-  unhush lists add NUMBER  add one to your list, yours is kept
+  unhush lists add|remove NUMBER
+                           add one to your list or take it off; shared sites stay
   unhush problem blocked|broken SITE
                            report a site that won't open or breaks
   unhush add NAME...       add sites or groups (discord, youtube, example.com)
@@ -86,7 +87,8 @@ const HELP_TR: &str = "Engelli siteleri açar.
   unhush sites [--link]    site listesini ya da onu paylaşma bağlantısını gösterir
   unhush add BAĞLANTI      sana verilen bağlantıdaki siteleri ekler
   unhush lists             topluluk listelerini gösterir
-  unhush lists add NUMARA  birini listene ekler, seninkiler silinmez
+  unhush lists add|remove NUMARA
+                           birini listene ekler ya da kaldırır; ortak siteler kalır
   unhush problem blocked|broken SİTE
                            açılmayan ya da bozulan siteyi bildirir
   unhush add AD...         site ya da grup ekler (discord, youtube, example.com)
@@ -254,22 +256,31 @@ impl Cli {
                 if list.is_empty() {
                     return Err(l.t("Liste boş.", "The list is empty.").into());
                 }
-                say(community::link(self.s.list_mode, list));
+                say(community::link(self.s.list_mode, "", list));
                 Ok(())
             }
             ["lists"] => self.lists().map(|all| {
                 for (i, x) in all.iter().enumerate() {
+                    let on = if self.s.has_list(x) { "■ " } else { "" };
                     let only = x.mode == ListMode::Only;
                     let mode = if only { l.t("engelden geçir", "unblock") } else { l.t("dokunma", "leave alone") };
-                    say(format!("{}. {} ({mode}, +{})\n   {}", i + 1, x.name.get(l), x.missing(&self.s).len(), x.sites.join(" ")));
+                    say(format!("{}. {on}{} ({mode}, +{})\n   {}", i + 1, x.name.get(l), x.missing(&self.s).len(), x.sites.join(" ")));
                 }
-                say(l.t("\nEklemek için: unhush lists add NUMARA", "\nTo add one: unhush lists add NUMBER"));
+                say(l.t(
+                    "\nEklemek için: unhush lists add NUMARA, kaldırmak için: unhush lists remove NUMARA",
+                    "\nunhush lists add NUMBER, unhush lists remove NUMBER",
+                ));
             }),
-            ["lists", "add", number] => {
+            ["lists", what @ ("add" | "remove"), number] => {
                 let all = self.lists()?;
                 let list = number.parse::<usize>().ok().and_then(|n| all.get(n.checked_sub(1)?));
                 let list = list.ok_or(l.t("Böyle bir liste yok. Bak: unhush lists", "No such list. See: unhush lists"))?;
-                self.add_list(list)
+                if *what == "add" {
+                    return self.add_list(list);
+                }
+                let c = self.s.drop_list(list, false);
+                say(format!("{}: {}, {}: {}", l.t("Silindi", "Removed"), c.removed, l.t("ortak olduğu için kaldı", "kept because shared"), c.shared));
+                self.apply()
             }
             ["problem", kind @ ("blocked" | "broken"), site] => {
                 let site = parse_domain(site).ok_or(l.t("Geçerli bir site adresi yaz.", "Enter a valid site address."))?;
@@ -385,10 +396,11 @@ impl Cli {
     /// Kullanicinin listesine katar; ne eklendigini soyler.
     fn add_list(&mut self, list: &List) -> Done {
         let l = self.l;
-        let added = list.add(&mut self.s).sites;
+        let added = list.missing(&self.s);
+        self.s.add_list(list);
         if added.is_empty() {
             say(l.t("Bu siteler zaten listende.", "You already have these sites."));
-            return Ok(());
+            return self.apply();
         }
         say(format!("{} {}", l.t("Eklendi:", "Added:"), added.join(" ")));
         if list.mode != self.s.list_mode {
@@ -404,33 +416,32 @@ impl Cli {
                 return self.add_list(&list);
             }
         }
-        let mut list = self.list().clone();
         for name in names {
+            let mode = self.s.list_mode;
             let group: Option<&Preset> = PRESETS.iter().find(|p| p.name.eq_ignore_ascii_case(name));
             match (group, parse_domain(name)) {
-                (Some(p), _) if add => p.add(&mut list),
-                (Some(p), _) => p.remove(&mut list),
+                (Some(p), _) if add => {
+                    self.s.add_list(&List { mode, ..List::from(p) });
+                }
+                (Some(p), _) => {
+                    self.s.drop_list(&List { mode, ..List::from(p) }, true);
+                }
                 (None, Some(d)) if add => {
-                    if !list.contains(&d) {
-                        list.insert(0, d);
+                    if !self.s.list(mode).contains(&d) {
+                        self.s.list_mut(mode).insert(0, d);
                     }
                 }
                 (None, Some(d)) => {
-                    let before = list.len();
-                    list.retain(|s| *s != d);
-                    if before == list.len() {
+                    if !self.s.list(mode).contains(&d) {
                         return Err(format!("{d}: {}", l.t("listede yok", "not on the list")));
                     }
+                    self.s.remove_site(&d);
                 }
                 (None, None) => {
                     let groups = PRESETS.iter().map(|p| p.name.to_lowercase()).collect::<Vec<_>>().join(", ");
                     return Err(format!("{name}: {} {groups}", l.t("site adresi ya da grup değil. Gruplar:", "not a site address or a group. Groups:")));
                 }
             }
-        }
-        match self.s.list_mode {
-            ListMode::Only => self.s.sites = list,
-            ListMode::Except => self.s.except = list,
         }
         self.apply()
     }

@@ -60,6 +60,7 @@ fn read(text: &str, now: &Settings) -> Option<(Settings, bool)> {
         list_mode: p.list_mode,
         sites: p.sites,
         except: p.except,
+        lists: vec![],
         voice: p.voice,
         dns: p.dns,
         adapt: p.adapt,

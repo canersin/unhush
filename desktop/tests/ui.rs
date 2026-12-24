@@ -19,7 +19,6 @@ use unhush_app::{
 use unhush_core::{
     backend::{Tried, World},
     community::{self, List},
-    config::ListMode,
     diagnose::{Finding, Kind},
     net::{Failure, Site},
     presets::Target,
@@ -472,7 +471,7 @@ fn groups_are_added_and_removed_with_one_click() {
 
 #[test]
 fn community_lists_are_added_to_the_own_list() {
-    let mut h = harness((760.0, 2200.0), Lang::En);
+    let mut h = harness((760.0, 3000.0), Lang::En);
     h.state_mut().settings.sites = vec!["mine.com".into(), "discord.com".into()];
     h.state_mut().page = Page::Sites;
     until(&mut h, |a| matches!(a.model.lists, Lists::Ready(_)) && !a.model.busy());
@@ -482,13 +481,23 @@ fn community_lists_are_added_to_the_own_list() {
     let sites = &h.state().settings.sites;
     assert!(sites.contains(&"wattpad.com".to_owned()) && sites.ends_with(&["mine.com".to_owned(), "discord.com".to_owned()]));
     shot(&mut h, "community-added");
-    h.get_by_label("Undo").click();
+    // Ortak siteler kalir: Rusya listesinde de olan Discord, Turkiye listesi kapaninca silinmez
+    h.get_by_label("Add (19)").click();
+    h.run();
+    h.get_all_by_label("Remove").next().unwrap().click();
+    h.run();
+    let sites = &h.state().settings.sites;
+    assert!(!sites.contains(&"wattpad.com".to_owned()) && sites.contains(&"discord.gg".to_owned()));
+    shot(&mut h, "community-removed");
+    h.get_by_label("Remove").click();
     h.run();
     assert_eq!(h.state().settings.sites, ["mine.com", "discord.com"]);
 
     // Baglantiyla gelen: once gosterilir, onaylaninca eklenir
-    h.state_mut().new_site = community::link(ListMode::Only, &["new.com".into(), "mine.com".into()]);
+    h.state_mut().page = Page::Home;
+    *h.state().link.lock().unwrap() = Some("unhush:only:Oyunlar,new.com,mine.com".into());
     h.run();
+    assert_eq!(h.state().page, Page::Sites, "siteden gelen baglanti sayfayi acar");
     assert_eq!((h.state().new_site.as_str(), h.state().settings.sites.len()), ("", 2));
     shot(&mut h, "community-offered");
     h.get_by_label("Add to my list").click();

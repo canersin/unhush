@@ -8,6 +8,7 @@ const db = new DatabaseSync(":memory:");
 db.exec(readFileSync(new URL("schema.sql", import.meta.url), "utf8"));
 let allowed = true;
 const env = {
+  ASSETS: { fetch: async (x) => new Response(new URL(x.url ?? x).pathname) },
   LIMIT: { limit: async () => ({ success: allowed }) },
   DB: { prepare: (sql) => ({ bind: (...v) => ({ run: async () => db.prepare(sql).run(...v), all: async () => ({ results: db.prepare(sql).all(...v) }) }) }) },
 };
@@ -32,7 +33,7 @@ assert.equal(await send({ ...good, seconds: "x", before: 5 }), 200);
 for (const bad of ["", "x", "null", "[]", { ...good, app: "<b>" }, { ...good, result: 5 }]) assert.equal(await send(bad), 400);
 assert.equal(await send({ ...good, log: "x".repeat(20000) }), 413);
 assert.equal(await send({ ...good, tried: { a: 1 }, method: ["x"], log: 7 }), 200, "odd types are dropped");
-assert.equal(await send("", "GET"), 405);
+assert.equal(await send("", "PUT"), 405);
 
 const ask = async (engine, asn = 9121, country = "TR") => {
   const request = new Request("https://x/methods?engine=" + encodeURIComponent(engine), { headers: { "cf-connecting-ip": "203.0.113.7" } });
@@ -74,11 +75,29 @@ const served = await (await call("/lists")).json();
 assert.equal(served[0].country, "TR");
 assert.equal((await (await call("/lists", null, "RU")).json())[0].country, "RU", "the visitor's country first");
 for (const l of served) {
-  assert.ok(l.name.tr && l.name.en && l.about.tr && l.about.en && ["Only", "Except"].includes(l.mode) && l.sites.length, l.name.en);
+  assert.ok(l.id && l.name.tr && l.name.en && (l.app || (l.about.tr && l.about.en)) && ["Only", "Except"].includes(l.mode) && l.sites.length, l.name.en);
   assert.equal(new Set(l.sites).size, l.sites.length, "listed twice in " + l.name.en);
   for (const site of l.sites) assert.match(site, /^(?!www\.)(?:[a-z0-9-]+\.)+[a-z]{2,}$/, l.name.en);
 }
-assert.match((await call("/l")).headers.get("content-security-policy"), /default-src 'none'/);
+assert.equal(new Set(served.map((l) => l.id)).size, served.length);
+const shared = await call("/l");
+assert.match(shared.headers.get("content-security-policy"), /default-src 'none'/);
+assert.equal(await shared.text(), "/");
+
+const sent = { name: " Oyun\n siteleri ", about: "", mode: "Only", country: "TR", sites: ["a.com", "b.com", "a.com"] };
+assert.equal((await call("/submit", sent)).status, 200);
+for (const bad of [{ name: "" }, { name: 5 }, { mode: "x" }, { country: "tr'" }, { sites: [] }, { sites: "a.com" }, { sites: ["<b>"] }, { sites: [["a.com"]] }, { sites: Array(501).fill(0).map((_, i) => `s${i}.com`) }])
+  assert.equal((await call("/submit", { ...sent, ...bad })).status, 400, JSON.stringify(bad).slice(0, 60));
+const find = async () => (await (await call("/lists")).json()).find((l) => l.id === "c1");
+assert.equal(await find(), undefined, "waits for approval");
+assert.equal((await call("/vote", { id: "c1", good: true })).status, 400);
+db.exec("UPDATE submissions SET state = 'ok'");
+assert.deepEqual(await find(), { id: "c1", mode: "Only", country: "TR", name: { tr: "Oyun siteleri", en: "Oyun siteleri" }, about: { tr: "", en: "" }, sites: ["a.com", "b.com"] });
+for (const good of [true, true, false]) assert.equal((await call("/vote", { id: "c1", good })).status, 200);
+assert.equal((await call("/vote", { id: "c1", good: 1 })).status, 400);
+assert.deepEqual([(await find()).good, (await find()).bad], [1, 1], "one provider counts once a day");
+db.exec("INSERT INTO submissions (state) SELECT 'new' FROM (WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 500) SELECT i FROM n)");
+assert.equal((await call("/submit", sent)).status, 503);
 assert.equal((await (await call("/.well-known/assetlinks.json")).json()).length, 2);
 
 allowed = false;

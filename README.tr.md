@@ -42,7 +42,7 @@ Linux, Windows, macOS, Android, OpenWrt ve Entware modemler ile FreeBSD'de çal�
 - **Discord sesli sohbet**: Linux, Windows, FreeBSD ve root'lu Android'de.
 - **Arkasını toplar.** Durunca, hatta çökünce bile ağ ayarları eski haline döner. Yeni ayar interneti keserse 15 saniye içinde öncekine geçer.
 - **Üç kullanım yolu:** masaüstü uygulaması, kısayollu ve fareli tam ekran terminal arayüzü, betiklere uygun komut satırı. Üçü aynı ayarları kullanır.
-- **Topluluk listeleri:** hazır bir site listesini tek dokunuşla ekle ya da kendininkini arkadaşına bağlantıyla ver. Listeler seninkine eklenir, yerine geçmez, geri alınabilir. Açılmayan ya da bozulan siteyi tek düğmeyle bildir.
+- **Topluluk listeleri:** topluluk sitesinden liste bul, tek dokunuşla ekle, kendi listeni gönder ya da arkadaşına bağlantıyla ver. Listeler seninkinin yerine geçmez, ona eklenir; birini kaldırınca öteki listelerinle ortak siteler kalır. Açılmayan ya da bozulan siteyi tek düğmeyle bildir.
 - **24 renk teması**, ya da duvar kâğıdının veya sistemin rengi. Türkçe ve İngilizce.
 - **Hafif.** Arka planda küçük bir Rust servisi var, içinde tarayıcı yok.
 
@@ -323,6 +323,7 @@ Kullanım verisi toplanmaz, hesap yoktur. Unhush şu servislerle, yalnızca kend
 - Arama başlarken aynı sunucuya, sağlayıcında ve ülkende başkalarında hangi yöntemlerin çalıştığı sorulur; yeni bulunanlar sana güncelleme beklemeden ulaşır. Yalnız motorun adı gider; IP adresin kaydedilmez
 - Siteler sayfası topluluk listelerini aynı sunucudan alır (terminalde yalnız sen isteyince). Kendi listenden hiçbir şey gitmez
 - Bir siteyi bildirirsen adı, sorunun türü, uygulama sürümü ve sistemin gider; ülken ve sağlayıcının adı da kaydedilir, IP adresin kaydedilmez
+- Topluluk sitesinde gönderdiğin liste ve "Bu liste sende çalışıyor mu?" yanıtın, ülken ve sağlayıcının adıyla kaydedilir; IP adresin kaydedilmez
 - Paylaşılan liste bağlantısında siteler `#` işaretinden sonradır; tarayıcı orayı yollamaz, sunucu siteleri görmez
 - Açılıp açılmadığını görmek için listendeki siteler
 

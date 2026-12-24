@@ -1,9 +1,12 @@
 #![cfg_attr(windows, windows_subsystem = "windows")]
 use eframe::egui::{self, ViewportCommand};
+use std::sync::{Arc, Mutex};
 use unhush_app::{app::App, model::Settings, tray};
 use unhush_core::{backend::Real, NAME};
 
 fn main() -> eframe::Result {
+    // Tarayicidan "unhush:…" ile acildi. Icerigi `community::from_link` denetler, kullanici onaylar.
+    let link = std::env::args().skip(1).find(|a| a.starts_with("unhush:"));
     match std::env::args().nth(1).as_deref() {
         // Oturum acildi: "bilgisayar acilinca baslat" kapaliysa hicbir sey gorunmez
         Some("--login") if !tray::wanted_at_login() => return Ok(()),
@@ -16,7 +19,7 @@ fn main() -> eframe::Result {
     let Some(lock) = tray::lock("window.lock") else {
         // Pencere zaten acik: one gelsin
         if let Some(f) = tray::show_request() {
-            let _ = std::fs::write(f, "");
+            let _ = std::fs::write(f, link.unwrap_or_default());
         }
         return Ok(());
     };
@@ -24,12 +27,12 @@ fn main() -> eframe::Result {
     register_service();
     // Ekran karti kodu cokerse de sessizce kapanmasin
     #[cfg(windows)]
-    let result = std::panic::catch_unwind(window).unwrap_or_else(|p| {
+    let result = std::panic::catch_unwind(|| window(link)).unwrap_or_else(|p| {
         let text = p.downcast_ref::<String>().cloned().or_else(|| p.downcast_ref::<&str>().map(|s| (*s).to_owned()));
         Err(eframe::Error::AppCreation(text.unwrap_or_default().into()))
     });
     #[cfg(not(windows))]
-    let result = window();
+    let result = window(link);
     drop(lock);
     #[cfg(windows)]
     if let Err(e) = &result {
@@ -56,7 +59,7 @@ fn without_opengl(error: &eframe::Error) {
     unsafe { MessageBoxW(std::ptr::null_mut(), wide(&text).as_ptr(), wide(NAME).as_ptr(), MB_ICONERROR) };
 }
 
-fn window() -> eframe::Result {
+fn window(link: Option<String>) -> eframe::Result {
     let settings = Settings::load();
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
@@ -74,20 +77,26 @@ fn window() -> eframe::Result {
         NAME,
         options,
         Box::new(|cc| {
-            obey_requests(cc.egui_ctx.clone());
-            Ok(Box::new(App::new(&cc.egui_ctx, settings, true, Real)))
+            let app = App::new(&cc.egui_ctx, settings, true, Real);
+            *app.link.lock().unwrap_or_else(|e| e.into_inner()) = link;
+            obey_requests(cc.egui_ctx.clone(), app.link.clone());
+            Ok(Box::new(app))
         }),
     )
 }
 
-/// Ikinci kez acilan uygulama pencereyi one getirtir, simgenin menusu kapattirir.
-fn obey_requests(ctx: egui::Context) {
+/// Ikinci kez acilan uygulama pencereyi one getirtir ve varsa liste baglantisini verir, simgenin menusu kapattirir.
+fn obey_requests(ctx: egui::Context, link: Arc<Mutex<Option<String>>>) {
     let (Some(show), Some(close)) = (tray::show_request(), tray::close_request()) else { return };
     let _ = std::fs::remove_file(&show);
     let _ = std::fs::remove_file(&close);
     std::thread::spawn(move || loop {
         std::thread::sleep(std::time::Duration::from_millis(300));
+        let text = std::fs::read_to_string(&show).unwrap_or_default();
         if std::fs::remove_file(&show).is_ok() {
+            if !text.is_empty() {
+                *link.lock().unwrap_or_else(|e| e.into_inner()) = Some(text);
+            }
             ctx.send_viewport_cmd(ViewportCommand::Minimized(false));
             ctx.send_viewport_cmd(ViewportCommand::Focus);
             ctx.request_repaint();

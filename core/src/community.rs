@@ -3,16 +3,17 @@
 use crate::{
     config::{parse_domain, ListMode},
     i18n::Lang,
+    presets::Preset,
     settings::Settings,
     share::HOST,
 };
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 
 /// Bir listede en cok bu kadar site
 const MAX_SITES: usize = 2000;
-const MAX_LISTS: usize = 50;
+const MAX_LISTS: usize = 300;
 
-#[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Text {
     tr: String,
     en: String,
@@ -30,58 +31,147 @@ impl Text {
     /// Disaridan gelen yazi: kisa ve tek satir
     fn clean(&mut self) {
         for s in [&mut self.tr, &mut self.en] {
-            *s = s.chars().filter(|c| !c.is_control()).take(120).collect();
+            *s = s.chars().filter(|c| !c.is_control()).take(120).collect::<String>().trim().to_owned();
         }
     }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
 pub struct List {
+    pub id: String,
     #[serde(default)]
     pub name: Text,
     #[serde(default)]
     pub about: Text,
+    /// Tek uygulamanin siteleri; degilse bircok siteyi toplayan liste
+    #[serde(default)]
+    pub app: bool,
     /// Siteler hangi listeye gider
     pub mode: ListMode,
     pub sites: Vec<String>,
 }
 
-/// Son eklenen; geri alinabilir
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Added {
+/// Kullanicinin actigi liste. Hangi sitenin nereden geldigi bilinir: liste kapatilinca yalniz onun getirdikleri silinir.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Taken {
+    pub id: String,
+    pub name: Text,
     pub mode: ListMode,
     pub sites: Vec<String>,
+    /// Liste acilmadan once de kullanicida olanlar
+    kept: Vec<String>,
 }
 
-fn target(settings: &mut Settings, mode: ListMode) -> &mut Vec<String> {
-    match mode {
-        ListMode::Only => &mut settings.sites,
-        ListMode::Except => &mut settings.except,
-    }
+/// Bir liste acilinca ya da kapatilinca ne oldu
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Change {
+    pub added: usize,
+    pub removed: usize,
+    /// Baska listede ya da kullanicinin kendisinde de oldugu icin silinmeyen
+    pub shared: usize,
 }
 
 impl List {
     /// Kullanicida olmayanlar
     pub fn missing(&self, settings: &Settings) -> Vec<String> {
-        let have = if self.mode == ListMode::Only { &settings.sites } else { &settings.except };
+        let have = settings.list(self.mode);
         self.sites.iter().filter(|s| !have.contains(s)).cloned().collect()
     }
 
-    /// Kullanicinin listesine katar; oradakilere dokunmaz.
-    pub fn add(&self, settings: &mut Settings) -> Added {
-        let sites = self.missing(settings);
-        target(settings, self.mode).splice(0..0, sites.iter().cloned());
-        Added { mode: self.mode, sites }
-    }
-
     pub fn link(&self) -> String {
-        link(self.mode, &self.sites)
+        link(self.mode, &self.name.en, &self.sites)
     }
 }
 
-impl Added {
-    pub fn undo(&self, settings: &mut Settings) {
-        target(settings, self.mode).retain(|s| !self.sites.contains(s));
+impl From<&Preset> for List {
+    fn from(p: &Preset) -> Self {
+        let name = Text { tr: p.name.into(), en: p.name.into() };
+        Self { id: p.id(), name, about: Text::default(), app: true, mode: ListMode::Only, sites: p.sites.iter().map(|s| s.to_string()).collect() }
+    }
+}
+
+impl From<&Taken> for List {
+    fn from(t: &Taken) -> Self {
+        Self { id: t.id.clone(), name: t.name.clone(), about: Text::default(), app: false, mode: t.mode, sites: t.sites.clone() }
+    }
+}
+
+impl Settings {
+    pub fn list(&self, mode: ListMode) -> &Vec<String> {
+        match mode {
+            ListMode::Only => &self.sites,
+            ListMode::Except => &self.except,
+        }
+    }
+
+    pub fn list_mut(&mut self, mode: ListMode) -> &mut Vec<String> {
+        match mode {
+            ListMode::Only => &mut self.sites,
+            ListMode::Except => &mut self.except,
+        }
+    }
+
+    pub fn has_list(&self, list: &List) -> bool {
+        self.lists.iter().any(|t| t.id == list.id && t.mode == list.mode)
+    }
+
+    /// Kullanicinin kendi sitesi: hicbir listeden gelmedi ya da listeden once de vardi
+    fn own(&self, site: &String, mode: ListMode) -> bool {
+        let mut from = self.lists.iter().filter(|t| t.mode == mode && t.sites.contains(site)).peekable();
+        self.list(mode).contains(site) && (from.peek().is_none() || from.any(|t| t.kept.contains(site)))
+    }
+
+    /// Listeyi kullanicininkine katar; zaten olan site ikinci kez eklenmez. Acik liste yeniden eklenirse guncellenir.
+    pub fn add_list(&mut self, list: &List) -> Change {
+        let missing = list.missing(self);
+        let kept = list.sites.iter().filter(|s| self.own(s, list.mode)).cloned().collect();
+        self.lists.retain(|t| !(t.id == list.id && t.mode == list.mode));
+        self.lists.push(Taken { id: list.id.clone(), name: list.name.clone(), mode: list.mode, sites: list.sites.clone(), kept });
+        let added = missing.len();
+        self.list_mut(list.mode).splice(0..0, missing);
+        Change { added, ..Change::default() }
+    }
+
+    /// Yalniz bu listenin getirdiklerini siler. `own`: kullanici bu siteleri hic istemiyor, kendi ekledikleri de gitsin.
+    pub fn drop_list(&mut self, list: &List, own: bool) -> Change {
+        let here = |t: &Taken| t.id == list.id && t.mode == list.mode;
+        let (gone, rest): (Vec<_>, Vec<_>) = std::mem::take(&mut self.lists).into_iter().partition(here);
+        self.lists = rest;
+        let sites: Vec<String> = list.sites.iter().chain(gone.iter().flat_map(|t| &t.sites)).cloned().collect();
+        if own {
+            self.lists.iter_mut().filter(|t| t.mode == list.mode).for_each(|t| t.kept.retain(|s| !sites.contains(s)));
+        }
+        let stays = |s: &String| (!own && gone.iter().any(|t| t.kept.contains(s))) || self.lists.iter().any(|t| t.mode == list.mode && t.sites.contains(s));
+        let have = self.list(list.mode);
+        let (mut keep, mut change) = (vec![], Change::default());
+        for s in have {
+            match (sites.contains(s), stays(s)) {
+                (true, false) => change.removed += 1,
+                (both, _) => {
+                    change.shared += usize::from(both);
+                    keep.push(s.clone());
+                }
+            }
+        }
+        *self.list_mut(list.mode) = keep;
+        change
+    }
+
+    /// Uygulama grubu tek dokunusla acilir, kapanir.
+    pub fn toggle_app(&mut self, list: &List) -> Change {
+        let list = List { mode: self.list_mode, ..list.clone() };
+        if list.missing(self).is_empty() {
+            self.drop_list(&list, true)
+        } else {
+            self.add_list(&list)
+        }
+    }
+
+    /// Kullanici siteyi eliyle sildi: hangi listeden gelirse gelsin gider.
+    pub fn remove_site(&mut self, site: &str) {
+        let mode = self.list_mode;
+        self.list_mut(mode).retain(|s| s != site);
+        self.lists.iter_mut().filter(|t| t.mode == mode).for_each(|t| t.kept.retain(|s| s != site));
     }
 }
 
@@ -99,28 +189,64 @@ pub fn parse(body: &[u8]) -> Option<Vec<List>> {
         l.about.clean();
         l.sites = clean(l.sites.iter().map(String::as_str));
     }
-    lists.retain(|l| !l.sites.is_empty() && !l.name.tr.is_empty());
+    lists.retain(|l| !l.sites.is_empty() && !l.name.tr.is_empty() && !l.id.is_empty() && l.id.len() <= 80);
+    let mut seen = std::collections::HashSet::new();
+    lists.retain(|l| seen.insert(l.id.clone()));
     lists.truncate(MAX_LISTS);
     Some(lists)
 }
 
-/// Listeyi baskasina verecek baglanti
-pub fn link(mode: ListMode, sites: &[String]) -> String {
+/// Uygulamayi acan baglantilarin basi; web sayfasindaki dugme bunu kullanir
+const SCHEME: &str = "unhush:";
+
+/// Topluluk sitesi
+pub fn page() -> String {
+    format!("https://{HOST}/")
+}
+
+/// Listeyi baskasina verecek baglanti: "…/l#only:Ad,a.com,b.com"
+pub fn link(mode: ListMode, name: &str, sites: &[String]) -> String {
     let mode = if mode == ListMode::Only { "only" } else { "except" };
-    format!("https://{HOST}/l#{mode},{}", sites.join(","))
+    let mut code = String::new();
+    for b in name.bytes() {
+        match b {
+            b if b.is_ascii_alphanumeric() => code.push(b.into()),
+            b => code += &format!("%{b:02X}"),
+        }
+    }
+    let name = if code.is_empty() { code } else { format!(":{code}") };
+    format!("https://{HOST}/l#{mode}{name},{}", sites.join(","))
+}
+
+fn decode(code: &str) -> String {
+    let (mut out, mut rest) = (vec![], code.as_bytes());
+    while let [first, tail @ ..] = rest {
+        let hex = (*first == b'%').then(|| tail.get(..2).and_then(|h| u8::from_str_radix(std::str::from_utf8(h).ok()?, 16).ok())).flatten();
+        out.push(hex.unwrap_or(*first));
+        rest = if hex.is_some() { &tail[2..] } else { tail };
+    }
+    String::from_utf8_lossy(&out).into_owned()
 }
 
 /// `text` icindeki liste baglantisi; cevresinde baska yazi olabilir.
 pub fn from_link(text: &str) -> Option<List> {
-    let rest = text.split_once(&format!("{HOST}/l#"))?.1;
+    let rest = text.split_once(&format!("{HOST}/l#")).or_else(|| text.split_once(SCHEME))?.1;
     let mut parts = rest.split(char::is_whitespace).next()?.split(',');
-    let mode = match parts.next()? {
+    let head = parts.next()?;
+    let (mode, name) = head.split_once(':').unwrap_or((head, ""));
+    let mode = match mode {
         "only" => ListMode::Only,
         "except" => ListMode::Except,
         _ => return None,
     };
     let sites = clean(parts);
-    (!sites.is_empty()).then(|| List { name: Text::default(), about: Text::default(), mode, sites })
+    let mut name = Text { tr: decode(name), en: decode(name) };
+    name.clean();
+    if name.tr.is_empty() {
+        name = Text { tr: sites.first()?.clone(), en: sites.first()?.clone() };
+    }
+    // Basi "link:": sunucudaki bir listenin yerine gecemez
+    (!sites.is_empty()).then(|| List { id: format!("link:{}", name.en), name, about: Text::default(), app: false, mode, sites })
 }
 
 /// Kullanicinin bildirdigi sorun
@@ -148,23 +274,95 @@ mod tests {
         let raw = include_bytes!("../../server/share/lists.json");
         let all: Vec<List> = serde_json::from_slice(raw).unwrap();
         assert_eq!(parse(raw).unwrap(), all, "yayindaki listede temizlenecek bir sey olmamali");
+        for p in crate::presets::PRESETS {
+            assert!(all.iter().any(|l| l.app && l.id == p.id() && l.sites == p.sites), "{} sitede de ayni olmali", p.name);
+        }
+    }
+
+    fn given(id: &str, sites: &[&str]) -> List {
+        let name = Text { tr: id.into(), en: id.into() };
+        List { id: id.into(), name, about: Text::default(), app: false, mode: ListMode::Only, sites: sites.iter().map(|s| s.to_string()).collect() }
+    }
+
+    fn with(sites: &[&str]) -> Settings {
+        Settings { sites: sites.iter().map(|s| s.to_string()).collect(), ..Settings::default() }
     }
 
     #[test]
-    fn adding_keeps_the_own_list_and_can_be_undone() {
-        let mut s = Settings { sites: vec!["mine.com".into(), "x.com".into()], ..Settings::default() };
-        let before = s.sites.clone();
-        let list = from_link(&format!("al kanka {} iste", link(ListMode::Only, &["x.com".into(), "new.com".into()]))).unwrap();
-        assert_eq!(list.missing(&s), ["new.com"]);
-        let added = list.add(&mut s);
-        assert_eq!(s.sites, ["new.com", "mine.com", "x.com"]);
-        assert!(list.missing(&s).is_empty());
-        added.undo(&mut s);
-        assert_eq!(s.sites, before, "onceden olan x.com kalir");
+    fn dropping_a_list_keeps_the_shared_sites() {
+        let mut s = with(&["mine.com", "a.com"]);
+        let (one, two) = (given("one", &["a.com", "b.com", "c.com"]), given("two", &["c.com", "d.com"]));
+        assert_eq!(s.add_list(&one).added, 2, "a.com zaten vardi");
+        assert_eq!(s.add_list(&two).added, 1, "c.com ilk listeden geldi");
+        assert_eq!(s.sites, ["d.com", "b.com", "c.com", "mine.com", "a.com"]);
+        assert_eq!(s.drop_list(&one, false), Change { added: 0, removed: 1, shared: 2 });
+        assert_eq!(s.sites, ["d.com", "c.com", "mine.com", "a.com"], "a.com kullanicinin, c.com ikinci listenin");
+        s.drop_list(&two, false);
+        assert_eq!(s.sites, ["mine.com", "a.com"]);
+        assert!(s.lists.is_empty());
+    }
 
-        let except = from_link(&link(ListMode::Except, &["bank.com".into()])).unwrap();
-        except.add(&mut s);
-        assert_eq!((s.sites, s.except), (before, vec!["bank.com".to_owned()]));
+    #[test]
+    fn an_own_site_survives_any_order() {
+        let mut s = with(&["x.com"]);
+        let lists = [given("one", &["x.com", "a.com"]), given("two", &["x.com", "a.com"]), given("three", &["x.com"])];
+        lists.iter().for_each(|l| {
+            s.add_list(l);
+        });
+        s.add_list(&lists[0]); // guncelleme sahipligi bozmaz
+        for l in [&lists[0], &lists[2], &lists[1]] {
+            s.drop_list(l, false);
+        }
+        assert_eq!(s.sites, ["x.com"]);
+    }
+
+    #[test]
+    fn an_updated_list_brings_and_takes_its_new_sites() {
+        let mut s = with(&[]);
+        s.add_list(&given("one", &["a.com"]));
+        let newer = given("one", &["a.com", "b.com"]);
+        assert_eq!(newer.missing(&s), ["b.com"]);
+        s.add_list(&newer);
+        assert_eq!(s.lists.len(), 1);
+        s.drop_list(&newer, false);
+        assert!(s.sites.is_empty());
+    }
+
+    #[test]
+    fn app_groups_follow_the_same_rule() {
+        let discord = List::from(&crate::presets::PRESETS[0]);
+        let mut s = with(&["mine.com"]);
+        s.toggle_app(&discord);
+        s.add_list(&given("country", &["discord.com", "wattpad.com"]));
+        assert_eq!(s.toggle_app(&discord).shared, 1);
+        assert_eq!(s.sites, ["wattpad.com", "discord.com", "mine.com"]);
+        s.drop_list(&given("country", &["discord.com", "wattpad.com"]), false);
+        assert_eq!(s.sites, ["mine.com"]);
+        // Ilk kurulumda gelen Discord da kapatilabilir
+        let mut fresh = Settings::default();
+        fresh.toggle_app(&discord);
+        assert!(!fresh.sites.contains(&"discord.com".to_owned()));
+        // Elle silinen site, listesi kapaninca geri gelmez
+        s.add_list(&given("one", &["mine.com", "a.com"]));
+        s.remove_site("mine.com");
+        s.drop_list(&given("one", &[]), false);
+        assert!(s.sites.is_empty());
+    }
+
+    #[test]
+    fn links_carry_the_name_and_the_mode() {
+        let mut list = given("Türkçe, ad: %", &["a.com", "b.com"]);
+        let got = from_link(&format!("al kanka {} iste", list.link())).unwrap();
+        assert_eq!((got.name.clone(), got.sites, got.id.as_str()), (list.name.clone(), list.sites.clone(), "link:Türkçe, ad: %"));
+        list.mode = ListMode::Except;
+        let app = list.link().replace(&format!("https://{HOST}/l#"), SCHEME);
+        let mut s = with(&[]);
+        s.add_list(&from_link(&app).unwrap());
+        assert_eq!((s.sites.len(), s.except.len()), (0, 2));
+        assert_eq!(from_link(&link(ListMode::Only, "", &["a.com".into()])).unwrap().name.get(Lang::Tr), "a.com");
+        for odd in ["only:%", "only:%4", "only:%ZZ", "only:%FF%FE"] {
+            assert!(from_link(&format!("{SCHEME}{odd},a.com")).is_some());
+        }
     }
 
     #[test]
@@ -173,13 +371,9 @@ mod tests {
         assert_eq!(at("only,a.com,--exec=x,a.com,B.com,1.2.3.4,../x").unwrap().sites, ["a.com"]);
         assert!(at("only").is_none() && at("only,<b>").is_none() && at("method,a.com").is_none() && from_link("https://a.com/l#only,a.com").is_none());
         assert!(parse(b"<html>").is_none());
-        let got = parse(
-            r#"[{"name":{"tr":"A\nB","en":"C"},"mode":"Only","sites":["a.com","x\ny.com"]},{"name":{"tr":"bos","en":""},"mode":"Only","sites":["-"]}]"#
-                .as_bytes(),
-        )
-        .unwrap();
+        let got = parse(r#"[{"id":"x","name":{"tr":"A\nB","en":"C"},"mode":"Only","sites":["a.com","x\ny.com"]},{"id":"y","name":{"tr":"bos","en":""},"mode":"Only","sites":["-"]},{"id":"x","name":{"tr":"ikinci","en":""},"mode":"Only","sites":["b.com"]}]"#.as_bytes()).unwrap();
         assert_eq!((got.len(), got[0].name.get(Lang::Tr), got[0].sites.as_slice()), (1, "AB", &["a.com".to_owned()][..]));
         let many: Vec<String> = (0..5000).map(|i| format!("s{i}.com")).collect();
-        assert_eq!(from_link(&link(ListMode::Only, &many)).unwrap().sites.len(), MAX_SITES);
+        assert_eq!(from_link(&link(ListMode::Only, "", &many)).unwrap().sites.len(), MAX_SITES);
     }
 }

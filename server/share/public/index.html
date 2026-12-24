@@ -1,0 +1,67 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Unhush lists</title>
+<meta name="description" content="Site lists for Unhush, made by the community. Add one with a tap.">
+<link rel="icon" href="/icon.svg">
+<link rel="stylesheet" href="/style.css">
+<header>
+  <a class="brand" href="/"><img src="/icon.svg" alt="" width="36" height="36">Unhush</a>
+  <nav>
+    <button id="open-problem" class="quiet" data-t="report"></button>
+    <button id="open-submit" data-t="submit"></button>
+    <button id="lang" class="quiet" data-l="langName"></button>
+    <button id="theme" class="quiet round" data-l="theme"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3a9 9 0 1 0 0 18V3Z"/><circle cx="12" cy="12" r="8.2" fill="none" stroke="currentColor" stroke-width="1.6"/></svg></button>
+  </nav>
+</header>
+<main>
+  <section class="hero">
+    <h1><span data-t="hero"></span> <span id="word"></span></h1>
+    <label class="search">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m20 20-4.6-4.6M17 10.5a6.5 6.5 0 1 1-13 0 6.5 6.5 0 0 1 13 0Z" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>
+      <input id="search" type="search" autocomplete="off" spellcheck="false" data-p="search" data-l="search">
+      <kbd>/</kbd>
+    </label>
+    <p id="stats"></p>
+  </section>
+  <div class="bar">
+    <div class="tabs" role="tablist">
+      <button role="tab" id="tab-app" data-t="apps"></button>
+      <button role="tab" id="tab-pack" data-t="packs"></button>
+    </div>
+    <select id="country" data-l="country"></select>
+    <select id="sort" data-l="sort"></select>
+  </div>
+  <div id="cards" aria-live="polite"></div>
+</main>
+<footer><p data-t="footer"></p><a href="https://github.com/canersin/unhush" data-t="get"></a></footer>
+<dialog id="detail"></dialog>
+<dialog id="submit">
+  <form method="dialog">
+    <h2 data-t="submit"></h2>
+    <p class="muted" data-t="submitHow"></p>
+    <label><span data-t="name"></span><input id="s-name" maxlength="60" required></label>
+    <label><span data-t="about"></span><input id="s-about" maxlength="120"></label>
+    <div class="two">
+      <label><span data-t="what"></span><select id="s-mode"><option value="Only" data-t="modeOnly"></option><option value="Except" data-t="modeExcept"></option></select></label>
+      <label><span data-t="country"></span><select id="s-country"></select></label>
+    </div>
+    <label><span data-t="sites"></span><textarea id="s-sites" rows="6" spellcheck="false" placeholder="example.com&#10;example.org" required></textarea></label>
+    <p id="s-state" class="state" role="status"></p>
+    <div class="actions"><button type="button" class="quiet" data-close data-t="cancel"></button><button id="s-send" data-t="send"></button></div>
+  </form>
+</dialog>
+<dialog id="problem">
+  <form method="dialog">
+    <h2 data-t="report"></h2>
+    <p class="muted" data-t="problemHow"></p>
+    <label><span data-t="site"></span><input id="p-site" placeholder="example.com" spellcheck="false" autocapitalize="off" required></label>
+    <p id="p-state" class="state" role="status"></p>
+    <div class="actions"><button type="button" class="quiet" data-close data-t="cancel"></button><button name="kind" value="broken" class="quiet" data-t="breaks"></button><button name="kind" value="blocked" data-t="wontOpen"></button></div>
+  </form>
+</dialog>
+<div id="toast" role="status" hidden></div>
+<noscript>This page needs JavaScript.</noscript>
+<script src="/app.js"></script>
+</html>

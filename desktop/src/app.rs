@@ -64,6 +64,8 @@ pub struct App {
     pub model: Model,
     /// Daha yeni bir surum varsa numarasi
     pub update: Arc<OnceLock<String>>,
+    /// Disaridan acilan liste baglantisi: "unhush:…"
+    pub link: Arc<Mutex<Option<String>>>,
     pub new_site: String,
     /// Sorunu bildirilecek site
     pub problem_site: String,
@@ -174,6 +176,7 @@ impl App {
             settings,
             model: Model::new(wake, world),
             update,
+            link: Default::default(),
             new_site: String::new(),
             problem_site: String::new(),
             new_app: String::new(),
@@ -369,6 +372,10 @@ impl App {
     }
 
     pub fn show(&mut self, ui: &mut Ui) {
+        let link = self.link.lock().unwrap_or_else(|e| e.into_inner()).take();
+        if link.is_some_and(|x| self.model.offer_link(&x)) {
+            self.page = Page::Sites;
+        }
         self.update_theme(ui.ctx());
         let now = ui.input(|i| i.time);
         self.model.tick(now, &mut self.settings);

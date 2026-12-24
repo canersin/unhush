@@ -7,12 +7,12 @@ pub use crate::{
 };
 use crate::{
     backend::{self, candidates, Command, Event, Tried, World},
-    community::{self, Added, List, Problem},
+    community::{self, Change, List, Problem, Taken},
     config::{parse_ports, EngineConfig},
     diagnose::Finding,
     i18n::Lang,
     net::{Failure, Site},
-    presets::{self, Target},
+    presets::{self, Target, PRESETS},
     proto::ServiceError,
     strategy::{self, Engine, Strategy},
     system::RootError,
@@ -134,8 +134,8 @@ pub struct Model {
     /// Toplayan bir adres var mi
     pub share_open: bool,
     pub lists: Lists,
-    /// Son eklenen liste: geri alinabilir
-    pub added: Option<Added>,
+    /// Son acilan ya da kapatilan listede ne oldu
+    pub change: Option<Change>,
     /// Baglantiyla gelen liste, onay bekliyor
     pub offered: Option<List>,
     /// Site sorununu bildirme; `Ask`: henuz bildirilmedi
@@ -181,7 +181,7 @@ impl Model {
             share: Share::Ask,
             share_open: !crate::share::HOST.is_empty(),
             lists: Lists::Unasked,
-            added: None,
+            change: None,
             offered: None,
             problem: Share::Ask,
             commands,
@@ -324,15 +324,39 @@ impl Model {
         }
     }
 
-    /// Listeyi kullanicininkine katar; `undo_list` geri alir.
     pub fn add_list(&mut self, list: &List, settings: &mut Settings) {
         self.offered = None;
-        self.added = Some(list.add(settings));
+        self.change = Some(settings.add_list(list));
     }
 
-    pub fn undo_list(&mut self, settings: &mut Settings) {
-        if let Some(added) = self.added.take() {
-            added.undo(settings);
+    pub fn drop_list(&mut self, list: &List, settings: &mut Settings) {
+        self.change = Some(settings.drop_list(list, false));
+    }
+
+    pub fn toggle_app(&mut self, list: &List, settings: &mut Settings) {
+        self.change = Some(settings.toggle_app(list));
+    }
+
+    /// Tek dokunusla acilan uygulamalar: once yerlesik olanlar, sonra sunucudan gelenler
+    pub fn apps(&self) -> Vec<List> {
+        let own: Vec<List> = PRESETS.iter().map(List::from).collect();
+        let more: Vec<List> = self.served().iter().filter(|x| x.app && !own.iter().any(|o| o.id == x.id)).cloned().collect();
+        own.into_iter().chain(more).collect()
+    }
+
+    /// Topluluk listeleri ve kullanicinin acip da sunucuda olmayanlari (baglantiyla gelen gibi)
+    pub fn packs(&self, settings: &Settings) -> Vec<List> {
+        let apps = self.apps();
+        let served: Vec<List> = self.served().iter().filter(|x| !x.app).cloned().collect();
+        let known = |t: &Taken| served.iter().chain(&apps).any(|x| x.id == t.id);
+        let taken: Vec<List> = settings.lists.iter().filter(|t| !known(t)).map(List::from).collect();
+        taken.into_iter().chain(served).filter(|x| x.mode == settings.list_mode).collect()
+    }
+
+    fn served(&self) -> &[List] {
+        match &self.lists {
+            Lists::Ready(all) => all,
+            _ => &[],
         }
     }
 
@@ -341,7 +365,7 @@ impl Model {
         let found = community::from_link(text);
         let ok = found.is_some();
         if ok {
-            (self.offered, self.added) = (found, None);
+            (self.offered, self.change) = (found, None);
         }
         ok
     }

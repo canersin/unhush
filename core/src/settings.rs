@@ -1,5 +1,6 @@
 //! Kullanicinin ayarlari; arayuz ve komut satiri ayni dosyayi kullanir.
 use crate::{
+    community::Taken,
     config::{AppMode, EngineConfig, ListMode},
     i18n::Lang,
     presets::{self, Target, PRESETS},
@@ -28,6 +29,8 @@ pub struct Settings {
     pub list_mode: ListMode,
     pub sites: Vec<String>,
     pub except: Vec<String>,
+    /// Acik topluluk listeleri ve uygulama gruplari: siteleri yukaridakilere katilmistir
+    pub lists: Vec<Taken>,
     pub app_mode: AppMode,
     pub apps: Vec<String>,
     pub strategy: String,
@@ -57,6 +60,7 @@ impl Default for Settings {
             list_mode: ListMode::Only,
             sites,
             except: vec![],
+            lists: vec![],
             app_mode: AppMode::All,
             apps: vec![],
             strategy: quick()[0].id.into(),

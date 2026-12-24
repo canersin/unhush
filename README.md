@@ -42,7 +42,7 @@ It runs on Linux, Windows, macOS, Android, OpenWrt and Entware routers, and Free
 - **Discord voice** on Linux, Windows, FreeBSD and Android with root.
 - **Cleans up after itself.** Network settings go back when it stops, even if it crashes. If a new setup cuts your internet, it returns to the old one within 15 seconds.
 - **Three ways to use it:** a desktop app, a full-screen terminal interface with shortcuts and mouse, and a scriptable command line. All three share the same settings.
-- **Community lists:** add a ready-made site list with one tap, or give your own to a friend as a link. Lists are added to yours, never replace it, and can be undone. A site that won't open or breaks is reported with one button.
+- **Community lists:** find lists on the community site and add them with one tap, send your own, or give yours to a friend as a link. Lists join yours instead of replacing it, and taking one off leaves the sites it shares with your other lists. A site that won't open or breaks is reported with one button.
 - **24 color themes**, or the color of your wallpaper or system. English and Turkish.
 - **Light.** A small Rust service in the background and no web view.
 
@@ -323,6 +323,7 @@ There is no telemetry and no account. Unhush talks to these services, and only f
 - When a search starts, the same server is asked which methods worked for others on your provider and in your country, so new findings reach you without an update. Only the engine's name is sent; your IP address is not stored
 - The Sites page loads the community lists from the same server (in the terminal, only when you ask for them). Nothing about your own list is sent
 - If you report a site, its name, the kind of problem, the app version and your system are sent; your country and provider name are saved with it, your IP address is not
+- On the community site, a list you submit is saved with your country and provider name until it is reviewed, and so is your answer to "Does this list work for you?". Your IP address is not
 - A shared list link holds the sites after the `#`, which browsers do not send, so the server never sees them
 - The sites on your list, to test whether they open
 

@@ -7,7 +7,6 @@ use unhush_core::{
     community::{self, Problem},
     model::*,
     names,
-    presets::PRESETS,
     strategy::{self, Engine},
     transfer,
     update::{self, Download},
@@ -48,11 +47,11 @@ pub enum Act {
     Lists {
         again: bool,
     },
-    /// `state`teki sirasiyla topluluk listesi
-    AddList {
+    /// `state`teki sirasiyla topluluk listesi: ekle ya da kaldir
+    List {
         index: usize,
+        add: bool,
     },
-    UndoList,
     /// Dokunulan ya da yapistirilan liste baglantisi: once gosterilir, `Offered` ile eklenir ya da birakilir
     OpenLink {
         text: String,
@@ -134,27 +133,22 @@ impl App {
                     }
                 }
             }
-            Act::RemoveSite { site } => list(s).retain(|x| *x != site),
+            Act::RemoveSite { site } => s.remove_site(&site),
             Act::Preset { index, on } => {
-                if let Some(p) = PRESETS.get(index) {
-                    if on {
-                        p.add(list(s))
-                    } else {
-                        p.remove(list(s))
-                    }
+                if let Some(app) = m.apps().get(index).filter(|x| on == !has(s, x)) {
+                    m.toggle_app(app, s);
                 }
             }
             Act::Lists { again } => m.load_lists(again),
-            Act::AddList { index } => {
-                let found = match &m.lists {
-                    Lists::Ready(all) => all.get(index).cloned(),
-                    _ => None,
-                };
-                if let Some(list) = found {
-                    m.add_list(&list, s);
+            Act::List { index, add } => {
+                if let Some(list) = m.packs(s).get(index) {
+                    if add {
+                        m.add_list(list, s);
+                    } else {
+                        m.drop_list(list, s);
+                    }
                 }
             }
-            Act::UndoList => m.undo_list(s),
             Act::OpenLink { text } => drop(m.offer_link(&text)),
             Act::Offered { add } => {
                 if let Some(list) = m.offered.take().filter(|_| add) {
@@ -227,7 +221,7 @@ impl App {
             })
         });
         let sites = if s.list_mode == ListMode::Only { &s.sites } else { &s.except };
-        let presets = PRESETS.iter().map(|p| json!({ "name": p.name, "on": p.complete(sites) })).collect::<Vec<_>>();
+        let presets = m.apps().iter().map(|p| json!({ "name": p.name.get(l), "on": has(s, p) })).collect::<Vec<_>>();
         let why = m.why.as_ref().map(|w| match w {
             Why::Looking => json!({ "looking": true }),
             Why::Found(c) => json!({ "looking": false, "fine": *c == Cause::Fine, "text": c.text(l), "fix": c.fix().map(|f| f.label(l)) }),
@@ -238,17 +232,20 @@ impl App {
             Download::Ready(file) => json!({ "state": "Ready", "file": file }),
             Download::Failed => json!({ "state": "Failed" }),
         };
-        let lists = match &m.lists {
-            Lists::Ready(all) => all.iter().enumerate().filter(|(_, x)| x.mode == s.list_mode).map(|(i, x)| {
-                json!({ "index": i, "name": x.name.get(l), "about": x.about.get(l), "sites": x.sites, "new": x.missing(s).len(), "link": x.link() })
-            }).collect(),
-            _ => vec![],
-        };
+        let packs = m.packs(s);
+        let lists: Vec<_> = packs
+            .iter()
+            .enumerate()
+            .map(|(i, x)| {
+                json!({ "index": i, "name": x.name.get(l), "about": x.about.get(l), "sites": x.sites, "new": x.missing(s).len(), "on": s.has_list(x), "link": x.link() })
+            })
+            .collect();
         let community = json!({
             "state": match m.lists { Lists::Ready(_) => "Ready", Lists::Failed => "Failed", _ => "Loading" },
-            "lists": lists, "added": m.added.as_ref().map(|a| a.sites.len()), "problem": format!("{:?}", m.problem), "can_report": m.share_open,
-            "offered": m.offered.as_ref().map(|x| json!({ "sites": x.missing(s), "except": x.mode == ListMode::Except })),
-            "link": (!sites.is_empty()).then(|| community::link(s.list_mode, sites)),
+            "lists": lists, "change": m.change.map(|c| json!({ "added": c.added, "removed": c.removed, "shared": c.shared })), "problem": format!("{:?}", m.problem), "can_report": m.share_open,
+            "page": community::page(),
+            "offered": m.offered.as_ref().map(|x| json!({ "name": x.name.get(l), "sites": x.missing(s), "except": x.mode == ListMode::Except })),
+            "link": (!sites.is_empty()).then(|| community::link(s.list_mode, "", sites)),
         });
         let busy = m.power != Power::Off || m.finding() || self.pending.is_some();
         json!({
@@ -269,6 +266,11 @@ impl App {
             "version": unhush_core::VERSION, "engine": unhush_core::engine_version(),
         })
     }
+}
+
+/// Uygulama grubunun butun siteleri listede mi
+fn has(s: &Settings, app: &community::List) -> bool {
+    app.sites.iter().all(|x| s.list(s.list_mode).contains(x))
 }
 
 fn list(s: &mut Settings) -> &mut Vec<String> {
@@ -407,13 +409,13 @@ mod tests {
         act(&mut app, r#"{"do":"lists","again":false}"#);
         until(&mut app, |a| matches!(a.model.lists, Lists::Ready(_)));
         let first = &app.state(true)["community"]["lists"][0];
-        assert!(first["new"].as_u64().unwrap() > 1 && first["link"].as_str().unwrap().contains("/l#only,"), "{first}");
-        act(&mut app, r#"{"do":"add_list","index":0}"#);
+        assert!(first["new"].as_u64().unwrap() > 1 && first["link"].as_str().unwrap().contains("/l#only:"), "{first}");
+        act(&mut app, r#"{"do":"list","index":0,"add":true}"#);
         assert!(app.settings.sites.len() > 1 && app.settings.sites.ends_with(&["mine.com".to_owned()]));
-        act(&mut app, r#"{"do":"undo_list"}"#);
-        act(&mut app, r#"{"do":"add_list","index":99}"#);
+        act(&mut app, r#"{"do":"list","index":0,"add":false}"#);
+        act(&mut app, r#"{"do":"list","index":99,"add":true}"#);
         assert_eq!(app.settings.sites, ["mine.com"]);
-        let link = community::link(ListMode::Only, &["new.com".into(), "mine.com".into()]);
+        let link = community::link(ListMode::Only, "", &["new.com".into(), "mine.com".into()]);
         app.act(Act::OpenLink { text: link });
         assert_eq!(app.state(true)["community"]["offered"]["sites"], json!(["new.com"]));
         assert_eq!(app.settings.sites, ["mine.com"], "onaylanmadan eklenmez");
