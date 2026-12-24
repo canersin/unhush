@@ -1,6 +1,6 @@
 //! Kotlin'deki `app.unhush.Native` nesnesinin karsiligi.
 use crate::{
-    bridge::{engine_for, palettes, Act, App},
+    bridge::{engine_for, palettes, preview, Act, App, UPDATE},
     root::{self, Root},
 };
 use jni::{
@@ -23,7 +23,7 @@ use unhush_core::{
     backend::World,
     model::{issue_url, problem_report, Settings},
     proto::{Request, Response, GATE},
-    strategy,
+    strategy, transfer, update,
 };
 use unhush_service::{platform::Host, relay, Embedded};
 
@@ -115,6 +115,10 @@ extern "system" fn Java_app_unhush_Native_init(mut env: JNIEnv, class: JClass, d
     let host = Host { dir: dir.join("service"), active: Box::new(active) };
     let _ = ENV.set(Env { embedded: Embedded::start(host, files.clone()), files });
     *app() = build(settings);
+    update::watch(|v| {
+        let _ = UPDATE.set(v);
+        changed();
+    });
 }
 
 /// Durum (JSON). Bekleyen olaylari da isler.
@@ -180,6 +184,20 @@ extern "system" fn Java_app_unhush_Native_report<'a>(env: JNIEnv<'a>, _: JClass)
 extern "system" fn Java_app_unhush_Native_issue<'a>(env: JNIEnv<'a>, _: JClass) -> JString<'a> {
     let url = app().as_ref().map(|a| issue_url(&problem_report(&a.settings, &a.model), a.settings.lang)).unwrap_or_default();
     give(&env, url)
+}
+
+/// Calisan ayar, baskasina verilecek kod olarak
+#[no_mangle]
+extern "system" fn Java_app_unhush_Native_export<'a>(env: JNIEnv<'a>, _: JClass) -> JString<'a> {
+    let code = app().as_ref().map(|a| transfer::export(&a.settings)).unwrap_or_default();
+    give(&env, code)
+}
+
+#[no_mangle]
+extern "system" fn Java_app_unhush_Native_preview<'a>(mut env: JNIEnv<'a>, _: JClass, code: JString) -> JString<'a> {
+    let code = text(&mut env, &code);
+    let what = app().as_ref().map(|a| preview(&code, &a.settings).to_string()).unwrap_or_else(|| "null".into());
+    give(&env, what)
 }
 
 #[no_mangle]

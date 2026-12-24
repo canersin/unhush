@@ -18,6 +18,12 @@ object Native {
     @JvmStatic external fun issue(): String
     @JvmStatic external fun palettes(): String
 
+    /** Çalışan ayar, başkasına verilecek kod olarak */
+    @JvmStatic external fun export(): String
+
+    /** Kodun ne yapacağı (JSON): `method`, `sites`; geçersizse "null" */
+    @JvmStatic external fun preview(code: String): String
+
     /** `fd`, `tunnelStop` dönene kadar açık kalmalı. */
     @JvmStatic external fun tunnelStart(fd: Int, mtu: Int)
     @JvmStatic external fun tunnelStop()

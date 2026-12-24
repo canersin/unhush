@@ -21,6 +21,8 @@ pub struct Settings {
     pub root: bool,
     /// Saatin yanindaki simge
     pub tray: bool,
+    /// Arama bitince sonucu paylasmayi sor
+    pub ask_share: bool,
     /// Masaustu uygulamasindaki hareketler
     pub motion: bool,
     pub list_mode: ListMode,
@@ -50,6 +52,7 @@ impl Default for Settings {
             adapt: true,
             root: false,
             tray: true,
+            ask_share: true,
             motion: true,
             list_mode: ListMode::Only,
             sites,

@@ -55,7 +55,7 @@ package() {
     install -Dm644 unhush.desktop -t "$pkgdir/usr/share/applications/"
     # Tray icon at login; it does not start the service
     install -d "$pkgdir/etc/xdg/autostart"
-    sed 's/^Exec=.*/& --tray/; $a NoDisplay=true' unhush.desktop > "$pkgdir/etc/xdg/autostart/unhush-tray.desktop"
+    sed 's/^Exec=.*/& --login/; $a NoDisplay=true' unhush.desktop > "$pkgdir/etc/xdg/autostart/unhush-tray.desktop"
     install -Dm644 "$files"/icon.png "$pkgdir/usr/share/icons/hicolor/256x256/apps/unhush.png"
     install -Dm644 "$files"/icon.svg "$pkgdir/usr/share/icons/hicolor/scalable/apps/unhush.svg"
     install -Dm644 "$files"/LICENSE "$files"/THIRD-PARTY.md -t "$pkgdir/usr/share/licenses/$pkgname/"

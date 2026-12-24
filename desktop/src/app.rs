@@ -66,6 +66,8 @@ pub struct App {
     pub update: Arc<OnceLock<String>>,
     pub new_site: String,
     pub new_app: String,
+    /// Baskasindan alinan ayar kodu
+    pub code: String,
     /// Secilebilecek uygulamalar; ilk gerektiginde arka planda okunur
     pub apps: Arc<Mutex<Option<Vec<AppInfo>>>>,
     pub save_error: Option<String>,
@@ -140,11 +142,9 @@ impl App {
                 crate::tray::spawn(Some("--tray"));
             }
             let (found, ctx) = (update.clone(), ctx.clone());
-            std::thread::spawn(move || {
-                if let Some(v) = unhush_core::update::newer() {
-                    let _ = found.set(v);
-                    ctx.request_repaint();
-                }
+            unhush_core::update::watch(move |v| {
+                let _ = found.set(v);
+                ctx.request_repaint();
             });
         }
         Self {
@@ -154,6 +154,7 @@ impl App {
             update,
             new_site: String::new(),
             new_app: String::new(),
+            code: String::new(),
             apps: Default::default(),
             save_error: None,
             system: Default::default(),

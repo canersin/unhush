@@ -1,0 +1,4 @@
+CREATE TABLE IF NOT EXISTS results (
+  id INTEGER PRIMARY KEY, day TEXT, country TEXT, asn INTEGER, provider TEXT, app TEXT, engine TEXT, os TEXT,
+  result TEXT, method TEXT, deep INTEGER, tried TEXT, dns INTEGER, ports TEXT, other_programs TEXT, log TEXT
+);

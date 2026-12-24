@@ -4,9 +4,14 @@ use unhush_app::{app::App, model::Settings, tray};
 use unhush_core::{backend::Real, NAME};
 
 fn main() -> eframe::Result {
-    if std::env::args().nth(1).as_deref() == Some("--tray") {
-        tray::run();
-        return Ok(());
+    match std::env::args().nth(1).as_deref() {
+        // Oturum acildi: "bilgisayar acilinca baslat" kapaliysa hicbir sey gorunmez
+        Some("--login") if !tray::wanted_at_login() => return Ok(()),
+        Some("--login" | "--tray") => {
+            tray::run();
+            return Ok(());
+        }
+        _ => {}
     }
     let Some(_lock) = tray::lock("window.lock") else {
         // Pencere zaten acik: one gelsin

@@ -14,7 +14,7 @@ use crate::{
     widgets::*,
 };
 use eframe::egui::{self, vec2, Layout, RichText, Sense, Ui};
-use unhush_core::{apps, config::AppMode, names, presets::PRESETS, strategy};
+use unhush_core::{apps, config::AppMode, diagnose, names, presets::PRESETS, strategy, transfer, update};
 
 pub fn show(app: &mut App, ui: &mut Ui) {
     let l = app.settings.lang;
@@ -76,6 +76,7 @@ fn home(app: &mut App, ui: &mut Ui, l: Lang) {
         ui.add_space(12.0);
     };
     motion::appear(ui, |ui| ui.vertical_centered(top));
+    update_notice(app, ui, l);
     if app.model.reachable == Some(false) {
         notice(
             ui,
@@ -93,6 +94,9 @@ fn home(app: &mut App, ui: &mut Ui, l: Lang) {
                 }
             });
         }
+    }
+    for f in app.model.conflicts.iter().filter(|f| f.kind == diagnose::Kind::Dns) {
+        notice(ui, Icon::Warning, pal().warn, &f.text(l));
     }
     if let Some(e) = &app.model.error {
         problem(ui, l, "error", &names::error(e, l));
@@ -431,6 +435,7 @@ fn strategies(app: &mut App, ui: &mut Ui, l: Lang) {
     for f in &app.model.conflicts {
         notice(ui, Icon::Warning, pal().warn, &f.text(l));
     }
+    share(app, ui, l);
     card(ui, |ui| {
         // Derin aramaninkiler yalniz secildiyse ya da denendiyse gorunur
         let finder = app.model.finder.as_ref();
@@ -523,6 +528,7 @@ fn settings(app: &mut App, ui: &mut Ui, l: Lang) {
         }
         setting(ui, l.t("Dil", "Language"), "", 200.0, |ui| segmented(ui, "lang", &mut s.lang, &[(Lang::Tr, "Türkçe"), (Lang::En, "English")]));
     });
+    exchange(app, ui, l);
 }
 
 fn appearance(app: &mut App, ui: &mut Ui, l: Lang) {
@@ -748,8 +754,112 @@ fn about(app: &mut App, ui: &mut Ui, l: Lang) {
         divider(ui);
         ui.hyperlink_to("github.com/bol-van/zapret2", "https://github.com/bol-van/zapret2");
     });
+    update_notice(app, ui, l);
+}
+
+fn update_notice(app: &App, ui: &mut Ui, l: Lang) {
     if let Some(v) = app.update.get() {
-        notice(ui, Icon::Info, pal().accent, &format!("{} {v}", l.t("Yeni sürüm var:", "New version available:")));
-        ui.hyperlink(format!("https://github.com/{}/releases/latest", unhush_core::REPOSITORY));
+        card(ui, |ui| {
+            let title = format!("{} {v}", l.t("Yeni sürüm var:", "New version available:"));
+            setting(ui, &title, l.t("İndirme sayfası tarayıcıda açılır.", "Opens the download page in your browser."), 120.0, |ui| {
+                if pill(ui, Kind::Filled, None, l.t("İndir", "Download"), 0.0).clicked() {
+                    ui.ctx().open_url(egui::OpenUrl::new_tab(update::page()));
+                }
+            });
+        });
     }
+}
+
+/// Arama bitince: sonucu bize yollamak ister misin
+fn share(app: &mut App, ui: &mut Ui, l: Lang) {
+    if !app.model.asks_share(&app.settings) {
+        return;
+    }
+    card(ui, |ui| match app.model.share {
+        Share::Sent => muted(ui, l.t("Gönderildi, teşekkürler!", "Sent, thank you!")),
+        now => {
+            let title = l.t("Sonucu paylaşmak ister misin?", "Share the result?");
+            let text = l.t(
+                "Aynı sağlayıcıyı kullananlara yardım eder. Sağlayıcının adı ve ülken de kaydedilir; IP adresin ve site listen kaydedilmez.",
+                "It helps others on your provider. Your provider's name and country are saved too; your IP address and site list are not.",
+            );
+            ui.label(RichText::new(title).size(15.0));
+            muted(ui, text);
+            if now == Share::Failed {
+                ui.label(RichText::new(l.t("Gönderilemedi. Biraz sonra yeniden dene.", "Could not be sent. Try again later.")).size(12.5).color(pal().err));
+            }
+            ui.add_space(4.0);
+            ui.horizontal_wrapped(|ui| {
+                ui.add_enabled_ui(now != Share::Sending, |ui| {
+                    let label = if now == Share::Sending { l.t("Gönderiliyor…", "Sending…") } else { l.t("Gönder", "Send") };
+                    if pill(ui, Kind::Filled, None, label, 0.0).clicked() {
+                        app.model.send_share(&app.settings);
+                    }
+                    if pill(ui, Kind::Outline, None, l.t("Bir daha sorma", "Don't ask again"), 0.0).clicked() {
+                        app.settings.ask_share = false;
+                        app.model.share = Share::Ask;
+                    }
+                });
+            });
+            details(ui, l, "share", &share_report(&app.settings, &app.model));
+        }
+    });
+}
+
+/// Calisan ayari baskasina vermek ya da baskasininkini almak
+fn exchange(app: &mut App, ui: &mut Ui, l: Lang) {
+    const OPEN: &str = "settings_open";
+    const SAVE: &str = "settings_save";
+    if let Some(path) = file_pick::take(OPEN) {
+        // Ayar dosyasi kucuktur: yanlislikla secilen koca dosya okunmaz
+        let small = std::fs::metadata(&path).is_ok_and(|m| m.len() < 300_000);
+        app.code = small.then(|| std::fs::read_to_string(&path).ok()).flatten().unwrap_or_else(|| "?".into());
+    }
+    if let Some(path) = file_pick::take(SAVE) {
+        app.save_error = std::fs::write(path, transfer::export(&app.settings)).err().map(|e| e.to_string());
+    }
+    card(ui, |ui| {
+        ui.label(RichText::new(l.t("Ayarları aktar", "Move settings")).size(15.0));
+        muted(
+            ui,
+            l.t(
+                "Çalışan ayarını arkadaşına ya da başka cihazına ver. Yöntem ve site listen gider; tema ve uygulama seçimi gitmez.",
+                "Give your working setup to a friend or another device. It has your method and site list, not your theme or picked apps.",
+            ),
+        );
+        ui.horizontal_wrapped(|ui| {
+            if pill(ui, Kind::Tonal, Some(Icon::Copy), l.t("Kodu kopyala", "Copy code"), 0.0).clicked() {
+                ui.ctx().copy_text(transfer::export(&app.settings));
+            }
+            if pill(ui, Kind::Tonal, None, l.t("Dosyaya kaydet…", "Save to file…"), 0.0).clicked() {
+                file_pick::open(ui.ctx(), SAVE, || rfd::FileDialog::new().set_file_name(transfer::FILE).save_file());
+            }
+            if pill(ui, Kind::Tonal, None, l.t("Dosyadan al…", "Open file…"), 0.0).clicked() {
+                file_pick::open(ui.ctx(), OPEN, || rfd::FileDialog::new().add_filter("Unhush", &["txt"]).pick_file());
+            }
+        });
+        let width = ui.available_width();
+        text_field(ui, &mut app.code, l.t("Sana verilen kodu buraya yapıştır", "Paste a code you were given"), width);
+        if app.code.trim().is_empty() {
+            return;
+        }
+        let Some(new) = transfer::import(&app.code, &app.settings) else {
+            ui.label(RichText::new(l.t("Bu geçerli bir ayar kodu değil.", "This is not a valid settings code.")).size(12.5).color(pal().err));
+            return;
+        };
+        let list = if new.list_mode == ListMode::Only { &new.sites } else { &new.except };
+        let method = if transfer::same_method(&app.code, &app.settings) {
+            names::strategy(new.strategy(), l)
+        } else {
+            l.t("bu cihazda yok, seninki kalır", "not on this device, yours stays").into()
+        };
+        muted(ui, format!("{}: {method}, {} {}", l.t("Yöntem", "Method"), list.len(), l.t("site", "sites")));
+        if pill(ui, Kind::Filled, None, l.t("Bu ayarı kullan", "Use this setup"), 0.0)
+            .on_hover_text(l.t("Şimdiki site listenin yerine geçer.", "Replaces your current site list."))
+            .clicked()
+        {
+            app.settings = new;
+            app.code.clear();
+        }
+    });
 }

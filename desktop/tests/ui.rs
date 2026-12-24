@@ -68,6 +68,9 @@ impl World for Fake {
         self.calls.lock().unwrap().push(request.clone());
         Ok(Ok(s.clone()))
     }
+    fn share(&self, report: &str) -> bool {
+        report.contains("NoneWorked")
+    }
     fn online(&self) -> bool {
         true
     }
@@ -81,7 +84,7 @@ impl World for Fake {
         !self.ip_blocked
     }
     fn conflicts(&self) -> Vec<Finding> {
-        vec![Finding { kind: Kind::Vpn, name: "Test VPN" }]
+        vec![Finding { kind: Kind::Vpn, name: "Test VPN", stop: None }]
     }
     fn check(&self, _: &str, _: Duration, _: bool, _: bool) -> Site {
         if self.open() {
@@ -183,7 +186,8 @@ fn every_page_fits(size: (f32, f32)) {
                     if page == Page::Strategies {
                         let results = quick()[..9].iter().enumerate().map(|(i, s)| Tried { id: s.id, opened: (i % 4) as u8, of: 3 }).collect();
                         app.model.finder = Some(Finder { deep: false, results, outcome: Some(Outcome::NoneWorked) });
-                        app.model.conflicts = vec![Finding { kind: Kind::Vpn, name: "Cloudflare WARP" }];
+                        app.model.conflicts =
+                            vec![Finding { kind: Kind::Bypass, name: "zapret", stop: Some("sudo systemctl disable --now zapret.service".into()) }];
                     }
                     if page == Page::System {
                         app.system.checks = missing_checks();
@@ -527,5 +531,54 @@ fn apps_can_be_picked() {
         h.get_by_label("Firefox").click();
         (0..30).for_each(|_| h.step());
         assert_eq!(h.state().settings.engine_config().app_mode, AppMode::All, "bos secim hepsi demektir");
+    }
+}
+
+#[test]
+fn result_is_sent_with_one_button() {
+    for (width, lang) in [(400.0, Lang::Tr), (1100.0, Lang::En)] {
+        let mut h = harness((width, 900.0), lang);
+        h.state_mut().page = Page::Strategies;
+        h.state_mut().model.share_open = true;
+        h.state_mut().update.set("9.9.9".into()).unwrap();
+        for (outcome, end) in [(Outcome::Found, Share::Failed), (Outcome::NoneWorked, Share::Sent)] {
+            h.state_mut().model.finder = Some(Finder { outcome: Some(outcome), ..Finder::default() });
+            (0..30).for_each(|_| h.step());
+            shot(&mut h, &format!("share-{lang:?}-{outcome:?}"));
+            h.get_by_label(lang.t("Gönder", "Send")).click();
+            until(&mut h, |a| a.model.share == end);
+            (0..30).for_each(|_| h.step());
+            assert_fits(&h, width, "paylasma");
+        }
+        assert!(h.query_by_label(lang.t("Gönder", "Send")).is_none());
+        h.state_mut().model.share = Share::Ask;
+        (0..30).for_each(|_| h.step());
+        h.get_by_label(lang.t("Bir daha sorma", "Don't ask again")).click();
+        (0..30).for_each(|_| h.step());
+        assert!(!h.state().settings.ask_share && h.query_by_label(lang.t("Gönder", "Send")).is_none());
+        h.state_mut().page = Page::Home;
+        (0..60).for_each(|_| h.step());
+        h.get_by_label(lang.t("İndir", "Download"));
+        shot(&mut h, &format!("update-{lang:?}"));
+    }
+}
+
+#[test]
+fn settings_are_taken_from_a_code() {
+    for (width, lang) in [(400.0, Lang::Tr), (1100.0, Lang::En)] {
+        let mut h = harness((width, 1000.0), lang);
+        h.state_mut().page = Page::Settings;
+        h.state_mut().code = "bozuk".into();
+        (0..30).for_each(|_| h.step());
+        assert_fits(&h, width, "ayar aktarma");
+        assert!(h.query_by_label(lang.t("Bu ayarı kullan", "Use this setup")).is_none());
+        let other = Settings { sites: vec!["example.org".into()], ..Settings::default() };
+        h.state_mut().code = unhush_core::transfer::export(&other);
+        (0..30).for_each(|_| h.step());
+        shot(&mut h, &format!("exchange-{lang:?}"));
+        h.get_by_label(lang.t("Bu ayarı kullan", "Use this setup")).click();
+        (0..30).for_each(|_| h.step());
+        assert_eq!((h.state().settings.sites.as_slice(), h.state().code.as_str()), (&["example.org".to_owned()][..], ""));
+        assert_eq!(h.state().settings.lang, lang);
     }
 }

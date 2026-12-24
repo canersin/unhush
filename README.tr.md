@@ -33,7 +33,8 @@ Linux, Windows, macOS, Android, OpenWrt ve Entware modemler ile FreeBSD'de çal�
 
 - **Sana uygun olanı bulur.** Yöntemleri seçtiğin sitelerle dener, kazananı üç kez sınar.
 - **Uyum sağlar.** Yeni bir ağda siteler açılmazsa kendiliğinden yeniden arar ve sonucu o sağlayıcı için hatırlar.
-- **Şifreli DNS**, sağlayıcı yanlış adres veremesin diye.
+- **Şifreli DNS**, sağlayıcı yanlış adres veremesin diye. dnscrypt-proxy gibi yerel bir DNS programı durursa yerine Unhush yanıtlar.
+- **Çalışan ayarı paylaşma:** kod ya da dosya olarak, bilgisayarlar ve telefonlar arasında.
 - **Whitelist ya da blacklist.** Başta yalnız listendeki sitelere dokunur. Discord, Roblox, YouTube, Instagram, X, Reddit, Wikipedia ve başkaları için hazır gruplar var.
 - **Uygulama seçme.** Bütün uygulamalara, yalnız seçtiklerine ya da seçtiklerin dışındakilere uygulanır. systemd ve nftables kullanan Linux'larda, Windows'ta ve Android'de.
 - **Discord sesli sohbet**: Linux, Windows, FreeBSD ve root'lu Android'de.
@@ -226,6 +227,8 @@ unhush on                # ya da: off
 unhush add youtube example.com
 unhush mode except       # listedekiler hariç hepsi
 unhush apps add discord  # uygulama seçer, sonra: unhush apps only | except | all
+unhush export            # ayarını koda çevirir; verilen kodu kullanmak için: unhush import KOD
+unhush update            # yeni sürüm var mı
 unhush test              # yalnız bütün siteler açılırsa 0 ile çıkar
 unhush status --json
 unhush doctor            # ne eksik, ne çakışabilir
@@ -289,6 +292,7 @@ Küçük ikinci bir süreç servisi izler. Servis öldürülürse güvenlik duva
 - **Seçilen uygulamaya işlemiyor:** tamamen kapatıp menüden yeniden aç. Windows'ta ad, program dosyasının adı olmalı, örneğin `discord.exe`.
 - **Discord açılıyor, ses gelmiyor:** Discord sesli sohbetin açık olduğuna bak. macOS ve root'suz Android bunu yapamaz.
 - **Başka bir zapret, GoodbyeDPI ya da VPN çalışıyor:** Unhush bulup söyler. Aynı anda birini kullan.
+- **Kapattığın başka bir program yeniden başlatınca geri geliyor:** `systemctl stop` yalnız bir sonraki açılışa kadar geçerlidir. Unhush kalıcı kapatan komutu gösterir.
 - **Fedora'da servis başlamıyor:** `ausearch -m avc -c unhush-service`, SELinux'un durdurup durdurmadığını gösterir.
 
 ## Sorun bildirme
@@ -303,7 +307,8 @@ Kullanım verisi toplanmaz, hesap yoktur. Unhush şu servislerle, yalnızca kend
 
 - Şifreli DNS ve internet kontrolü için Cloudflare (1.1.1.1), olmazsa Google (8.8.8.8)
 - Dış IP adresini öğrenmek için Cloudflare; ilk üç bölümünden sağlayıcı adını bulmak için Team Cymru'nun açık DNS kayıtları
-- Yeni sürüm var mı diye GitHub (yalnız masaüstü uygulaması)
+- Yeni sürüm var mı diye günde birkaç kez GitHub (pacman kurulumunda ve düz komut satırında bakılmaz)
+- Arama bitince Unhush sonucu göndermek isteyip istemediğini sorabilir. **Gönder**'e basmadıkça hiçbir şey gitmez, **Ayrıntılar** giden metnin aynısını gösterir. Yanına ülken ve sağlayıcının adı kaydedilir; IP adresin, site listen ve kullanıcı adın kaydedilmez. `unhush set ask-share off` soruyu kapatır
 - Açılıp açılmadığını görmek için listendeki siteler
 
 "Ağ değişince uyum sağla" kapalıyken sağlayıcı yalnızca `unhush doctor` çalıştırınca sorulur.

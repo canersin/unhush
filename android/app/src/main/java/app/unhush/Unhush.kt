@@ -1,11 +1,16 @@
 package app.unhush
 
 import android.app.Application
+import android.app.Notification
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
 import android.net.ConnectivityManager
 import android.net.LinkProperties
 import android.net.Network
+import android.net.Uri
 import android.os.Build
 import android.os.Handler
 import android.os.HandlerThread
@@ -53,6 +58,7 @@ object Unhush {
     private fun readNow() {
         val new = State.parse(JSONObject(Native.state())) ?: return
         flow.value = new
+        new.update?.let { announce(new, it) }
         // Ayar değişince Rust kısa bir süre bekler, sonra uygular
         if (new.settling || new.waiting) worker.postDelayed(read, 300)
         try {
@@ -61,6 +67,24 @@ object Unhush {
         } catch (e: IllegalStateException) {
             Log.w("unhush", "arka planda başlatılamadı", e)
         }
+    }
+
+    private var announced = false
+
+    /** Yeni sürümü bir kez bildirir; ana sayfadaki kart durur. */
+    private fun announce(s: State, version: String) {
+        if (announced) return
+        announced = true
+        val seen = app.getSharedPreferences("update", Context.MODE_PRIVATE)
+        if (seen.getString("seen", null) == version) return
+        val manager = app.getSystemService(NotificationManager::class.java)
+        if (!manager.areNotificationsEnabled()) return
+        manager.createNotificationChannel(NotificationChannel("update", s.t("Yeni sürüm", "New version"), NotificationManager.IMPORTANCE_DEFAULT))
+        val open = PendingIntent.getActivity(app, 2, Intent(Intent.ACTION_VIEW, Uri.parse(s.updatePage)), PendingIntent.FLAG_IMMUTABLE)
+        val n = Notification.Builder(app, "update").setSmallIcon(R.drawable.face).setContentTitle("Unhush $version")
+            .setContentText(s.t("Yeni sürüm çıktı. İndirmek için dokun.", "A new version is out. Tap to download.")).setContentIntent(open).setAutoCancel(true)
+        manager.notify(2, n.build())
+        seen.edit().putString("seen", version).apply()
     }
 
     fun act(what: String, vararg fields: Pair<String, Any>) {

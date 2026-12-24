@@ -1,0 +1,18 @@
+name = "unhush-share"
+main = "worker.js"
+compatibility_date = "2026-12-01"
+workers_dev = true
+
+[observability]
+enabled = false
+
+[[d1_databases]]
+binding = "DB"
+database_name = "unhush-share"
+database_id = ""   # npx wrangler d1 create unhush-share
+
+[[unsafe.bindings]]
+name = "LIMIT"
+type = "ratelimit"
+namespace_id = "1001"
+simple = { limit = 5, period = 60 }

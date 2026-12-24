@@ -88,7 +88,7 @@ if [ $GUI = 1 ]; then
     mkdir -p /usr/share/applications /etc/xdg/autostart
     entry() { printf '[Desktop Entry]\nType=Application\nName=Unhush\nComment=Opens blocked sites\nComment[tr]=Engelli siteleri açar\nExec=%s\nIcon=%s/icon.png\nTerminal=false\nCategories=Network;\n' "$1" "$DEST"; }
     entry "$DEST/unhush-app" > /usr/share/applications/unhush.desktop
-    { entry "$DEST/unhush-app --tray"; echo NoDisplay=true; } > /etc/xdg/autostart/unhush-tray.desktop
+    { entry "$DEST/unhush-app --login"; echo NoDisplay=true; } > /etc/xdg/autostart/unhush-tray.desktop
     tr_ "Tamam. Uygulama menüsünden Unhush'ı aç." "Done. Open Unhush from your app menu."
 fi
 tr_ "Terminalden: unhush tui" "From a terminal: unhush tui"

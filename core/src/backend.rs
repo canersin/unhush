@@ -41,6 +41,12 @@ pub trait World: Send + Sync + 'static {
     fn conflicts(&self) -> Vec<Finding> {
         diagnose::conflicts()
     }
+    fn dead_dns(&self) -> bool {
+        diagnose::dead_dns()
+    }
+    fn share(&self, report: &str) -> bool {
+        crate::share::send(report)
+    }
     fn reachable(&self, ip: IpAddr, timeout: Duration) -> bool {
         net::reachable(ip, timeout)
     }
@@ -59,6 +65,8 @@ pub enum Command {
     Stop,
     Autostart(bool),
     NetworkChanged,
+    /// Kullanici arama sonucunu yollamak istedi
+    Share(String),
     Check {
         targets: Vec<Target>,
         timeout: Duration,
@@ -97,6 +105,7 @@ pub enum Event {
     /// Arama sonucunu etkilemis olabilecek programlar
     Conflicts(Vec<Finding>),
     Finished(Outcome, Option<&'static str>),
+    Shared(bool),
 }
 
 /// Denenen bir strateji: kac siteden kaci acildi
@@ -121,10 +130,13 @@ struct Worker<W, E> {
     emit: E,
     cancel: Arc<AtomicBool>,
     last: Option<Option<Status>>,
+    /// Gosterilen uyarilar
+    conflicts: Vec<Finding>,
+    ticks: u32,
 }
 
 pub fn run(world: impl World, commands: Receiver<Command>, cancel: Arc<AtomicBool>, emit: impl Fn(Event)) {
-    let mut w = Worker { world, emit, cancel, last: None };
+    let mut w = Worker { world, emit, cancel, last: None, conflicts: vec![], ticks: 0 };
     w.call(&Request::Status);
     loop {
         match commands.recv_timeout(Duration::from_secs(3)) {
@@ -132,9 +144,13 @@ pub fn run(world: impl World, commands: Receiver<Command>, cancel: Arc<AtomicBoo
             Ok(Command::Stop) => w.command(&Request::Stop),
             Ok(Command::Autostart(on)) => w.command(&Request::Autostart(on)),
             Ok(Command::NetworkChanged) => w.call(&Request::NetworkChanged),
+            Ok(Command::Share(report)) => (w.emit)(Event::Shared(w.world.share(&report))),
             Ok(Command::Check { targets, timeout, dns }) => w.check(&targets, timeout, dns),
             Ok(Command::Find { config, timeout, was_on, deep }) => w.find(config, timeout, was_on, deep),
-            Err(RecvTimeoutError::Timeout) => w.call(&Request::Status),
+            Err(RecvTimeoutError::Timeout) => {
+                w.call(&Request::Status);
+                w.recheck_conflicts();
+            }
             Err(RecvTimeoutError::Disconnected) => return,
         }
     }
@@ -159,6 +175,19 @@ impl<W: World, E: Fn(Event)> Worker<W, E> {
         }
     }
 
+    /// Kullanici gosterilen programi kapatinca uyari da kalksin. Listeye bakmak pahali olabilir: seyrek ve yalniz uyari varken.
+    fn recheck_conflicts(&mut self) {
+        self.ticks += 1;
+        if !self.conflicts.is_empty() && self.ticks.is_multiple_of(4) {
+            self.show_conflicts();
+        }
+    }
+
+    fn show_conflicts(&mut self) {
+        self.conflicts = self.world.conflicts();
+        (self.emit)(Event::Conflicts(self.conflicts.clone()));
+    }
+
     fn start(&mut self, mut config: EngineConfig) {
         fill_ips(&self.world, &mut config);
         self.command(&Request::Start(config));
@@ -173,6 +202,9 @@ impl<W: World, E: Fn(Event)> Worker<W, E> {
                 (self.emit)(Event::Site(i, job.join().unwrap_or(Site::Blocked)));
             }
         });
+        if self.world.dead_dns() {
+            self.show_conflicts();
+        }
     }
 
     fn find(&mut self, mut config: EngineConfig, timeout: Duration, was_on: bool, deep: bool) {
@@ -201,7 +233,7 @@ impl<W: World, E: Fn(Event)> Worker<W, E> {
             None => self.command(&Request::Stop),
         }
         if matches!(outcome, Outcome::NoneWorked | Outcome::NotNeeded) {
-            (self.emit)(Event::Conflicts(self.world.conflicts()));
+            self.show_conflicts();
         }
         (self.emit)(Event::Finished(outcome, best));
     }

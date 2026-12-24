@@ -141,7 +141,8 @@ pub fn detach() {
     }
 }
 
-pub fn secure_dns(port: Option<u16>) {
+/// `local`: yerel DNS programi durmus, ona giden sorular da bize gelsin
+pub fn secure_dns(port: Option<u16>, local: bool) {
     if port.is_some() {
         mark_used();
     } else if !used() {
@@ -154,6 +155,9 @@ pub fn secure_dns(port: Option<u16>) {
             chain(program, "nat", DNS, "OUTPUT")?;
             for protocol in ["udp", "tcp"] {
                 run(program, &format!("-t nat -A {DNS} ! -o lo -m mark ! --mark {MARK:#x}/{MARK:#x} -p {protocol} --dport 53 -j REDIRECT --to-ports {port}"))?;
+                if local {
+                    run(program, &format!("-t nat -A {DNS} -o lo -p {protocol} --dport 53 -j REDIRECT --to-ports {port}"))?;
+                }
             }
             Ok(())
         };

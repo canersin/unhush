@@ -3,7 +3,7 @@
 mod look;
 mod traffic;
 
-use crate::{open as open_page, other_zapret, root_command, Done};
+use crate::{other_zapret, root_command, Done};
 use look::{graph, meter, Look};
 use ratatui::{
     crossterm::{
@@ -19,6 +19,7 @@ use ratatui::{
 use std::{
     collections::{HashMap, VecDeque},
     io::IsTerminal,
+    sync::{Arc, OnceLock},
     time::{Duration, Instant},
 };
 use traffic::{human, Traffic};
@@ -27,10 +28,12 @@ use unhush_core::{
     backend::{Real, World},
     config::AppMode,
     i18n::Lang,
-    model::{issue_url, parse_domain, problem_report, quick, valid_ports, ListMode, Model, Outcome, Power, Settings, SiteState},
+    model::{issue_url, parse_domain, problem_report, quick, valid_ports, ListMode, Model, Outcome, Power, Settings, Share, SiteState},
     names,
     presets::PRESETS,
-    strategy, system, VERSION,
+    strategy,
+    system::{self, open_page},
+    update, VERSION,
 };
 use unhush_palette::{MonetPaletteKind, MonetTheme};
 
@@ -83,6 +86,11 @@ enum Act {
     Boot,
     Lang,
     Report,
+    /// Arama sonucunu yolla
+    Share,
+    AskShare,
+    /// Yeni surumun sayfasi
+    Update,
     /// Sonraki (1) ya da onceki (-1) renk temasi
     Theme(i8),
     Edit(Field),
@@ -164,6 +172,7 @@ struct Tui {
     checked: Instant,
     /// Son cizimdeki listeler: panel, yeri ve ustte gizli kalan satir sayisi
     hit: Vec<(usize, Rect, usize)>,
+    update: Arc<OnceLock<String>>,
 }
 
 pub fn run(settings: Settings) -> Done {
@@ -172,6 +181,8 @@ pub fn run(settings: Settings) -> Done {
         return Err(l.t("Bu ekran yalnız terminalde açılır.", "This screen needs a terminal.").into());
     }
     let mut tui = Tui::new(settings, Real, look::rgb());
+    let found = tui.update.clone();
+    update::watch(move |v| drop(found.set(v)));
     let hook = std::panic::take_hook();
     std::panic::set_hook(Box::new(move |info| {
         let _ = execute!(std::io::stdout(), DisableMouseCapture);
@@ -224,6 +235,7 @@ impl Tui {
             history: HashMap::new(),
             checked: Instant::now(),
             hit: vec![],
+            update: Arc::default(),
         }
     }
 
@@ -512,7 +524,20 @@ impl Tui {
         let free = self.model.can_toggle() && !self.model.busy();
         let wait = l.t("Şu anki iş bitince olur.", "This can be done once the current task finishes.");
         // Arama, basladigi ayari kullanir ve sonunda kendi sectigini yazar
-        let changes = !matches!(act, Act::None | Act::CancelFind | Act::Check | Act::Lang | Act::Report | Act::Theme(_) | Act::Service(_) | Act::Edit(_));
+        let changes = !matches!(
+            act,
+            Act::None
+                | Act::CancelFind
+                | Act::Check
+                | Act::Lang
+                | Act::Report
+                | Act::Share
+                | Act::AskShare
+                | Act::Update
+                | Act::Theme(_)
+                | Act::Service(_)
+                | Act::Edit(_)
+        );
         if changes && self.model.finding() {
             self.message = wait.into();
             return;
@@ -560,6 +585,12 @@ impl Tui {
             Act::Voice => self.s.voice ^= true,
             Act::Lang => self.s.lang = if l == Lang::Tr { Lang::En } else { Lang::Tr },
             Act::Report => self.report = Some((problem_report(&self.s, &self.model), 0)),
+            Act::Share => self.model.send_share(&self.s),
+            Act::AskShare => self.s.ask_share ^= true,
+            Act::Update => {
+                let page = update::page();
+                self.message = if open_page(&page) { l.t("Tarayıcıda açıldı.", "Opened in your browser.").into() } else { page };
+            }
             Act::Theme(by) => {
                 let all = MonetPaletteKind::ALL;
                 let now = all.iter().position(|k| *k == self.palette()).unwrap_or(0) as i32;
@@ -615,7 +646,28 @@ impl Tui {
         let check = row(l.t("Siteleri dene", "Check the sites"), "", Act::Check)
             .key("r")
             .note(l.t("Açıkken dakikada bir kendiliğinden de denenir.", "While on, this also happens by itself every minute."));
-        vec![power.tone(if on { Tone::Bad } else { Tone::Ok }), find, check]
+        let mut rows = vec![power.tone(if on { Tone::Bad } else { Tone::Ok }), find, check];
+        if m.asks_share(&self.s) {
+            let note = l.t(
+                "Aynı sağlayıcıyı kullananlara yardım eder. Sağlayıcı ve ülke de kaydedilir; IP adresin ve site listen kaydedilmez.",
+                "Helps others on your provider. Your provider and country are saved too; your IP address and site list are not.",
+            );
+            let text = match m.share {
+                Share::Ask => l.t("Sonucu paylaş", "Share the result"),
+                Share::Sending => l.t("Gönderiliyor…", "Sending…"),
+                Share::Sent => l.t("Gönderildi, teşekkürler!", "Sent, thank you!"),
+                Share::Failed => l.t("Gönderilemedi, yeniden dene", "Not sent, try again"),
+            };
+            rows.push(row(text, "", Act::Share).tone(Tone::Ok).note(note));
+        }
+        if let Some(v) = self.update.get() {
+            rows.push(
+                row(format!("{} {v}", l.t("Yeni sürüm:", "New version:")), "", Act::Update)
+                    .tone(Tone::Warn)
+                    .note(l.t("Enter indirme sayfasını açar.", "Enter opens the download page.")),
+            );
+        }
+        rows
     }
 
     fn sites(&self) -> Vec<Row> {
@@ -700,6 +752,8 @@ impl Tui {
             row(l.t("UDP portları", "UDP ports"), &s.udp_ports, Act::Edit(Field::UdpPorts)),
             row(l.t("Bekleme (sn)", "Timeout (s)"), s.timeout.to_string(), Act::Edit(Field::Timeout))
                 .note(l.t("Bir sitenin yanıtı en çok bu kadar beklenir.", "The longest wait for a site to answer.")),
+            switch(l.t("Paylaşmayı sor", "Offer to share"), s.ask_share, Act::AskShare)
+                .note(l.t("Arama bitince sonucu göndermek isteyip istemediğini sorar.", "After a search, asks whether you want to send the result.")),
             row(l.t("Dil", "Language"), l.t("Türkçe", "English"), Act::Lang).key("l"),
             row(l.t("Tema", "Theme"), self.palette().display_name(l), Act::Theme(1))
                 .key("t")
@@ -1192,6 +1246,9 @@ mod tests {
         fn reachable(&self, _: IpAddr, _: Duration) -> bool {
             true
         }
+        fn share(&self, report: &str) -> bool {
+            report.contains("Found")
+        }
         fn conflicts(&self) -> Vec<Finding> {
             vec![]
         }
@@ -1281,6 +1338,24 @@ mod tests {
         assert!(!t.done(), "kapatma istegi servise ulasmadan cikilmamali");
         until(&mut t, |t| t.done());
         assert_eq!(t.model.power, Power::Off);
+    }
+
+    #[test]
+    fn result_is_shared_only_when_asked_for() {
+        let mut t = open(Fake { works: quick()[0].id, ..Fake::default() }, Lang::En);
+        t.model.share_open = true;
+        choose(&mut t, Act::Find { deep: false });
+        until(&mut t, |t| !t.model.busy());
+        assert_eq!(t.model.share, Share::Ask);
+        t.update.set("9.9.9".into()).unwrap();
+        let s = screen(&mut t, 100, 40);
+        assert!(s.contains("Share the result") && s.contains("New version: 9.9.9"), "{s}");
+        choose(&mut t, Act::Share);
+        until(&mut t, |t| t.model.share == Share::Sent);
+        assert!(screen(&mut t, 100, 40).contains("Sent, thank you!"));
+        t.model.share = Share::Ask;
+        choose(&mut t, Act::AskShare);
+        assert!(!t.rows(0).iter().any(|r| r.act == Act::Share));
     }
 
     #[test]

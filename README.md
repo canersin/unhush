@@ -33,7 +33,8 @@ It runs on Linux, Windows, macOS, Android, OpenWrt and Entware routers, and Free
 
 - **Finds what works for you.** Tests methods against the sites you chose and checks the winner three times.
 - **Adapts.** If sites stop opening on a new network, it searches again by itself and remembers the result for that provider.
-- **Encrypted DNS**, so the provider cannot hand out wrong addresses.
+- **Encrypted DNS**, so the provider cannot hand out wrong addresses. If a local DNS program such as dnscrypt-proxy stops, Unhush answers in its place.
+- **Share a working setup** as a code or a file, between computers and phones.
 - **Whitelist or blacklist.** By default only the sites you list are touched. Ready-made groups for Discord, Roblox, YouTube, Instagram, X, Reddit, Wikipedia and more.
 - **Pick the apps.** Apply it to every app, only the ones you pick, or all but those. Linux with systemd and nftables, Windows and Android.
 - **Discord voice** on Linux, Windows, FreeBSD and Android with root.
@@ -226,6 +227,8 @@ unhush on                # or: off
 unhush add youtube example.com
 unhush mode except       # everything except the listed sites
 unhush apps add discord  # pick an app, then: unhush apps only | except | all
+unhush export            # your setup as a code; use one with: unhush import CODE
+unhush update            # is there a newer version
 unhush test              # exits with 0 only if every site opens
 unhush status --json
 unhush doctor            # what is missing, what may conflict
@@ -289,6 +292,7 @@ Start with `unhush doctor`, or **Advanced > System check** in the app.
 - **A picked app is not affected:** close it fully and open it from the menu again. On Windows the name must match the program file, such as `discord.exe`.
 - **Discord opens but voice does not:** check that Discord voice is on. macOS and Android without root cannot do it.
 - **Another zapret, GoodbyeDPI or VPN is running:** Unhush finds it and tells you. Use one at a time.
+- **Another tool comes back after a restart:** `systemctl stop` lasts only until the next boot. Unhush shows the command that turns it off for good.
 - **The service does not start on Fedora:** `ausearch -m avc -c unhush-service` shows whether SELinux stopped it.
 
 ## Reporting a problem
@@ -303,7 +307,8 @@ There is no telemetry and no account. Unhush talks to these services, and only f
 
 - Cloudflare (1.1.1.1), or Google (8.8.8.8) if that fails, for encrypted DNS and to see whether you are online
 - Cloudflare for your public IP address, then Team Cymru's public DNS records to turn its first three parts into a provider name
-- GitHub, to see whether there is a newer version (desktop app only)
+- GitHub, a few times a day, to see whether there is a newer version (not for pacman installs, and not from the plain command line)
+- When a search ends, Unhush may offer to send the result. Nothing is sent unless you press **Send**, and **Details** shows the exact text. Your country and provider name are saved with it; your IP address, site list and user name are not. `unhush set ask-share off` stops the question
 - The sites on your list, to test whether they open
 
 With "Adapt when the network changes" off, the provider is looked up only when you run `unhush doctor`.

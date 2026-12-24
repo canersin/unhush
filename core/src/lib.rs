@@ -13,8 +13,10 @@ pub mod net;
 pub mod presets;
 pub mod proto;
 pub mod settings;
+pub mod share;
 pub mod strategy;
 pub mod system;
+pub mod transfer;
 pub mod update;
 
 /// Uygulamanin gorunen adi. Dosya, servis ve klasor adlarinda kucuk harfli hali kullanilir.

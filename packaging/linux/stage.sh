@@ -18,6 +18,6 @@ mkdir -p "$D/usr/share/applications" "$D/etc/xdg/autostart" "$D/usr/share/icons/
 install -m644 "$ROOT/desktop/assets/icon.png" "$D/usr/share/icons/hicolor/256x256/apps/unhush.png"
 install -m644 "$ROOT/desktop/assets/icon.svg" "$D/usr/share/icons/hicolor/scalable/apps/unhush.svg"
 install -m644 "$HERE/unhush.desktop" "$D/usr/share/applications/unhush.desktop"
-sed 's/^Exec=.*/& --tray/' "$HERE/unhush.desktop" > "$D/etc/xdg/autostart/unhush-tray.desktop"
+sed 's/^Exec=.*/& --login/' "$HERE/unhush.desktop" > "$D/etc/xdg/autostart/unhush-tray.desktop"
 echo NoDisplay=true >> "$D/etc/xdg/autostart/unhush-tray.desktop"
 chmod 644 "$D/etc/xdg/autostart/unhush-tray.desktop"

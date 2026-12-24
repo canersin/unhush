@@ -44,6 +44,15 @@ pub fn valid_ports(s: &str) -> bool {
     parse_ports(s).is_some()
 }
 
+/// Arama sonucunu paylasma
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Share {
+    Ask,
+    Sending,
+    Sent,
+    Failed,
+}
+
 #[derive(Default)]
 pub struct Finder {
     pub deep: bool,
@@ -87,6 +96,9 @@ pub struct Model {
     pub crashed: Option<String>,
     /// Son ayar interneti kestigi icin geri alindi
     pub reverted: bool,
+    pub share: Share,
+    /// Toplayan bir adres var mi
+    pub share_open: bool,
     commands: Sender<Command>,
     events: Receiver<Event>,
     cancel: Arc<AtomicBool>,
@@ -123,6 +135,8 @@ impl Model {
             error: None,
             crashed: None,
             reverted: false,
+            share: Share::Ask,
+            share_open: !crate::share::HOST.is_empty(),
             commands,
             events,
             cancel,
@@ -193,8 +207,22 @@ impl Model {
         self.cancel.store(false, Ordering::Relaxed);
         self.conflicts.clear();
         self.finder = Some(Finder { deep, ..Finder::default() });
+        self.share = Share::Ask;
         self.sites.iter_mut().for_each(|(_, s)| *s = SiteState::Unknown);
         self.send(Command::Find { config: settings.engine_config(), timeout: settings.timeout(), was_on: self.power == Power::On, deep });
+    }
+
+    /// Sonucu paylasmak ister misin diye sorulsun mu: bulunan yontem de, hicbirinin olmamasi da baskalarinin isine yarar
+    pub fn asks_share(&self, settings: &Settings) -> bool {
+        let useful = matches!(self.finder.as_ref().and_then(|f| f.outcome), Some(Outcome::Found | Outcome::NoneWorked | Outcome::IpBlocked));
+        useful && self.share_open && (settings.ask_share || self.share != Share::Ask)
+    }
+
+    pub fn send_share(&mut self, settings: &Settings) {
+        if matches!(self.share, Share::Ask | Share::Failed) {
+            self.share = Share::Sending;
+            self.send(Command::Share(share_report(settings, self)));
+        }
     }
 
     /// Denenmekte olan strateji bitince durur.
@@ -279,6 +307,7 @@ impl Model {
                     };
                 }
             }
+            Event::Shared(ok) => self.share = if ok { Share::Sent } else { Share::Failed },
             Event::Tried(t) => self.finder.iter_mut().for_each(|f| f.results.push(t)),
             Event::Conflicts(found) => self.conflicts = found,
             Event::Finished(outcome, best) => {
@@ -327,6 +356,28 @@ pub fn problem_report(settings: &Settings, model: &Model) -> String {
         model.log,
     );
     scrub(&text, &s.sites)
+}
+
+/// "Gonder"e basinca giden metin; arayuz aynisini gosterir. IP adresi, site listesi ve kullanici adi yoktur.
+pub fn share_report(settings: &Settings, model: &Model) -> String {
+    let s = settings;
+    let f = model.finder.as_ref();
+    let log = scrub(&model.log, &[&s.sites[..], &s.except[..]].concat());
+    let log = log.char_indices().rev().nth(2999).map_or(log.as_str(), |(i, _)| &log[i..]);
+    let report = serde_json::json!({
+        "app": crate::VERSION,
+        "engine": crate::engine_version(),
+        "os": format!("{} {}", std::env::consts::OS, std::env::consts::ARCH),
+        "result": format!("{:?}", f.and_then(|f| f.outcome).unwrap_or(Outcome::Cancelled)),
+        "method": s.strategy().id,
+        "deep": f.is_some_and(|f| f.deep),
+        "tried": f.iter().flat_map(|f| &f.results).map(|t| format!("{} {}/{}", t.id, t.opened, t.of)).collect::<Vec<_>>(),
+        "dns": s.dns,
+        "ports": s.tcp_ports,
+        "other_programs": model.conflicts.iter().map(|c| c.name).collect::<Vec<_>>(),
+        "log": log,
+    });
+    serde_json::to_string_pretty(&report).unwrap_or_default()
 }
 
 /// GitHub'da raporla dolu yeni sorun sayfasi. Hicbir sey yollamaz: sayfayi kullanici okur ve kendisi gonderir.
@@ -380,6 +431,24 @@ mod tests {
         assert!(url.starts_with("https://github.com/") && url.contains("a%26b%3D%C3%A7%20%231%0A~~~"), "{url}");
         let long = issue_url(&"ş".repeat(9000), Lang::Tr);
         assert!(long.len() < 7100 && long.is_ascii() && long.ends_with("%0A%60%60%60%0A"));
+    }
+
+    #[test]
+    fn shared_result_has_the_method_but_nothing_private() {
+        let mut model = Model::new(|| {}, backend::Real);
+        let settings = Settings { sites: vec!["gizli.com".into()], except: vec!["banka.com".into()], ..Settings::default() };
+        model.share_open = true;
+        assert!(!model.asks_share(&settings));
+        for (outcome, asks) in [(Outcome::Found, true), (Outcome::NoneWorked, true), (Outcome::Offline, false), (Outcome::NotNeeded, false)] {
+            model.finder = Some(Finder { outcome: Some(outcome), ..Finder::default() });
+            assert_eq!(model.asks_share(&settings), asks, "{outcome:?}");
+        }
+        assert!(!model.asks_share(&Settings { ask_share: false, ..settings.clone() }));
+        model.finder = Some(Finder { outcome: Some(Outcome::Found), results: vec![Tried { id: "record-mid", opened: 2, of: 3 }], deep: false });
+        model.log = "x".repeat(9000) + " host gizli.com banka.com 1.2.3.4";
+        let report = share_report(&settings, &model);
+        assert!(report.contains("\"Found\"") && report.contains("record-mid 2/3") && report.len() < 4000, "{report}");
+        assert!(["gizli", "banka", "1.2.3.4"].iter().all(|w| !report.contains(w)), "{report}");
     }
 
     #[test]

@@ -16,13 +16,15 @@ use unhush_core::{
     diagnose, engine_version,
     i18n::Lang,
     isp,
-    model::{issue_url, problem_report, Model},
+    model::{issue_url, problem_report, share_report, Finder, Model},
     names,
     net::Site,
     presets::{Preset, PRESETS},
     proto::{Request, Status},
     settings::Settings,
-    strategy, system, VERSION,
+    share, strategy,
+    system::{self, open_page},
+    transfer, update, VERSION,
 };
 
 const HELP_EN: &str = "Opens blocked sites.
@@ -48,9 +50,13 @@ const HELP_EN: &str = "Opens blocked sites.
   unhush apps all|only|except   every app, only the picked ones, or all but those
   unhush apps add|remove NAME...  pick an app or drop it
 
+  unhush export [FILE]     your working setup as a code, to give to someone else
+  unhush import FILE|CODE  use a setup you were given; replaces your site list
+  unhush update            check for a newer version
+
   unhush methods           list every method
   unhush use METHOD        pick a method yourself
-  unhush set KEY VALUE     boot, dns, adapt, voice: on|off
+  unhush set KEY VALUE     boot, dns, adapt, voice, ask-share: on|off
                            tcp-ports, udp-ports: 443 or 80,443,50000-50100
                            timeout: seconds, lang: en|tr
   unhush settings          show all settings";
@@ -78,9 +84,13 @@ const HELP_TR: &str = "Engelli siteleri açar.
   unhush apps all|only|except   hepsi, yalnız seçilenler ya da seçilenler hariç
   unhush apps add|remove AD...  uygulama seçer ya da çıkarır
 
+  unhush export [DOSYA]    çalışan ayarını başkasına vereceğin bir koda çevirir
+  unhush import DOSYA|KOD  sana verilen ayarı kullanır; site listenin yerine geçer
+  unhush update            yeni sürüm var mı diye bakar
+
   unhush methods           bütün yöntemleri listeler
   unhush use YÖNTEM        yöntemi kendin seç
-  unhush set ANAHTAR DEĞER boot, dns, adapt, voice: on|off
+  unhush set ANAHTAR DEĞER boot, dns, adapt, voice, ask-share: on|off
                            tcp-ports, udp-ports: 443 ya da 80,443,50000-50100
                            timeout: saniye, lang: en|tr
   unhush settings          bütün ayarları gösterir";
@@ -122,21 +132,6 @@ fn root_command(action: &str, l: Lang) -> Done {
     }
     say(l.t("Tamam.", "Done."));
     Ok(())
-}
-
-/// Adresi tarayicida acar; masaustu yoksa false.
-fn open(url: &str) -> bool {
-    let (program, args): (&str, &[&str]) = if cfg!(windows) {
-        ("rundll32", &["url.dll,FileProtocolHandler"])
-    } else if cfg!(target_os = "macos") {
-        ("open", &[])
-    } else if ["DISPLAY", "WAYLAND_DISPLAY"].iter().any(|k| std::env::var_os(k).is_some()) {
-        ("xdg-open", &[])
-    } else {
-        return false;
-    };
-    let quiet = std::process::Stdio::null;
-    std::process::Command::new(program).args(args).arg(url).stdin(quiet()).stdout(quiet()).stderr(quiet()).spawn().is_ok()
 }
 
 fn other_zapret(l: Lang) -> Option<String> {
@@ -204,7 +199,7 @@ impl Cli {
             }
             ["report", "--github"] => {
                 let url = issue_url(&self.report(), l);
-                if !open(&url) {
+                if !open_page(&url) {
                     say(l.t("Bu adresi tarayıcıda aç:", "Open this address in a browser:"));
                     say(url);
                 }
@@ -230,6 +225,33 @@ impl Cli {
                     "Apps cannot be picked on this system. Linux needs systemd and nftables.",
                 )
                 .into()),
+            ["export"] => {
+                say(transfer::export(&self.s));
+                Ok(())
+            }
+            ["export", file] => {
+                std::fs::write(file, transfer::export(&self.s) + "\n").map_err(|e| format!("{file}: {e}"))?;
+                say(l.t("Kaydedildi.", "Saved."));
+                Ok(())
+            }
+            ["import", from] => {
+                let text =
+                    if std::path::Path::new(from).is_file() { std::fs::read_to_string(from).map_err(|e| format!("{from}: {e}"))? } else { from.to_string() };
+                let new = transfer::import(&text, &self.s)
+                    .ok_or(l.t("Bu geçerli bir ayar kodu ya da dosyası değil.", "This is not a valid settings code or file."))?;
+                if !transfer::same_method(&text, &self.s) {
+                    say(l.t("Koddaki yöntem bu cihazda yok, seninki kaldı.", "The method in the code is not on this device, so yours stays."));
+                }
+                self.s = new;
+                self.apply()
+            }
+            ["update"] => {
+                match update::newer() {
+                    Some(v) => say(format!("{} {v}\n{}", l.t("Yeni sürüm var:", "New version available:"), update::page())),
+                    None => say(format!("{} ({VERSION})", l.t("Daha yeni bir sürüm bulunamadı.", "No newer version found."))),
+                }
+                Ok(())
+            }
             ["methods"] => {
                 for s in strategy::all() {
                     let mark = if s.id == self.s.strategy().id { "*" } else { " " };
@@ -399,6 +421,10 @@ impl Cli {
             }
             "dns" => self.s.dns = on_off(value).ok_or_else(bad)?,
             "adapt" => self.s.adapt = on_off(value).ok_or_else(bad)?,
+            "ask-share" => {
+                self.s.ask_share = on_off(value).ok_or_else(bad)?;
+                return self.save();
+            }
             "voice" => self.s.voice = on_off(value).ok_or_else(bad)?,
             "tcp-ports" => self.s.tcp_ports = parse_ports(value).map(|_| value.into()).ok_or_else(bad)?,
             "udp-ports" => self.s.udp_ports = parse_ports(value).map(|_| value.into()).ok_or_else(bad)?,
@@ -432,6 +458,7 @@ impl Cli {
             ("tcp-ports", &s.tcp_ports),
             ("udp-ports", &s.udp_ports),
             ("timeout", &s.timeout.to_string()),
+            ("ask-share", yes(s.ask_share)),
             ("lang", lang),
         ] {
             say(format!("{k:<10} {v}"));
@@ -571,7 +598,7 @@ impl Cli {
         let was_on = self.call(&Request::Status)?.running;
         let live = std::io::stdout().is_terminal();
         let total = candidates(deep).len();
-        let (mut n, mut result, mut error) = (0, (Outcome::Cancelled, None), None);
+        let (mut tried, mut result, mut error) = (vec![], (Outcome::Cancelled, None), None);
         if live {
             print!("{}", l.t("Deneniyor…", "Trying…"));
             let _ = std::io::stdout().flush();
@@ -579,7 +606,8 @@ impl Cli {
         self.work(Command::Find { config: self.s.engine_config(), timeout: self.s.timeout(), was_on, deep }, |e| {
             match e {
                 Event::Tried(t) => {
-                    n += 1;
+                    tried.push(t);
+                    let n = tried.len();
                     let name = strategy::find(t.id).map(|s| names::strategy(s, l)).unwrap_or_default();
                     let line = format!("{n:>2}/{total}  {name:<20} {}/{} {}", t.opened, t.of, l.t("açıldı", "opened"));
                     say(if live { format!("\r\x1b[K{line}") } else { line });
@@ -599,7 +627,7 @@ impl Cli {
         if let Some(e) = error {
             return Err(e);
         }
-        match result {
+        let done = match result {
             (Outcome::Found, Some(id)) => {
                 self.s.strategy = id.into();
                 self.save()?;
@@ -607,6 +635,50 @@ impl Cli {
                 Ok(())
             }
             (outcome, _) => Err(names::outcome(outcome, deep, l).1.into()),
+        };
+        if live && std::io::stdin().is_terminal() {
+            self.offer_share(Finder { deep, results: tried, outcome: Some(result.0) })?;
+        }
+        done
+    }
+
+    /// Betikte calisirken sorulmaz.
+    fn offer_share(&mut self, finder: Finder) -> Done {
+        let l = self.l;
+        let mut model = Model::new(|| {}, Real);
+        model.finder = Some(finder);
+        if !model.asks_share(&self.s) {
+            return Ok(());
+        }
+        let report = share_report(&self.s, &model);
+        say(l.t(
+            "\nBu sonucu paylaşmak ister misin? Aynı sağlayıcıyı kullananlara yardım eder.\nSağlayıcının adı ve ülken de kaydedilir; IP adresin ve site listen kaydedilmez.",
+            "\nShare this result? It helps others on your provider.\nYour provider's name and country are saved too; your IP address and site list are not.",
+        ));
+        loop {
+            print!(
+                "{} ",
+                l.t("[e] gönder  [h] hayır  [b] bir daha sorma  [g] ne gideceğini göster:", "[y] send  [n] no  [x] don't ask again  [s] show what is sent:")
+            );
+            let _ = std::io::stdout().flush();
+            let mut answer = String::new();
+            let _ = std::io::stdin().read_line(&mut answer);
+            match answer.trim().to_lowercase().as_str() {
+                "e" | "evet" | "y" | "yes" => {
+                    let sent = share::send(&report);
+                    say(if sent { l.t("Gönderildi, teşekkürler!", "Sent, thank you!") } else { l.t("Gönderilemedi.", "Could not be sent.") });
+                }
+                "g" | "s" => {
+                    say(&report);
+                    continue;
+                }
+                "b" | "x" => {
+                    self.s.ask_share = false;
+                    return self.save();
+                }
+                _ => {}
+            }
+            return Ok(());
         }
     }
 }

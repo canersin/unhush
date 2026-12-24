@@ -1,6 +1,21 @@
 //! Yeni surum var mi? Yalniz haber verir; indirip kurmaz.
 use crate::{dns, net, REPOSITORY, VERSION};
-use std::path::Path;
+use std::{path::Path, time::Duration};
+
+/// Kullanicinin indirecegi sayfa
+pub fn page() -> String {
+    format!("https://github.com/{REPOSITORY}/releases/latest")
+}
+
+/// Yeni surum cikana kadar gunde birkac kez bakar, bulunca bir kez haber verir.
+pub fn watch(found: impl FnOnce(String) + Send + 'static) {
+    std::thread::spawn(move || loop {
+        if let Some(v) = newer() {
+            return found(v);
+        }
+        std::thread::sleep(Duration::from_secs(6 * 3600));
+    });
+}
 
 /// Daha yeni bir surum varsa numarasi
 pub fn newer() -> Option<String> {

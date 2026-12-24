@@ -89,8 +89,12 @@ fn open_tls(ip: IpAddr, host: &str, hello: Hello, timeout: Duration, proxy: Opti
 
 /// Istegi yollar, en cok `max` bayt okur.
 fn request(ip: IpAddr, host: &str, path: &str, hello: Hello, timeout: Duration, max: u64, proxy: Option<u16>) -> Option<Vec<u8>> {
-    let mut s = open_tls(ip, host, hello, timeout, proxy)?;
-    write!(s, "GET {path} HTTP/1.1\r\nHost: {host}\r\nUser-Agent: Mozilla/5.0\r\nAccept: */*\r\nConnection: close\r\n\r\n").ok()?;
+    let s = open_tls(ip, host, hello, timeout, proxy)?;
+    exchange(s, &format!("GET {path} HTTP/1.1\r\nHost: {host}\r\nUser-Agent: Mozilla/5.0\r\nAccept: */*\r\nConnection: close\r\n\r\n"), max)
+}
+
+fn exchange(mut s: Tls, text: &str, max: u64) -> Option<Vec<u8>> {
+    s.write_all(text.as_bytes()).ok()?;
     let mut out = vec![];
     // Sunucu TLS'i duzgun kapatmayabilir: okunan yeterlidir
     let _ = s.take(max).read_to_end(&mut out);
@@ -128,6 +132,15 @@ fn opens(ip: IpAddr, host: &str, timeout: Duration, proxy: Option<u16>) -> bool 
 /// Yanitin govdesi; yalniz 200'de.
 pub fn get(ip: IpAddr, host: &str, path: &str) -> Option<Vec<u8>> {
     body(&request(ip, host, path, Hello::Small, Duration::from_secs(4), 256 << 10, None)?)
+}
+
+/// JSON yollar; sunucu 200 derse true.
+pub fn post(ip: IpAddr, host: &str, path: &str, json: &str) -> bool {
+    let head = format!(
+        "POST {path} HTTP/1.1\r\nHost: {host}\r\nUser-Agent: Unhush\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+        json.len()
+    );
+    connect(ip, host, Duration::from_secs(8)).and_then(|s| exchange(s, &(head + json), 64 << 10)).is_some_and(|r| body(&r).is_some())
 }
 
 fn body(response: &[u8]) -> Option<Vec<u8>> {

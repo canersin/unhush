@@ -1,13 +1,16 @@
 //! Saatin yanindaki simge. Pencereden ayri, kucuk bir surectir: pencere kapaninca da kalir, ekran karti kullanmaz.
 use crate::i18n::Lang;
-use std::{fs::File, path::PathBuf, process::Command, time::Duration};
+use std::{fs::File, path::PathBuf, process::Command, sync::OnceLock, time::Duration};
 use unhush_core::{
     backend::{self, Real},
     client,
     proto::Request,
     settings::Settings,
-    NAME,
+    system, update, NAME,
 };
+
+/// Bulunan yeni surum
+static UPDATE: OnceLock<String> = OnceLock::new();
 
 const POLL: Duration = Duration::from_secs(3);
 
@@ -46,6 +49,7 @@ enum State {
 struct View {
     state: State,
     lang: Lang,
+    update: bool,
 }
 
 impl View {
@@ -58,7 +62,7 @@ impl View {
             Ok(_) => State::Off,
             Err(_) => State::Gone,
         };
-        s.tray.then_some(Self { state, lang: s.lang })
+        s.tray.then_some(Self { state, lang: s.lang, update: UPDATE.get().is_some() })
     }
 
     fn status(self) -> &'static str {
@@ -87,6 +91,13 @@ impl View {
         self.lang.t("Pencereyi aç", "Open window")
     }
 
+    fn update(self) -> String {
+        match UPDATE.get() {
+            Some(v) => format!("{} {v}", self.lang.t("Yeni sürümü indir:", "Get the new version:")),
+            None => self.lang.t("Sürüm güncel", "Up to date").into(),
+        }
+    }
+
     fn quit(self) -> &'static str {
         self.lang.t("Simgeyi kapat", "Close this icon")
     }
@@ -106,6 +117,91 @@ impl View {
             let _ = client::call(&request);
         });
     }
+}
+
+/// Bilgisayar yeni acildiysa servis henuz yanit vermeyebilir: biraz beklenir.
+pub fn wanted_at_login() -> bool {
+    for i in 0..15 {
+        std::thread::sleep(Duration::from_secs(u64::from(i > 0) * 2));
+        if let Ok(Ok(st)) = client::call(&Request::Status) {
+            return st.autostart || st.running || st.adapting;
+        }
+    }
+    false
+}
+
+/// Yeni surumu arar; her surumu bir kez bildirir, menude hep gosterir.
+fn watch_updates() {
+    update::watch(|v| {
+        let seen = Settings::dir().map(|d| d.join("update.seen"));
+        let known = seen.as_ref().and_then(|f| std::fs::read_to_string(f).ok()).is_some_and(|s| s == v);
+        let _ = UPDATE.set(v.clone());
+        if !known {
+            let l = Settings::load().lang;
+            notify(&format!("{NAME} {v}"), l.t("Yeni sürüm çıktı. Simgenin menüsünden indirebilirsin.", "A new version is out. Get it from the icon's menu."));
+            if let Some(f) = seen {
+                let _ = std::fs::write(f, v);
+            }
+        }
+    });
+}
+
+#[cfg(target_os = "linux")]
+fn notify(title: &str, text: &str) {
+    use std::collections::HashMap;
+    use zbus::zvariant::Value;
+    let Ok(bus) = zbus::blocking::Connection::session() else { return };
+    let icon = if std::path::Path::new("/opt/unhush/icon.png").exists() { "/opt/unhush/icon.png" } else { "unhush" };
+    let body = (NAME, 0u32, icon, title, text, Vec::<&str>::new(), HashMap::<&str, Value>::new(), -1i32);
+    let _ = bus.call_method(Some("org.freedesktop.Notifications"), "/org/freedesktop/Notifications", Some("org.freedesktop.Notifications"), "Notify", &body);
+}
+
+/// Metinler sabittir; yalniz surum numarasi degisir ve o da `x.y.z` bicimindedir.
+#[cfg(target_os = "macos")]
+fn notify(title: &str, text: &str) {
+    let script = format!("display notification {text:?} with title {title:?}");
+    let _ = Command::new("/usr/bin/osascript").args(["-e", &script]).status();
+}
+
+/// Bildirim icin kisa sure duran ikinci bir simge: tepsi kutuphanesi bildirim gostermeyi bilmiyor.
+#[cfg(windows)]
+fn notify(title: &str, text: &str) {
+    use windows_sys::Win32::{
+        Foundation::HWND,
+        UI::{
+            Shell::{Shell_NotifyIconW, NIF_ICON, NIF_INFO, NIIF_INFO, NIM_ADD, NIM_DELETE, NOTIFYICONDATAW},
+            WindowsAndMessaging::{CreateWindowExW, DestroyWindow, LoadIconW, HWND_MESSAGE, IDI_INFORMATION},
+        },
+    };
+    fn put(to: &mut [u16], text: &str) {
+        let end = to.len() - 1;
+        to[..end].iter_mut().zip(text.encode_utf16()).for_each(|(a, b)| *a = b);
+    }
+    let class: Vec<u16> = "STATIC\0".encode_utf16().collect();
+    unsafe {
+        let null = std::ptr::null_mut;
+        let window: HWND = CreateWindowExW(0, class.as_ptr(), std::ptr::null(), 0, 0, 0, 0, 0, HWND_MESSAGE, null(), null(), std::ptr::null());
+        if window.is_null() {
+            return;
+        }
+        let mut icon: NOTIFYICONDATAW = std::mem::zeroed();
+        icon.cbSize = size_of::<NOTIFYICONDATAW>() as u32;
+        icon.hWnd = window;
+        icon.uFlags = NIF_ICON | NIF_INFO;
+        icon.hIcon = LoadIconW(null(), IDI_INFORMATION);
+        icon.dwInfoFlags = NIIF_INFO;
+        put(&mut icon.szInfoTitle, title);
+        put(&mut icon.szInfo, text);
+        if Shell_NotifyIconW(NIM_ADD, &icon) != 0 {
+            std::thread::sleep(Duration::from_secs(12));
+            Shell_NotifyIconW(NIM_DELETE, &icon);
+        }
+        DestroyWindow(window);
+    }
+}
+
+fn open_update() {
+    system::open_page(&update::page());
 }
 
 /// Simge, `size` x `size` RGBA: acikken cizgi kopuk ve gozler acik, kapaliyken cizgi saglam ve gozler kisik.
@@ -148,17 +244,22 @@ pub fn run() {
         }
         fn menu(&self) -> Vec<MenuItem<Self>> {
             let v = self.0;
-            vec![
+            let mut menu = vec![
                 item(v.status(), false, |_| {}),
                 item(v.switch(), v.state != State::Gone, View::toggle),
                 MenuItem::Separator,
                 item(v.open(), true, |_| spawn(None)),
                 item(v.quit(), true, |_| std::process::exit(0)),
-            ]
+            ];
+            if v.update {
+                menu.insert(3, item(&v.update(), true, |_| open_update()));
+            }
+            menu
         }
     }
 
     let (Some(_lock), Some(mut view)) = (lock("tray.lock"), View::now()) else { return };
+    watch_updates();
     // Oturum acilirken panel henuz hazir olmayabilir
     let Some(handle) = (0..20).find_map(|i| {
         std::thread::sleep(Duration::from_secs(u64::from(i > 0) * 3));
@@ -193,6 +294,7 @@ pub fn run() {
         icon: TrayIcon,
         status: MenuItem,
         switch: MenuItem,
+        update: MenuItem,
         open: MenuItem,
         quit: MenuItem,
     }
@@ -211,13 +313,14 @@ pub fn run() {
             let v = self.view;
             let status = MenuItem::new(v.status(), false, None);
             let [switch, open, quit] = [v.switch(), v.open(), v.quit()].map(|t| MenuItem::new(t, true, None));
-            let menu = Menu::with_items(&[&status, &switch, &PredefinedMenuItem::separator(), &open, &quit]).ok()?;
+            let update = MenuItem::new(v.update(), v.update, None);
+            let menu = Menu::with_items(&[&status, &switch, &PredefinedMenuItem::separator(), &update, &open, &quit]).ok()?;
             let builder = TrayIconBuilder::new().with_menu(Box::new(menu)).with_menu_on_left_click(cfg!(target_os = "macos")).with_tooltip(v.title());
             #[cfg(target_os = "macos")]
             let builder = builder.with_icon_templated(icon(v)?);
             #[cfg(not(target_os = "macos"))]
             let builder = builder.with_icon(icon(v)?);
-            Some(Parts { icon: builder.build().ok()?, status, switch, open, quit })
+            Some(Parts { icon: builder.build().ok()?, status, switch, update, open, quit })
         }
 
         fn refresh(&mut self, view: View) {
@@ -226,6 +329,8 @@ pub fn run() {
             p.status.set_text(view.status());
             p.switch.set_text(view.switch());
             p.switch.set_enabled(view.state != State::Gone);
+            p.update.set_text(view.update());
+            p.update.set_enabled(view.update);
             p.open.set_text(view.open());
             p.quit.set_text(view.quit());
             let _ = p.icon.set_tooltip(Some(view.title()));
@@ -259,6 +364,7 @@ pub fn run() {
                 Wake::Icon(_) => {}
                 Wake::Menu(e) => match &self.parts {
                     Some(p) if e.id == p.switch.id() => self.view.toggle(),
+                    Some(p) if e.id == p.update.id() => open_update(),
                     Some(p) if e.id == p.open.id() => spawn(None),
                     Some(p) if e.id == p.quit.id() => events.exit(),
                     _ => {}
@@ -268,6 +374,7 @@ pub fn run() {
     }
 
     let (Some(_lock), Some(view)) = (lock("tray.lock"), View::now()) else { return };
+    watch_updates();
     let mut builder = EventLoop::<Wake>::with_user_event();
     #[cfg(target_os = "macos")]
     {

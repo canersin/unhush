@@ -262,6 +262,10 @@ impl Service {
     fn watch(&mut self) {
         let Some(r) = &mut self.running else { return };
         if !matches!(r.child.try_wait(), Ok(Some(_))) {
+            #[cfg(all(any(target_os = "linux", target_os = "android"), not(feature = "vpn")))]
+            if r.config.dns && !r.temporary {
+                platform::follow_local_dns();
+            }
             // Baska bir program butun kurallari silmis olabilir ("nft flush ruleset")
             if self.looked.elapsed() > Duration::from_secs(20) {
                 self.looked = Instant::now();

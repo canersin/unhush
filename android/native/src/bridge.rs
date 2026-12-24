@@ -1,15 +1,19 @@
 //! Uygulamanin durumu ve istekleri; Android'e ozgu bir sey icermez, masaustunde sinanir.
 use serde::Deserialize;
 use serde_json::{json, Map, Value};
-use std::time::Instant;
+use std::{sync::OnceLock, time::Instant};
 use unhush_core::{
     backend::World,
     model::*,
     names,
     presets::PRESETS,
     strategy::{self, Engine},
+    transfer, update,
 };
 use unhush_palette::{custom_color::to_hex, MonetPaletteKind, MonetTheme};
+
+/// Bulunan yeni surum
+pub static UPDATE: OnceLock<String> = OnceLock::new();
 
 #[derive(Debug, Deserialize)]
 #[serde(tag = "do", rename_all = "snake_case")]
@@ -47,6 +51,12 @@ pub enum Act {
         settings: Map<String, Value>,
     },
     Reset,
+    /// Arama sonucunu yolla
+    Share,
+    /// Baskasindan alinan ayar
+    Import {
+        code: String,
+    },
 }
 
 pub struct App {
@@ -121,6 +131,12 @@ impl App {
                     *s = new;
                 }
             }
+            Act::Share => m.send_share(s),
+            Act::Import { code } => {
+                if let Some(new) = transfer::import(&code, s) {
+                    *s = new;
+                }
+            }
             Act::Reset => *s = Settings { lang: s.lang, root: s.root, ..Settings::default() },
         }
     }
@@ -169,6 +185,8 @@ impl App {
             "methods": quick().iter().map(|x| json!({ "id": x.id, "name": names::strategy(x, l), "text": names::description(x, l) })).collect::<Vec<_>>(),
             "tcp_ok": valid_ports(&s.tcp_ports), "udp_ok": valid_ports(&s.udp_ports),
             "settings": s, "colors": colors(s),
+            "share": m.asks_share(s).then(|| json!({ "state": format!("{:?}", m.share), "report": share_report(s, m) })),
+            "update": UPDATE.get(), "update_page": update::page(),
             "version": unhush_core::VERSION, "engine": unhush_core::engine_version(),
         })
     }
@@ -197,6 +215,13 @@ fn colors(s: &Settings) -> Option<Value> {
         surface_container_lowest surface_container_low surface_container surface_container_high surface_container_highest
         on_surface on_surface_variant outline outline_variant error error_container on_error on_error_container success warning);
     Some(out.into())
+}
+
+/// Yapistirilan kod ne yapacak; gecersizse null
+pub fn preview(code: &str, s: &Settings) -> Value {
+    let Some(new) = transfer::import(code, s) else { return Value::Null };
+    let sites = if new.list_mode == ListMode::Only { &new.sites } else { &new.except };
+    json!({ "method": transfer::same_method(code, s).then(|| names::strategy(new.strategy(), s.lang)), "sites": sites.len() })
 }
 
 /// Secilebilecek hazir renkler
@@ -277,6 +302,13 @@ mod tests {
         assert!(s["colors"]["primary"].as_str().unwrap().starts_with('#'));
         act(&mut app, r#"{"do":"set","settings":{"theme_palette":"System","timeout":"bozuk"}}"#);
         assert_eq!(app.settings.theme_palette, "Ocean", "bozuk istek hicbir seyi degistirmez");
+
+        let code = transfer::export(&Settings { sites: vec!["example.org".into()], ..Settings::default() });
+        assert_eq!(preview(&code, &app.settings)["sites"], 1);
+        assert!(preview("bozuk", &app.settings).is_null());
+        app.act(Act::Import { code });
+        assert_eq!((app.settings.sites.as_slice(), app.settings.theme_palette.as_str()), (&["example.org".to_owned()][..], "Ocean"));
+        assert!(app.state(true)["share"].is_null(), "arama yokken paylasma sorulmaz");
         assert!(serde_json::from_str::<Act>(r#"{"do":"shell","text":"id"}"#).is_err());
     }
 }

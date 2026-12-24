@@ -42,7 +42,7 @@ Name: "{autoprograms}\Unhush"; Filename: "{app}\unhush-app.exe"
 Name: "{autodesktop}\Unhush"; Filename: "{app}\unhush-app.exe"; Tasks: desktopicon
 
 [Registry]
-Root: HKLM; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: string; ValueName: "Unhush"; ValueData: """{app}\unhush-app.exe"" --tray"; Flags: uninsdeletevalue
+Root: HKLM; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: string; ValueName: "Unhush"; ValueData: """{app}\unhush-app.exe"" --login"; Flags: uninsdeletevalue
 
 [Run]
 Filename: "{app}\unhush-app.exe"; Description: "{cm:LaunchProgram,Unhush}"; Flags: nowait postinstall skipifsilent runasoriginaluser

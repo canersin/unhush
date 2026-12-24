@@ -46,6 +46,7 @@ import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
+import org.json.JSONObject
 
 private enum class Page(val icon: Icon) { Home(Icon.Home), Sites(Icon.Globe), Methods(Icon.Tune), Settings(Icon.Settings), Advanced(Icon.Code) }
 
@@ -193,6 +194,12 @@ private fun Home(s: State, allowed: (() -> Unit) -> Unit, find: () -> Unit) {
         }
         Text(status, style = MaterialTheme.typography.headlineMedium, color = if (status == s.t("Sorun var", "Problem")) c.error else c.onSurface)
         Muted(hint, Modifier.fillMaxWidth(), TextAlign.Center)
+    }
+    s.update?.let { v ->
+        val context = LocalContext.current
+        Notice(s, "${s.t("Yeni sürüm var:", "New version available:")} $v", bad = false) {
+            Button({ browse(context, s, s.updatePage) }) { Text(s.t("İndir", "Download")) }
+        }
     }
     if (s.reachable == false && s.root) {
         Notice(s, s.t("Root modu için yetkiye izin vermelisin. Root yoksa Ayarlar'dan VPN modunu seç.", "Root mode needs your permission. If this phone is not rooted, choose VPN mode in Settings.")) {
@@ -361,6 +368,7 @@ private fun Methods(s: State, find: (Boolean) -> Unit) {
             }
         }
     }
+    Share(s)
     Section {
         s.methods.forEach { m ->
             val tried = f?.tried?.find { it.id == m.id }
@@ -378,6 +386,76 @@ private fun Methods(s: State, find: (Boolean) -> Unit) {
                 }
             }
         }
+    }
+}
+
+/** Arama bitince: sonucu bize yollamak ister misin */
+@Composable
+private fun Share(s: State) {
+    val (state, report) = s.share ?: return
+    Section {
+        if (state == "Sent") {
+            Text(s.t("Gönderildi, teşekkürler!", "Sent, thank you!"))
+            return@Section
+        }
+        Text(s.t("Sonucu paylaşmak ister misin?", "Share the result?"), style = MaterialTheme.typography.titleMedium)
+        Muted(
+            s.t(
+                "Aynı sağlayıcıyı kullananlara yardım eder. Sağlayıcının adı ve ülken de kaydedilir; IP adresin ve site listen kaydedilmez.",
+                "It helps others on your provider. Your provider's name and country are saved too; your IP address and site list are not.",
+            ),
+        )
+        if (state == "Failed") Text(s.t("Gönderilemedi. Biraz sonra yeniden dene.", "Could not be sent. Try again later."), color = MaterialTheme.colorScheme.error)
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Button({ Unhush.act("share") }, enabled = state != "Sending") { Text(if (state == "Sending") s.t("Gönderiliyor…", "Sending…") else s.t("Gönder", "Send")) }
+            OutlinedButton({ Unhush.set("ask_share" to false) }, enabled = state != "Sending") { Text(s.t("Bir daha sorma", "Don't ask again")) }
+        }
+        var open by remember { mutableStateOf(false) }
+        TextButton({ open = !open }) { Text(if (open) s.t("Gizle", "Hide") else s.t("Ne gidecek?", "What is sent?")) }
+        if (open) Text(report, style = MaterialTheme.typography.bodySmall, fontFamily = FontFamily.Monospace)
+    }
+}
+
+private fun browse(context: Context, s: State, url: String) = try {
+    context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
+} catch (_: ActivityNotFoundException) {
+    Toast.makeText(context, s.t("Tarayıcı bulunamadı", "No browser found"), Toast.LENGTH_SHORT).show()
+}
+
+private fun copy(context: Context, s: State, text: String) {
+    context.getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText("Unhush", text))
+    // Android 13'ten beri sistem kendisi gösteriyor
+    if (android.os.Build.VERSION.SDK_INT < 33) Toast.makeText(context, s.t("Kopyalandı", "Copied"), Toast.LENGTH_SHORT).show()
+}
+
+/** Çalışan ayarı başkasına vermek ya da başkasınınkini almak */
+@Composable
+private fun Exchange(s: State) = Section {
+    val context = LocalContext.current
+    Text(s.t("Ayarları aktar", "Move settings"), style = MaterialTheme.typography.titleMedium)
+    Muted(
+        s.t(
+            "Çalışan ayarını arkadaşına ya da başka cihazına ver. Yöntem ve site listen gider; tema ve uygulama seçimi gitmez.",
+            "Give your working setup to a friend or another device. It has your method and site list, not your theme or picked apps.",
+        ),
+    )
+    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        FilledTonalButton({
+            val send = Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, Native.export())
+            context.startActivity(Intent.createChooser(send, null))
+        }) { Text(s.t("Paylaş", "Share")) }
+        FilledTonalButton({ copy(context, s, Native.export()) }) { Text(s.t("Kodu kopyala", "Copy code")) }
+    }
+    var code by remember { mutableStateOf("") }
+    val found = remember(code, s.method.id, s.tr) { if (code.isBlank()) null else Native.preview(code).takeIf { it != "null" }?.let(::JSONObject) }
+    OutlinedTextField(
+        code, { code = it }, Modifier.fillMaxWidth(), label = { Text(s.t("Sana verilen kod", "A code you were given")) }, maxLines = 3, isError = code.isNotBlank() && found == null,
+        supportingText = if (code.isNotBlank() && found == null) ({ Text(s.t("Bu geçerli bir ayar kodu değil.", "This is not a valid settings code.")) }) else null,
+    )
+    if (found != null) {
+        val method = if (found.isNull("method")) s.t("bu cihazda yok, seninki kalır", "not on this device, yours stays") else found.getString("method")
+        Muted("${s.t("Yöntem", "Method")}: $method, ${found.getInt("sites")} ${s.t("site. Şimdiki site listenin yerine geçer.", "sites. Replaces your current site list.")}")
+        Button({ Unhush.act("import", "code" to code); code = "" }, enabled = !s.finding) { Text(s.t("Bu ayarı kullan", "Use this setup")) }
     }
 }
 
@@ -406,6 +484,7 @@ private fun SettingsPage(s: State) {
         Switch(s.t("Şifreli DNS", "Encrypted DNS"), s.t("Site adresleri Cloudflare'e şifreli sorulur; sağlayıcı yanlış adres veremez.", "Site addresses are asked from Cloudflare over encryption, so your provider cannot fake them."), s.flag("dns")) { Unhush.set("dns" to it) }
         Switch(s.t("Discord sesli sohbet", "Discord voice chat"), s.t("Ses bağlantısını da açar.", "Unblocks voice connections too."), s.flag("voice")) { Unhush.set("voice" to it) }
     }
+    Exchange(s)
     Section {
         Text(s.t("Renkler", "Colors"), style = MaterialTheme.typography.titleMedium)
         val palettes = remember(s.tr) { JSONArray(Native.palettes()).let { a -> List(a.length()) { a.getJSONObject(it) } } }
@@ -437,11 +516,7 @@ private fun Swatch(color: Color, name: String, selected: Boolean, pick: () -> Un
 @Composable
 private fun Advanced(s: State) {
     val context = LocalContext.current
-    fun copy(text: String) {
-        context.getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText("Unhush", text))
-        // Android 13'ten beri sistem kendisi gösteriyor
-        if (android.os.Build.VERSION.SDK_INT < 33) Toast.makeText(context, s.t("Kopyalandı", "Copied"), Toast.LENGTH_SHORT).show()
-    }
+    fun copy(text: String) = copy(context, s, text)
     Title(s.t("Gelişmiş", "Advanced"), s.t("Ne yaptığını biliyorsan değiştir. Bozulursa sıfırlayabilirsin.", "Change these only if you know what they do. You can always reset."))
     Section {
         Text(s.t("Motor parametreleri", "Engine parameters"), style = MaterialTheme.typography.titleMedium)
@@ -461,13 +536,7 @@ private fun Advanced(s: State) {
         Muted(s.t("GitHub sayfası raporla dolu açılır. Okuyup kendin gönderirsin, herkes görebilir.", "The GitHub page opens filled with the report. You read it and send it yourself; anyone can see it."))
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             FilledTonalButton({ copy(Native.report()) }) { Text(s.t("Kopyala", "Copy")) }
-            FilledTonalButton({
-                try {
-                    context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(Native.issue())))
-                } catch (_: ActivityNotFoundException) {
-                    Toast.makeText(context, s.t("Tarayıcı bulunamadı", "No browser found"), Toast.LENGTH_SHORT).show()
-                }
-            }) { Text(s.t("GitHub'da bildir", "Report on GitHub")) }
+            FilledTonalButton({ browse(context, s, Native.issue()) }) { Text(s.t("GitHub'da bildir", "Report on GitHub")) }
         }
         Row {
             var sure by remember { mutableStateOf(false) }

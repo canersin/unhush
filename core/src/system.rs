@@ -89,6 +89,21 @@ pub fn init() -> Result<Init, String> {
 const DIRS: [&str; 10] =
     ["/usr/bin", "/usr/sbin", "/bin", "/sbin", "/usr/local/bin", "/usr/local/sbin", "/run/current-system/sw/bin", "/command", "/opt/sbin", "/opt/bin"];
 
+/// Adresi tarayicida acar; masaustu yoksa false.
+pub fn open_page(url: &str) -> bool {
+    let (program, args): (&str, &[&str]) = if cfg!(windows) {
+        ("rundll32", &["url.dll,FileProtocolHandler"])
+    } else if cfg!(target_os = "macos") {
+        ("open", &[])
+    } else if ["DISPLAY", "WAYLAND_DISPLAY"].iter().any(|k| std::env::var_os(k).is_some()) {
+        ("xdg-open", &[])
+    } else {
+        return false;
+    };
+    let quiet = std::process::Stdio::null;
+    std::process::Command::new(program).args(args).arg(url).stdin(quiet()).stdout(quiet()).stderr(quiet()).spawn().is_ok()
+}
+
 pub fn program(name: &str) -> Option<PathBuf> {
     DIRS.iter().map(|d| Path::new(d).join(name)).find(|p| p.exists())
 }
@@ -391,7 +406,9 @@ impl Check {
     /// Neden gerektigi; sorun varsa ne yapilacagi
     pub fn text(&self, l: Lang) -> &'static str {
         match (self.item, self.state) {
-            (Item::Service, State::Ok) => l.t("Siteleri açan yetkili kısım çalışıyor.", "The privileged part that opens sites is running."),
+            (Item::Service, State::Ok) => {
+                l.t("Hazır bekliyor. Sen açmadan sitelere dokunmaz.", "Ready and waiting. It leaves sites alone until you turn it on.")
+            }
             (Item::Service, _) => l.t(
                 "Siteleri açan yetkili kısım. Bir kez izin verip kurman gerekiyor.",
                 "The privileged part that opens sites. You need to allow and install it once.",

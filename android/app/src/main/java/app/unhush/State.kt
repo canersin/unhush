@@ -19,6 +19,7 @@ data class State(
     val error: String?, val crashed: String?, val reverted: Boolean, val conflicts: List<String>, val finder: Finder?,
     val presets: List<Preset>, val list: List<String>, val method: Method, val methods: List<Method>,
     val tcpOk: Boolean, val udpOk: Boolean, val settings: JSONObject, val colors: Map<String, String>?, val version: String, val engine: String,
+    private val raw: JSONObject,
 ) {
     val tr = settings.optString("lang") == "Tr"
     val root = settings.optBoolean("root")
@@ -28,6 +29,12 @@ data class State(
     val apps: List<String> = settings.optJSONArray("apps")?.let { a -> List(a.length()) { a.getString(it) } } ?: emptyList()
     /** İstek alındı, servis henüz işlemedi */
     val waiting get() = keep && power == "Off" && !finding
+
+    /** Paylaşma sorulacaksa: Ask, Sending, Sent ya da Failed ve gidecek metin */
+    val share get() = raw.optJSONObject("share")?.let { it.getString("state") to it.getString("report") }
+    /** Daha yeni sürüm varsa numarası */
+    val update get() = if (raw.isNull("update")) null else raw.getString("update")
+    val updatePage: String get() = raw.getString("update_page")
 
     fun t(tr: String, en: String) = if (this.tr) tr else en
     fun flag(key: String) = settings.optBoolean(key)
@@ -58,7 +65,7 @@ data class State(
                 list = j.getJSONArray("list").strings(), method = j.getJSONObject("method").method(), methods = j.getJSONArray("methods").map { it.method() },
                 tcpOk = j.getBoolean("tcp_ok"), udpOk = j.getBoolean("udp_ok"), settings = j.getJSONObject("settings"),
                 colors = j.optJSONObject("colors")?.let { c -> c.keys().asSequence().associateWith { c.getString(it) } },
-                version = j.getString("version"), engine = j.getString("engine"),
+                version = j.getString("version"), engine = j.getString("engine"), raw = j,
             )
         }
     }
