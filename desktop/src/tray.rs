@@ -46,6 +46,27 @@ pub fn show_request() -> Option<PathBuf> {
     Some(Settings::dir()?.join("window.show"))
 }
 
+/// Acik pencereden kapanmasini isteyen dosya
+pub fn close_request() -> Option<PathBuf> {
+    Some(Settings::dir()?.join("window.close"))
+}
+
+/// Pencere kapanana kadar bekler: icinde arama suruyorsa motoru yeniden baslatabilirdi.
+fn close_window() {
+    if lock("window.lock").is_some() {
+        return;
+    }
+    if let Some(f) = close_request() {
+        let _ = std::fs::write(f, "");
+    }
+    for _ in 0..50 {
+        std::thread::sleep(Duration::from_millis(100));
+        if lock("window.lock").is_some() {
+            return;
+        }
+    }
+}
+
 pub fn spawn(argument: Option<&str>) {
     if let Ok(exe) = std::env::current_exe() {
         if let Ok(mut child) = Command::new(exe).args(argument).spawn() {
@@ -119,6 +140,24 @@ impl View {
 
     fn quit(self) -> &'static str {
         self.lang.t("Simgeyi kapat", "Close this icon")
+    }
+
+    fn quit_all(self) -> &'static str {
+        self.lang.t("Unhush'ı tamamen kapat", "Quit Unhush")
+    }
+
+    /// Pencereyi kapatir, motoru durdurur, sonra `done` ile simge gider. Motor durmadiysa simge kalir:
+    /// arkada calisan bir sey gozden kaybolmasin.
+    fn shut_down(self, done: impl FnOnce() + Send + 'static) {
+        std::thread::spawn(move || {
+            close_window();
+            match client::call(&Request::Status) {
+                Ok(_) if !matches!(client::call(&Request::Stop), Ok(Ok(_))) => {
+                    notify(NAME, self.lang.t("Durdurulamadı, hâlâ açık.", "Could not stop; it is still on."));
+                }
+                _ => done(),
+            }
+        });
     }
 
     /// Ayri is parcaciginda: site adreslerini cozmek zaman alabilir, menu donmasin.
@@ -273,6 +312,7 @@ pub fn run() {
                 MenuItem::Separator,
                 item(v.open(), true, |_| spawn(None)),
                 item(v.quit(), true, |_| std::process::exit(0)),
+                item(v.quit_all(), true, |v| v.shut_down(|| std::process::exit(0))),
             ];
             if v.update {
                 menu.insert(3, item(&v.update(), true, |_| open_update()));
@@ -309,7 +349,7 @@ pub fn run() {
     use winit::{
         application::ApplicationHandler,
         event::WindowEvent,
-        event_loop::{ActiveEventLoop, ControlFlow, EventLoop},
+        event_loop::{ActiveEventLoop, ControlFlow, EventLoop, EventLoopProxy},
         window::WindowId,
     };
 
@@ -320,11 +360,13 @@ pub fn run() {
         update: MenuItem,
         open: MenuItem,
         quit: MenuItem,
+        quit_all: MenuItem,
     }
 
     struct Tray {
         view: View,
         parts: Option<Parts>,
+        events: EventLoopProxy<Wake>,
     }
 
     fn icon(view: View) -> Option<Icon> {
@@ -335,15 +377,15 @@ pub fn run() {
         fn build(&self) -> Option<Parts> {
             let v = self.view;
             let status = MenuItem::new(v.status(), false, None);
-            let [switch, open, quit] = [v.switch(), v.open(), v.quit()].map(|t| MenuItem::new(t, true, None));
+            let [switch, open, quit, quit_all] = [v.switch(), v.open(), v.quit(), v.quit_all()].map(|t| MenuItem::new(t, true, None));
             let update = MenuItem::new(v.update(), v.update, None);
-            let menu = Menu::with_items(&[&status, &switch, &PredefinedMenuItem::separator(), &update, &open, &quit]).ok()?;
+            let menu = Menu::with_items(&[&status, &switch, &PredefinedMenuItem::separator(), &update, &open, &quit, &quit_all]).ok()?;
             let builder = TrayIconBuilder::new().with_menu(Box::new(menu)).with_menu_on_left_click(cfg!(target_os = "macos")).with_tooltip(v.title());
             #[cfg(target_os = "macos")]
             let builder = builder.with_icon_templated(icon(v)?);
             #[cfg(not(target_os = "macos"))]
             let builder = builder.with_icon(icon(v)?);
-            Some(Parts { icon: builder.build().ok()?, status, switch, update, open, quit })
+            Some(Parts { icon: builder.build().ok()?, status, switch, update, open, quit, quit_all })
         }
 
         fn refresh(&mut self, view: View) {
@@ -356,6 +398,7 @@ pub fn run() {
             p.update.set_enabled(view.update);
             p.open.set_text(view.open());
             p.quit.set_text(view.quit());
+            p.quit_all.set_text(view.quit_all());
             let _ = p.icon.set_tooltip(Some(view.title()));
             // macOS simgeyi cubugun rengine boyar; oteki sistemlerde bu cagri yok
             #[cfg(target_os = "macos")]
@@ -390,6 +433,12 @@ pub fn run() {
                     Some(p) if e.id == p.update.id() => open_update(),
                     Some(p) if e.id == p.open.id() => spawn(None),
                     Some(p) if e.id == p.quit.id() => events.exit(),
+                    Some(p) if e.id == p.quit_all.id() => {
+                        let events = self.events.clone();
+                        self.view.shut_down(move || {
+                            let _ = events.send_event(Wake::View(None));
+                        });
+                    }
                     _ => {}
                 },
             }
@@ -407,7 +456,7 @@ pub fn run() {
     let Ok(events) = builder.build() else { return };
     events.set_control_flow(ControlFlow::Wait);
     let send = || events.create_proxy();
-    let (menu, click, poll) = (send(), send(), send());
+    let (menu, click, poll, quit) = (send(), send(), send(), send());
     MenuEvent::set_event_handler(Some(std::sync::Arc::new(move |e| {
         let _ = menu.send_event(Wake::Menu(e));
     })));
@@ -421,7 +470,7 @@ pub fn run() {
             return;
         }
     });
-    let _ = events.run_app(&mut Tray { view, parts: None });
+    let _ = events.run_app(&mut Tray { view, parts: None, events: quit });
 }
 
 #[cfg(test)]

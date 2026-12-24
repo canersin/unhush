@@ -29,9 +29,9 @@ assert.equal(await send({ ...good, log: "x".repeat(20000) }), 413);
 assert.equal(await send({ ...good, tried: { a: 1 }, method: ["x"], log: 7 }), 200, "odd types are dropped");
 assert.equal(await send("", "GET"), 405);
 
-const ask = async (engine, asn = 9121) => {
+const ask = async (engine, asn = 9121, country = "TR") => {
   const request = new Request("https://x/methods?engine=" + encodeURIComponent(engine), { headers: { "cf-connecting-ip": "203.0.113.7" } });
-  Object.defineProperty(request, "cf", { value: { asn } });
+  Object.defineProperty(request, "cf", { value: { asn, country } });
   const answer = await worker.fetch(request, env);
   return answer.status === 200 ? answer.json() : answer.status;
 };
@@ -39,12 +39,17 @@ const count = db.prepare("SELECT count(*) n FROM results").get().n;
 const real = { ...good, engine: "zapret2 v1.0.9" };
 for (const [method, n] of [["a", 3], ["b", 4], ["rare", 2]]) for (let i = 0; i < n; i++) await send({ ...real, method });
 for (let i = 0; i < 9; i++) await send({ ...real, method: "failed", result: "NoneWorked" });
-assert.deepEqual(await ask("zapret2"), ["b", "a"], "most reported first, rare and failed ones left out");
-assert.deepEqual(await ask("zapret2", 1), []);
+assert.deepEqual(await ask("zapret2"), ["b", "a", "rare"], "most reported first, failed ones left out");
+db.exec("INSERT INTO results (day, country, asn, engine, result, method) SELECT day, 'TR', 1, engine, 'Found', 'rare' FROM results WHERE method = 'b'");
+db.exec("INSERT INTO results (day, country, asn, engine, result, method) SELECT day, '', 0, engine, 'Found', 'unknown' FROM results WHERE method = 'b'");
+assert.deepEqual(await ask("zapret2"), ["b", "a", "rare"], "own provider before the rest of the country");
+assert.deepEqual(await ask("zapret2", 2), ["rare", "b", "a"], "a new provider gets the country's list");
+assert.deepEqual(await ask("zapret2", 2, "DE"), []);
+assert.deepEqual(await ask("zapret2", 0, ""), [], "unknown places are not mixed together");
 assert.deepEqual(await ask("ByeDPI"), []);
 assert.equal(await ask("%"), 400);
 allowed = false;
 assert.equal(await ask("zapret2"), 429);
 assert.equal(await send(good), 429);
-assert.equal(db.prepare("SELECT count(*) n FROM results").get().n, count + 18);
+assert.equal(db.prepare("SELECT count(*) n FROM results").get().n, count + 26);
 console.log("ok");

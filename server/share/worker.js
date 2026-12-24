@@ -1,4 +1,4 @@
-// Receives the search result a user chose to send from Unhush, and tells which methods worked for others on the same provider. Cloudflare Worker with a D1 database.
+// Receives the search result a user chose to send from Unhush, and tells which methods worked for others on the same provider, then in the same country. Cloudflare Worker with a D1 database.
 // Country and provider come from Cloudflare. The IP address is used only to limit repeated requests and is never stored.
 const MAX = 16 * 1024;
 const text = (v, n) => (typeof v === "string" ? v.slice(0, n) : "");
@@ -18,9 +18,10 @@ export default {
       if (!/^[A-Za-z0-9]{1,20}$/.test(engine)) return new Response("bad request", { status: 400 });
       const since = new Date(Date.now() - 90 * 864e5).toISOString().slice(0, 10);
       const { results } = await env.DB.prepare(
-        "SELECT method FROM results WHERE asn = ? AND asn > 0 AND engine LIKE ? AND result = 'Found' AND day >= ? GROUP BY method HAVING count(*) >= 3 ORDER BY count(*) DESC LIMIT 5",
+        // The app tests each one before using it, so a single report is enough: this only decides what is tried first
+        "SELECT method FROM results WHERE ((asn = ?1 AND asn > 0) OR (country = ?2 AND country <> '')) AND engine LIKE ?3 AND result = 'Found' AND day >= ?4 GROUP BY method ORDER BY sum(asn = ?1 AND asn > 0) DESC, count(*) DESC LIMIT 5",
       )
-        .bind(Number(cf.asn) || 0, engine + " %", since)
+        .bind(Number(cf.asn) || 0, text(cf.country, 2), engine + " %", since)
         .all();
       return Response.json(results.map((x) => x.method));
     }

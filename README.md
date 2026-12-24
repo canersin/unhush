@@ -98,7 +98,7 @@ Run `unhush-setup.exe`. It is not code-signed yet, so SmartScreen may warn you: 
 
 ### macOS
 
-Open the `.dmg` and drag Unhush to Applications. On first launch allow it in **System Settings > Privacy & Security**. The engine is a local proxy there, so only apps that follow the system proxy setting are covered, and Discord voice is not.
+Open the `.dmg` and drag Unhush to Applications. On first launch allow it in **System Settings > Privacy & Security**. The engine is a local proxy there, so only apps that follow the system proxy setting are covered. Unhush does not touch Discord voice on macOS: it works if your provider does not block it, and Unhush cannot unblock it if it does.
 
 ### Android
 
@@ -298,7 +298,7 @@ Start with `unhush doctor`, or **Advanced > System check** in the app.
 - **It opens in one browser only:** the other one may use its own DNS or still remember the old address. Restart it.
 - **A site broke in blacklist mode:** add that site to the list, or go back to whitelist mode.
 - **A picked app is not affected:** close it fully and open it from the menu again. On Windows the name must match the program file, such as `discord.exe`.
-- **Discord opens but voice does not:** check that Discord voice is on. macOS and Android without root cannot do it.
+- **Discord opens but voice does not:** check that Discord voice is on. On macOS Unhush cannot unblock voice, so it works only where the provider leaves it alone.
 - **Another zapret, GoodbyeDPI or VPN is running:** Unhush finds it and tells you. Use one at a time.
 - **Another tool comes back after a restart:** `systemctl stop` lasts only until the next boot. Unhush shows the command that turns it off for good.
 - **The service does not start on Fedora:** `ausearch -m avc -c unhush-service` shows whether SELinux stopped it.
@@ -317,7 +317,7 @@ There is no telemetry and no account. Unhush talks to these services, and only f
 - Cloudflare for your public IP address, then Team Cymru's public DNS records to turn its first three parts into a provider name
 - GitHub, a few times a day, to see whether there is a newer version (not for pacman installs, and not from the plain command line)
 - When a search ends, Unhush may offer to send the result. Nothing is sent unless you press **Send**, and **Details** shows the exact text. Your country and provider name are saved with it; your IP address, site list and user name are not. `unhush set ask-share off` stops the question
-- When a search starts, the same server is asked which methods worked for others on your provider. Only the engine's name is sent; your IP address is not stored
+- When a search starts, the same server is asked which methods worked for others on your provider and in your country, so new findings reach you without an update. Only the engine's name is sent; your IP address is not stored
 - The sites on your list, to test whether they open
 
 With "Adapt when the network changes" off, the provider is looked up only when you run `unhush doctor`.

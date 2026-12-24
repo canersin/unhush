@@ -74,21 +74,30 @@ fn window() -> eframe::Result {
         NAME,
         options,
         Box::new(|cc| {
-            come_forward_when_asked(cc.egui_ctx.clone());
+            obey_requests(cc.egui_ctx.clone());
             Ok(Box::new(App::new(&cc.egui_ctx, settings, true, Real)))
         }),
     )
 }
 
-fn come_forward_when_asked(ctx: egui::Context) {
-    let Some(request) = tray::show_request() else { return };
-    let _ = std::fs::remove_file(&request);
+/// Ikinci kez acilan uygulama pencereyi one getirtir, simgenin menusu kapattirir.
+fn obey_requests(ctx: egui::Context) {
+    let (Some(show), Some(close)) = (tray::show_request(), tray::close_request()) else { return };
+    let _ = std::fs::remove_file(&show);
+    let _ = std::fs::remove_file(&close);
     std::thread::spawn(move || loop {
         std::thread::sleep(std::time::Duration::from_millis(300));
-        if std::fs::remove_file(&request).is_ok() {
+        if std::fs::remove_file(&show).is_ok() {
             ctx.send_viewport_cmd(ViewportCommand::Minimized(false));
             ctx.send_viewport_cmd(ViewportCommand::Focus);
             ctx.request_repaint();
+        }
+        if std::fs::remove_file(&close).is_ok() {
+            ctx.send_viewport_cmd(ViewportCommand::Close);
+            ctx.request_repaint();
+            // Kucultulmus pencere yeniden cizilmeyebilir, o zaman istegi de gormez
+            std::thread::sleep(std::time::Duration::from_secs(2));
+            std::process::exit(0);
         }
     });
 }

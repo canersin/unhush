@@ -98,7 +98,7 @@ Gerçek cihazlardan gelen sonuçlar çok işe yarar, bkz. [Sorun bildirme](#soru
 
 ### macOS
 
-`.dmg`'yi aç, Unhush'ı Uygulamalar'a sürükle. İlk açılışta **Sistem Ayarları > Gizlilik ve Güvenlik**'ten izin ver. Burada motor yerel bir vekil sunucudur; yalnız sistemin vekil ayarına uyan programlarda çalışır, Discord sesini açamaz.
+`.dmg`'yi aç, Unhush'ı Uygulamalar'a sürükle. İlk açılışta **Sistem Ayarları > Gizlilik ve Güvenlik**'ten izin ver. Burada motor yerel bir vekil sunucudur; yalnız sistemin vekil ayarına uyan programlarda çalışır. Unhush macOS'ta Discord sesine dokunmaz: sağlayıcın sesi engellemiyorsa ses çalışır, engelliyorsa Unhush açamaz.
 
 ### Android
 
@@ -298,7 +298,7 @@ Küçük ikinci bir süreç servisi izler. Servis öldürülürse güvenlik duva
 - **Yalnız bir tarayıcıda açılıyor:** öteki kendi DNS'ini kullanıyor ya da eski adresi hatırlıyor olabilir. Yeniden başlat.
 - **Blacklist modunda bir site bozuldu:** o siteyi listeye ekle ya da whitelist moduna dön.
 - **Seçilen uygulamaya işlemiyor:** tamamen kapatıp menüden yeniden aç. Windows'ta ad, program dosyasının adı olmalı, örneğin `discord.exe`.
-- **Discord açılıyor, ses gelmiyor:** Discord sesli sohbetin açık olduğuna bak. macOS ve root'suz Android bunu yapamaz.
+- **Discord açılıyor, ses gelmiyor:** Discord sesli sohbetin açık olduğuna bak. macOS'ta Unhush ses engelini açamaz; ses yalnız sağlayıcı engellemiyorsa çalışır.
 - **Başka bir zapret, GoodbyeDPI ya da VPN çalışıyor:** Unhush bulup söyler. Aynı anda birini kullan.
 - **Kapattığın başka bir program yeniden başlatınca geri geliyor:** `systemctl stop` yalnız bir sonraki açılışa kadar geçerlidir. Unhush kalıcı kapatan komutu gösterir.
 - **Fedora'da servis başlamıyor:** `ausearch -m avc -c unhush-service`, SELinux'un durdurup durdurmadığını gösterir.
@@ -317,7 +317,7 @@ Kullanım verisi toplanmaz, hesap yoktur. Unhush şu servislerle, yalnızca kend
 - Dış IP adresini öğrenmek için Cloudflare; ilk üç bölümünden sağlayıcı adını bulmak için Team Cymru'nun açık DNS kayıtları
 - Yeni sürüm var mı diye günde birkaç kez GitHub (pacman kurulumunda ve düz komut satırında bakılmaz)
 - Arama bitince Unhush sonucu göndermek isteyip istemediğini sorabilir. **Gönder**'e basmadıkça hiçbir şey gitmez, **Ayrıntılar** giden metnin aynısını gösterir. Yanına ülken ve sağlayıcının adı kaydedilir; IP adresin, site listen ve kullanıcı adın kaydedilmez. `unhush set ask-share off` soruyu kapatır
-- Arama başlarken aynı sunucuya, sağlayıcında başkalarında hangi yöntemlerin çalıştığı sorulur. Yalnız motorun adı gider; IP adresin kaydedilmez
+- Arama başlarken aynı sunucuya, sağlayıcında ve ülkende başkalarında hangi yöntemlerin çalıştığı sorulur; yeni bulunanlar sana güncelleme beklemeden ulaşır. Yalnız motorun adı gider; IP adresin kaydedilmez
 - Açılıp açılmadığını görmek için listendeki siteler
 
 "Ağ değişince uyum sağla" kapalıyken sağlayıcı yalnızca `unhush doctor` çalıştırınca sorulur.
