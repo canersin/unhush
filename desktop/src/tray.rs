@@ -26,7 +26,10 @@ pub fn show_request() -> Option<PathBuf> {
 
 pub fn spawn(argument: Option<&str>) {
     if let Ok(exe) = std::env::current_exe() {
-        let _ = Command::new(exe).args(argument).spawn();
+        if let Ok(mut child) = Command::new(exe).args(argument).spawn() {
+            // Beklenmeyen surec bittikten sonra da listede kalir
+            std::thread::spawn(move || child.wait());
+        }
     }
 }
 
