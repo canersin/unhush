@@ -1,4 +1,4 @@
-// Receives the search result a user chose to send from Unhush. Cloudflare Worker with a D1 database.
+// Receives the search result a user chose to send from Unhush, and tells which methods worked for others on the same provider. Cloudflare Worker with a D1 database.
 // Country and provider come from Cloudflare. The IP address is used only to limit repeated requests and is never stored.
 const MAX = 16 * 1024;
 const text = (v, n) => (typeof v === "string" ? v.slice(0, n) : "");
@@ -6,10 +6,24 @@ const list = (v) => (Array.isArray(v) ? v.slice(0, 200).map((x) => text(x, 60)).
 
 export default {
   async fetch(request, env) {
-    if (request.method !== "POST") return new Response("Unhush", { status: 405 });
-    if (Number(request.headers.get("content-length") ?? MAX + 1) > MAX) return new Response("too large", { status: 413 });
+    const { pathname, searchParams } = new URL(request.url);
+    const popular = request.method === "GET" && pathname === "/methods";
+    if (request.method !== "POST" && !popular) return new Response("Unhush", { status: 405 });
+    if (!popular && Number(request.headers.get("content-length") ?? MAX + 1) > MAX) return new Response("too large", { status: 413 });
     const from = request.headers.get("cf-connecting-ip") ?? "";
     if (!(await env.LIMIT.limit({ key: from })).success) return new Response("slow down", { status: 429 });
+    const cf = request.cf ?? {};
+    if (popular) {
+      const engine = searchParams.get("engine") ?? "";
+      if (!/^[A-Za-z0-9]{1,20}$/.test(engine)) return new Response("bad request", { status: 400 });
+      const since = new Date(Date.now() - 90 * 864e5).toISOString().slice(0, 10);
+      const { results } = await env.DB.prepare(
+        "SELECT method FROM results WHERE asn = ? AND asn > 0 AND engine LIKE ? AND result = 'Found' AND day >= ? GROUP BY method HAVING count(*) >= 3 ORDER BY count(*) DESC LIMIT 5",
+      )
+        .bind(Number(cf.asn) || 0, engine + " %", since)
+        .all();
+      return Response.json(results.map((x) => x.method));
+    }
     let r;
     try {
       const body = await request.text();
@@ -19,7 +33,6 @@ export default {
       return new Response("bad request", { status: 400 });
     }
     if (!r || typeof r !== "object" || !/^\d+\.\d+\.\d+$/.test(r.app) || !/^[A-Za-z]{1,20}$/.test(r.result)) return new Response("bad request", { status: 400 });
-    const cf = request.cf ?? {};
     await env.DB.prepare(
       "INSERT INTO results (day, country, asn, provider, app, engine, os, result, method, deep, tried, dns, ports, other_programs, log) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
     )

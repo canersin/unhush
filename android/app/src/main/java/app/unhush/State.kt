@@ -12,6 +12,12 @@ data class Finder(
     val title: String?, val text: String?, val more: Boolean,
 )
 
+/** "Neden açılmıyor?"; `text` yoksa hâlâ bakılıyor */
+data class Why(val text: String?, val fine: Boolean, val fix: String?)
+
+/** Idle, Loading, Ready ya da Failed */
+data class Download(val state: String, val percent: Int, val file: String)
+
 /** Rust'ın `state` yanıtı */
 data class State(
     val power: String, val reachable: Boolean?, val adapting: Boolean, val finding: Boolean, val canToggle: Boolean, val busy: Boolean,
@@ -34,6 +40,8 @@ data class State(
     val share get() = raw.optJSONObject("share")?.let { it.getString("state") to it.getString("report") }
     /** Daha yeni sürüm varsa numarası */
     val update get() = if (raw.isNull("update")) null else raw.getString("update")
+    val why get() = raw.optJSONObject("why")?.let { Why(if (it.optBoolean("looking")) null else it.getString("text"), it.optBoolean("fine"), it.text("fix")) }
+    val download get() = raw.getJSONObject("download").let { Download(it.getString("state"), it.optInt("percent"), it.optString("file")) }
     val updatePage: String get() = raw.getString("update_page")
 
     fun t(tr: String, en: String) = if (this.tr) tr else en

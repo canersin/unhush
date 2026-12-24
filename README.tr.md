@@ -34,6 +34,8 @@ Linux, Windows, macOS, Android, OpenWrt ve Entware modemler ile FreeBSD'de çal�
 - **Sana uygun olanı bulur.** Yöntemleri seçtiğin sitelerle dener, kazananı üç kez sınar.
 - **Uyum sağlar.** Yeni bir ağda siteler açılmazsa kendiliğinden yeniden arar ve sonucu o sağlayıcı için hatırlar.
 - **Şifreli DNS**, sağlayıcı yanlış adres veremesin diye. dnscrypt-proxy gibi yerel bir DNS programı durursa yerine Unhush yanıtlar.
+- **"Neden açılmıyor?"** Bütün kontrolleri yapar, tek bir yanıt verir ve mümkünse tek düğmeyle düzeltir.
+- **Uygulama içinden güncelleme:** Windows ve Android'de. İndirilen dosya kurulmadan önce GitHub'daki özetiyle karşılaştırılır.
 - **Çalışan ayarı paylaşma:** kod ya da dosya olarak, bilgisayarlar ve telefonlar arasında.
 - **Whitelist ya da blacklist.** Başta yalnız listendeki sitelere dokunur. Discord, Roblox, YouTube, Instagram, X, Reddit, Wikipedia ve başkaları için hazır gruplar var.
 - **Uygulama seçme.** Bütün uygulamalara, yalnız seçtiklerine ya da seçtiklerin dışındakilere uygulanır. systemd ve nftables kullanan Linux'larda, Windows'ta ve Android'de.
@@ -227,6 +229,7 @@ unhush on                # ya da: off
 unhush add youtube example.com
 unhush mode except       # listedekiler hariç hepsi
 unhush apps add discord  # uygulama seçer, sonra: unhush apps only | except | all
+unhush why               # siteler neden açılmıyor, bul ve düzelt
 unhush export            # ayarını koda çevirir; verilen kodu kullanmak için: unhush import KOD
 unhush update            # yeni sürüm var mı
 unhush test              # yalnız bütün siteler açılırsa 0 ile çıkar
@@ -309,6 +312,7 @@ Kullanım verisi toplanmaz, hesap yoktur. Unhush şu servislerle, yalnızca kend
 - Dış IP adresini öğrenmek için Cloudflare; ilk üç bölümünden sağlayıcı adını bulmak için Team Cymru'nun açık DNS kayıtları
 - Yeni sürüm var mı diye günde birkaç kez GitHub (pacman kurulumunda ve düz komut satırında bakılmaz)
 - Arama bitince Unhush sonucu göndermek isteyip istemediğini sorabilir. **Gönder**'e basmadıkça hiçbir şey gitmez, **Ayrıntılar** giden metnin aynısını gösterir. Yanına ülken ve sağlayıcının adı kaydedilir; IP adresin, site listen ve kullanıcı adın kaydedilmez. `unhush set ask-share off` soruyu kapatır
+- Arama başlarken aynı sunucuya, sağlayıcında başkalarında hangi yöntemlerin çalıştığı sorulur. Yalnız motorun adı gider; IP adresin kaydedilmez
 - Açılıp açılmadığını görmek için listendeki siteler
 
 "Ağ değişince uyum sağla" kapalıyken sağlayıcı yalnızca `unhush doctor` çalıştırınca sorulur.

@@ -8,7 +8,9 @@ use unhush_core::{
     names,
     presets::PRESETS,
     strategy::{self, Engine},
-    transfer, update,
+    transfer,
+    update::{self, Download},
+    why::Cause,
 };
 use unhush_palette::{custom_color::to_hex, MonetPaletteKind, MonetTheme};
 
@@ -53,6 +55,9 @@ pub enum Act {
     Reset,
     /// Arama sonucunu yolla
     Share,
+    /// "Neden acilmiyor?" ve bulunan nedenin cozumu
+    Why,
+    Fix,
     /// Baskasindan alinan ayar
     Import {
         code: String,
@@ -132,6 +137,9 @@ impl App {
                 }
             }
             Act::Share => m.send_share(s),
+            Act::Why if !m.busy() => m.explain(s),
+            Act::Fix if !m.busy() => drop(m.fix(s)),
+            Act::Why | Act::Fix => {}
             Act::Import { code } => {
                 if let Some(new) = transfer::import(&code, s) {
                     *s = new;
@@ -172,6 +180,16 @@ impl App {
         });
         let sites = if s.list_mode == ListMode::Only { &s.sites } else { &s.except };
         let presets = PRESETS.iter().map(|p| json!({ "name": p.name, "on": p.complete(sites) })).collect::<Vec<_>>();
+        let why = m.why.as_ref().map(|w| match w {
+            Why::Looking => json!({ "looking": true }),
+            Why::Found(c) => json!({ "looking": false, "fine": *c == Cause::Fine, "text": c.text(l), "fix": c.fix().map(|f| f.label(l)) }),
+        });
+        let download = match update::download_state() {
+            Download::Idle => json!({ "state": "Idle" }),
+            Download::Loading(n) => json!({ "state": "Loading", "percent": n }),
+            Download::Ready(file) => json!({ "state": "Ready", "file": file }),
+            Download::Failed => json!({ "state": "Failed" }),
+        };
         let busy = m.power != Power::Off || m.finding() || self.pending.is_some();
         json!({
             "power": format!("{:?}", m.power), "reachable": m.reachable, "adapting": m.adapting, "finding": m.finding(),
@@ -186,6 +204,7 @@ impl App {
             "tcp_ok": valid_ports(&s.tcp_ports), "udp_ok": valid_ports(&s.udp_ports),
             "settings": s, "colors": colors(s),
             "share": m.asks_share(s).then(|| json!({ "state": format!("{:?}", m.share), "report": share_report(s, m) })),
+            "why": why, "download": download,
             "update": UPDATE.get(), "update_page": update::page(),
             "version": unhush_core::VERSION, "engine": unhush_core::engine_version(),
         })
@@ -309,6 +328,11 @@ mod tests {
         app.act(Act::Import { code });
         assert_eq!((app.settings.sites.as_slice(), app.settings.theme_palette.as_str()), (&["example.org".to_owned()][..], "Ocean"));
         assert!(app.state(true)["share"].is_null(), "arama yokken paylasma sorulmaz");
+        act(&mut app, r#"{"do":"why"}"#);
+        assert_eq!(app.state(true)["why"]["looking"], true);
+        until(&mut app, |a| !a.model.busy());
+        let why = &app.state(true)["why"];
+        assert!(why["looking"] == false && why["fine"].is_boolean() && !why["text"].as_str().unwrap().is_empty(), "{why}");
         assert!(serde_json::from_str::<Act>(r#"{"do":"shell","text":"id"}"#).is_err());
     }
 }

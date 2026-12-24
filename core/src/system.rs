@@ -358,6 +358,9 @@ pub enum RootError {
 
 /// Kullanicinin terminalde calistiracagi hali
 pub fn manual(command: &[String]) -> String {
+    if of_user(command) {
+        return command.join(" ");
+    }
     let with = ["sudo", "doas"].into_iter().find(|p| program(p).is_some());
     match with {
         Some(p) => format!("{p} {}", command.join(" ")),
@@ -375,6 +378,29 @@ pub fn as_root(command: &[String]) -> Result<(), RootError> {
         Some(127) => Err(RootError::Manual(manual(command))),
         _ => Err(RootError::Failed(String::from_utf8_lossy(&out.stderr).trim().to_owned())),
     }
+}
+
+/// `systemctl --user`: kullanicinin kendi servisi, yetki gerekmez
+fn of_user(command: &[String]) -> bool {
+    command.iter().any(|a| a == "--user")
+}
+
+/// Cakisan programin servisini kapatir (`Finding::stop`).
+pub fn stop_program(command: &[String]) -> Result<(), RootError> {
+    if !of_user(command) {
+        return as_root(command);
+    }
+    let Some((name, args)) = command.split_first() else { return Ok(()) };
+    let out = Command::new(name).args(args).stdin(Stdio::null()).output().map_err(|e| RootError::Failed(e.to_string()))?;
+    out.status.success().then_some(()).ok_or_else(|| RootError::Failed(String::from_utf8_lossy(&out.stderr).trim().to_owned()))
+}
+
+/// Kurulumu engelleyen ilk eksik (servis disinda)
+pub fn missing() -> Option<Check> {
+    if !SUPPORTED {
+        return None;
+    }
+    checks(true).into_iter().find(|c| c.state == State::Missing)
 }
 
 /// Sorun raporundaki sistem satiri

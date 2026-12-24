@@ -9,10 +9,9 @@ enabled = false
 [[d1_databases]]
 binding = "DB"
 database_name = "unhush-share"
-database_id = ""   # npx wrangler d1 create unhush-share
+database_id = "6b4db65b-89cb-4780-8cb2-2d9ccf588481"
 
-[[unsafe.bindings]]
+[[ratelimits]]
 name = "LIMIT"
-type = "ratelimit"
 namespace_id = "1001"
-simple = { limit = 5, period = 60 }
+simple = { limit = 10, period = 60 }

@@ -14,6 +14,8 @@ use crate::{
     presets::Target,
     proto::ServiceError,
     strategy::{self, Strategy},
+    system::RootError,
+    why::{Cause, Fix},
 };
 use std::sync::{
     atomic::{AtomicBool, Ordering},
@@ -53,9 +55,18 @@ pub enum Share {
     Failed,
 }
 
+/// "Neden acilmiyor?"
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub enum Why {
+    Looking,
+    Found(Cause),
+}
+
 #[derive(Default)]
 pub struct Finder {
     pub deep: bool,
+    /// Denenecekler; bos: henuz bildirilmedi
+    pub order: Vec<&'static str>,
     /// Denenme sirasiyla
     pub results: Vec<Tried>,
     pub outcome: Option<Outcome>,
@@ -63,13 +74,17 @@ pub struct Finder {
 
 impl Finder {
     pub fn total(&self) -> usize {
-        candidates(self.deep).len()
+        if self.order.is_empty() {
+            candidates(self.deep).len()
+        } else {
+            self.order.len()
+        }
     }
 
     /// Su an denenen
     pub fn current(&self) -> &'static Strategy {
-        let all = candidates(self.deep);
-        &all[self.results.len().min(all.len() - 1)]
+        let at = self.results.len().min(self.total() - 1);
+        self.order.get(at).and_then(|id| strategy::find(id)).unwrap_or_else(|| &candidates(self.deep)[at])
     }
 
     pub fn result(&self, id: &str) -> Option<Tried> {
@@ -96,6 +111,9 @@ pub struct Model {
     pub crashed: Option<String>,
     /// Son ayar interneti kestigi icin geri alindi
     pub reverted: bool,
+    pub why: Option<Why>,
+    /// Cakisan program neden kapatilamadi
+    pub stop_error: Option<RootError>,
     pub share: Share,
     /// Toplayan bir adres var mi
     pub share_open: bool,
@@ -135,6 +153,8 @@ impl Model {
             error: None,
             crashed: None,
             reverted: false,
+            why: None,
+            stop_error: None,
             share: Share::Ask,
             share_open: !crate::share::HOST.is_empty(),
             commands,
@@ -150,7 +170,7 @@ impl Model {
     }
 
     pub fn busy(&self) -> bool {
-        matches!(self.power, Power::Starting | Power::Stopping) || self.finding() || self.any(SiteState::Checking)
+        matches!(self.power, Power::Starting | Power::Stopping) || self.finding() || self.any(SiteState::Checking) || self.why == Some(Why::Looking)
     }
 
     pub fn any(&self, state: SiteState) -> bool {
@@ -168,6 +188,7 @@ impl Model {
     pub fn toggle_power(&mut self, settings: &Settings) {
         self.error = None;
         self.crashed = None;
+        self.why = None;
         if self.power == Power::On {
             self.power = Power::Stopping;
             self.applied = None;
@@ -206,10 +227,53 @@ impl Model {
         self.crashed = None;
         self.cancel.store(false, Ordering::Relaxed);
         self.conflicts.clear();
+        self.why = None;
         self.finder = Some(Finder { deep, ..Finder::default() });
         self.share = Share::Ask;
         self.sites.iter_mut().for_each(|(_, s)| *s = SiteState::Unknown);
         self.send(Command::Find { config: settings.engine_config(), timeout: settings.timeout(), was_on: self.power == Power::On, deep });
+    }
+
+    /// Butun kontrolleri yapip tek bir neden bulur.
+    pub fn explain(&mut self, settings: &Settings) {
+        let targets = settings.targets();
+        self.sites = targets.iter().map(|t| (t.clone(), SiteState::Checking)).collect();
+        self.why = Some(Why::Looking);
+        let searched = self.finder.as_ref().filter(|f| f.outcome == Some(Outcome::NoneWorked)).map(|f| f.deep);
+        self.send(Command::Explain { targets, timeout: settings.timeout(), dns: settings.dns, searched });
+    }
+
+    pub fn fix_offered(&self) -> Option<Fix> {
+        match &self.why {
+            Some(Why::Found(cause)) => cause.fix(),
+            _ => None,
+        }
+    }
+
+    /// Bulunan nedeni duzeltir ve yeniden bakar. Donen is arayuzundur: `Setup` kurulum ekranini acar, `Find` icin arama basladi,
+    /// `Stop` yetki istedigi icin `stop_program` ile ya da terminalde calistirilir.
+    pub fn fix(&mut self, settings: &mut Settings) -> Option<Fix> {
+        let fix = self.fix_offered()?;
+        self.stop_error = None;
+        match fix {
+            Fix::Start | Fix::SecureDns => {
+                settings.dns |= fix == Fix::SecureDns;
+                self.error = None;
+                self.crashed = None;
+                self.apply(settings);
+                self.explain(settings);
+                return None;
+            }
+            Fix::Find { deep } => self.find(settings, deep),
+            Fix::Setup | Fix::Stop(_) => {}
+        }
+        Some(fix)
+    }
+
+    /// Izin penceresi acilir; kapaninca nedene yeniden bakilir.
+    pub fn stop_program(&mut self, command: Vec<String>, settings: &Settings) {
+        self.send(Command::StopProgram(command));
+        self.explain(settings);
     }
 
     /// Sonucu paylasmak ister misin diye sorulsun mu: bulunan yontem de, hicbirinin olmamasi da baskalarinin isine yarar
@@ -308,6 +372,9 @@ impl Model {
                 }
             }
             Event::Shared(ok) => self.share = if ok { Share::Sent } else { Share::Failed },
+            Event::Order(ids) => self.finder.iter_mut().for_each(|f| f.order = ids.clone()),
+            Event::Explained(cause) => self.why = self.why.is_some().then_some(Why::Found(cause)),
+            Event::ProgramStopped(done) => self.stop_error = done.err(),
             Event::Tried(t) => self.finder.iter_mut().for_each(|f| f.results.push(t)),
             Event::Conflicts(found) => self.conflicts = found,
             Event::Finished(outcome, best) => {
@@ -329,11 +396,15 @@ impl Model {
 pub fn problem_report(settings: &Settings, model: &Model) -> String {
     let s = settings;
     let tried = model.finder.iter().flat_map(|f| &f.results).map(|t| format!("{} {}/{}", t.id, t.opened, t.of)).collect::<Vec<_>>().join(", ");
+    let why = match &model.why {
+        Some(Why::Found(c)) => format!("{c:?}"),
+        _ => "-".into(),
+    };
     let conflicts = crate::diagnose::conflicts().iter().map(|f| f.name).collect::<Vec<_>>().join(", ");
     let sites = model.sites.iter().map(|(_, s)| format!("{s:?}")).collect::<Vec<_>>().join(", ");
     let system = if crate::system::SUPPORTED { crate::system::summary() + "\n" } else { String::new() };
     let text = format!(
-        "{} {} | {} | {} {}\n{system}service: {:?}, power: {:?}, adapting: {}\nmethod: {}, mode: {:?}, apps: {:?} ({}), dns: {}, adapt: {}, voice: {}, ports: {} / {}\nsites: {sites}\ntried: {tried}\nother programs: {conflicts}\nerror: {:?}\ncrash: {}\n--- engine\n{}\n",
+        "{} {} | {} | {} {}\n{system}service: {:?}, power: {:?}, adapting: {}\nmethod: {}, mode: {:?}, apps: {:?} ({}), dns: {}, adapt: {}, voice: {}, ports: {} / {}\nsites: {sites}\ntried: {tried}\nother programs: {conflicts}\nwhy: {why}\nerror: {:?}\ncrash: {}\n--- engine\n{}\n",
         crate::NAME,
         crate::VERSION,
         crate::engine_version(),
@@ -444,7 +515,7 @@ mod tests {
             assert_eq!(model.asks_share(&settings), asks, "{outcome:?}");
         }
         assert!(!model.asks_share(&Settings { ask_share: false, ..settings.clone() }));
-        model.finder = Some(Finder { outcome: Some(Outcome::Found), results: vec![Tried { id: "record-mid", opened: 2, of: 3 }], deep: false });
+        model.finder = Some(Finder { outcome: Some(Outcome::Found), results: vec![Tried { id: "record-mid", opened: 2, of: 3 }], ..Finder::default() });
         model.log = "x".repeat(9000) + " host gizli.com banka.com 1.2.3.4";
         let report = share_report(&settings, &model);
         assert!(report.contains("\"Found\"") && report.contains("record-mid 2/3") && report.len() < 4000, "{report}");

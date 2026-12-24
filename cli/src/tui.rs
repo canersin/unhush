@@ -3,7 +3,7 @@
 mod look;
 mod traffic;
 
-use crate::{other_zapret, root_command, Done};
+use crate::{other_zapret, root_command, run_as_root, Done};
 use look::{graph, meter, Look};
 use ratatui::{
     crossterm::{
@@ -28,12 +28,14 @@ use unhush_core::{
     backend::{Real, World},
     config::AppMode,
     i18n::Lang,
-    model::{issue_url, parse_domain, problem_report, quick, valid_ports, ListMode, Model, Outcome, Power, Settings, Share, SiteState},
+    model::{issue_url, parse_domain, problem_report, quick, valid_ports, ListMode, Model, Outcome, Power, Settings, Share, SiteState, Why},
     names,
     presets::PRESETS,
     strategy,
     system::{self, open_page},
-    update, VERSION,
+    update,
+    why::Fix,
+    VERSION,
 };
 use unhush_palette::{MonetPaletteKind, MonetTheme};
 
@@ -91,6 +93,9 @@ enum Act {
     AskShare,
     /// Yeni surumun sayfasi
     Update,
+    /// "Neden acilmiyor?" ve bulunan nedenin cozumu
+    Why,
+    Fix,
     /// Sonraki (1) ya da onceki (-1) renk temasi
     Theme(i8),
     Edit(Field),
@@ -159,6 +164,8 @@ struct Tui {
     message: String,
     /// Onaylandi: ekran birakilip root olarak calistirilacak
     root: Option<Service>,
+    /// Ekran birakilip calistirilacak komut: cakisan programin servisini kapatir
+    stop: Option<Vec<String>>,
     /// Degisiklik servise henuz ulasmamis olabilir: cikis onu bekler
     owes: bool,
     quit: bool,
@@ -226,6 +233,7 @@ impl Tui {
             report: None,
             message: String::new(),
             root: None,
+            stop: None,
             owes: false,
             quit: false,
             started: Instant::now(),
@@ -259,6 +267,9 @@ impl Tui {
                     Event::Mouse(m) => self.mouse(m),
                     _ => {}
                 }
+            }
+            if let Some(command) = self.stop.take() {
+                self.stop_program(&command, terminal);
             }
             if let Some(service) = self.root.take() {
                 self.as_root(service, terminal);
@@ -312,6 +323,16 @@ impl Tui {
     /// Yarida kalan arama motoru deneme ayariyla birakir; once onun bitmesi beklenir.
     fn done(&self) -> bool {
         self.quit && !self.owes && !self.model.finding()
+    }
+
+    /// Cakisan programin servisini kapatir; parolayi terminalde sudo sorar.
+    fn stop_program(&mut self, command: &[String], terminal: &mut DefaultTerminal) {
+        let l = self.s.lang;
+        leave();
+        let done = run_as_root(command, l);
+        *terminal = enter();
+        self.message = done.err().unwrap_or_default();
+        self.model.explain(&self.s);
     }
 
     /// Parolayi sudo/doas normal terminalde kendisi sorar; bu ekran onu hic gormez.
@@ -395,6 +416,7 @@ impl Tui {
             KeyCode::Char('f') => return self.act(if self.model.finding() { Act::CancelFind } else { Act::Find { deep: false } }),
             KeyCode::Char('d') => return self.act(Act::Find { deep: true }),
             KeyCode::Char('r') => return self.act(Act::Check),
+            KeyCode::Char('w') => return self.act(if self.model.fix_offered().is_some() { Act::Fix } else { Act::Why }),
             KeyCode::Char('a') => return self.act(Act::Edit(Field::Site)),
             KeyCode::Char('m') => return self.act(Act::Mode),
             KeyCode::Char('l') => return self.act(Act::Lang),
@@ -528,6 +550,7 @@ impl Tui {
             act,
             Act::None
                 | Act::CancelFind
+                | Act::Why
                 | Act::Check
                 | Act::Lang
                 | Act::Report
@@ -591,6 +614,14 @@ impl Tui {
                 let page = update::page();
                 self.message = if open_page(&page) { l.t("Tarayıcıda açıldı.", "Opened in your browser.").into() } else { page };
             }
+            Act::Why if !self.model.busy() => self.model.explain(&self.s),
+            Act::Fix if !self.model.busy() => match self.model.fix(&mut self.s) {
+                Some(Fix::Setup) => self.confirm = Some(Service::Install),
+                Some(Fix::Find { .. }) => self.focus = 2,
+                Some(Fix::Stop(command)) => self.stop = Some(command),
+                _ => {}
+            },
+            Act::Why | Act::Fix => self.message = wait.into(),
             Act::Theme(by) => {
                 let all = MonetPaletteKind::ALL;
                 let now = all.iter().position(|k| *k == self.palette()).unwrap_or(0) as i32;
@@ -647,6 +678,12 @@ impl Tui {
             .key("r")
             .note(l.t("Açıkken dakikada bir kendiliğinden de denenir.", "While on, this also happens by itself every minute."));
         let mut rows = vec![power.tone(if on { Tone::Bad } else { Tone::Ok }), find, check];
+        rows.push(match m.fix_offered() {
+            Some(fix) => row(fix.label(l), "", Act::Fix).key("w").tone(Tone::Warn),
+            None => row(if m.why == Some(Why::Looking) { l.t("Bakılıyor…", "Looking…") } else { l.t("Neden açılmıyor?", "Why won't it open?") }, "", Act::Why)
+                .key("w")
+                .note(l.t("Bütün kontrolleri yapar, sorunu ve çözümünü söyler.", "Runs every check, then tells you the problem and how to fix it.")),
+        });
         if m.asks_share(&self.s) {
             let note = l.t(
                 "Aynı sağlayıcıyı kullananlara yardım eder. Sağlayıcı ve ülke de kaydedilir; IP adresin ve site listen kaydedilmez.",
@@ -821,10 +858,16 @@ impl Tui {
         }
     }
 
+    fn explained(&self) -> bool {
+        matches!(self.model.why, Some(Why::Found(_)))
+    }
+
     /// Dikkat gerektiren tek sey; uzun ayrinti yerine ilk satirlari
     fn problem(&self) -> Option<String> {
         let (l, m) = (self.s.lang, &self.model);
-        let text = if let Some(e) = &m.error {
+        let text = if let Some(Why::Found(cause)) = &m.why {
+            cause.text(l)
+        } else if let Some(e) = &m.error {
             names::error(e, l)
         } else if let Some(log) = &m.crashed {
             format!("{}\n{log}", l.t("Motor kendiliğinden kapandı.", "The engine stopped by itself."))
@@ -912,7 +955,10 @@ impl Tui {
         } else {
             let wide = body.width >= 112 && !self.traffic.card.is_empty();
             let log = if body.height >= 34 { 7 } else { 0 };
-            let [top, middle, bottom] = Layout::vertical([Constraint::Length(9), Constraint::Min(0), Constraint::Length(log)]).areas(body);
+            // Cerceve, baslik, bosluk ve dugmeler; bulunan neden uzun olabilir
+            let text = if self.explained() { self.problem().map_or(1, |p| p.chars().count() as u16 / 34 + 1) } else { 1 };
+            let height = (self.actions().len() as u16 + 4 + text).clamp(9, body.height - 10);
+            let [top, middle, bottom] = Layout::vertical([Constraint::Length(height), Constraint::Min(0), Constraint::Length(log)]).areas(body);
             let [status, results, net] = Layout::horizontal(if wide {
                 [Constraint::Length(44), Constraint::Fill(1), Constraint::Fill(1)]
             } else {
@@ -982,7 +1028,8 @@ impl Tui {
         let (title, tone, hint) = self.status();
         let mut inner = self.frame(f, area, "¹", "unhush", VERSION.into(), self.focus == 0);
         let on = matches!(self.model.power, Power::On | Power::Starting);
-        if inner.width >= 38 && inner.height >= 7 {
+        // Nedenin tamami okunsun diye cizim yerini birakir
+        if inner.width >= 38 && inner.height >= 7 && !self.explained() {
             let [face, _, rest] = Layout::horizontal([Constraint::Length(15), Constraint::Length(1), Constraint::Min(0)]).areas(inner);
             let color = if on { self.look.accent } else { self.look.muted };
             let art = if on { look::FACE_ON } else { look::FACE_OFF };
@@ -1151,6 +1198,7 @@ impl Tui {
             ("f", l.t("uygun yöntemi bul, ararken durdur", "find what works, stop while searching")),
             ("d", l.t("derin ara: daha çok yöntem, birkaç dakika", "deep search: more methods, a few minutes")),
             ("r", l.t("siteleri şimdi dene", "check the sites now")),
+            ("w", l.t("neden açılmıyor? bul ve düzelt", "why won't it open? find out and fix it")),
             ("a", l.t("site ekle", "add a site")),
             ("x", l.t("seçili siteyi sil", "remove the selected site")),
             ("m", l.t("whitelist (yalnız bunlar) / blacklist (bunlar hariç)", "whitelist (only these) / blacklist (all except these)")),
@@ -1252,6 +1300,12 @@ mod tests {
         fn conflicts(&self) -> Vec<Finding> {
             vec![]
         }
+        fn dead_dns(&self) -> bool {
+            false
+        }
+        fn missing(&self) -> Option<system::Check> {
+            None
+        }
         fn check(&self, _: &str, _: Duration, _: bool, _: bool) -> Site {
             if self.check_at("", &[], Duration::ZERO, true) {
                 Site::Open
@@ -1338,6 +1392,24 @@ mod tests {
         assert!(!t.done(), "kapatma istegi servise ulasmadan cikilmamali");
         until(&mut t, |t| t.done());
         assert_eq!(t.model.power, Power::Off);
+    }
+
+    #[test]
+    fn why_leads_to_a_search_and_then_to_open_sites() {
+        let mut t = open(Fake { works: quick()[2].id, ..Fake::default() }, Lang::En);
+        press(&mut t, KeyCode::Char('w'));
+        until(&mut t, |t| !t.model.busy());
+        assert!(screen(&mut t, 100, 40).contains("Unhush is off."));
+        press(&mut t, KeyCode::Char('w'));
+        until(&mut t, |t| t.model.power == Power::On && !t.model.busy());
+        assert_eq!(t.model.fix_offered(), Some(Fix::Find { deep: false }));
+        press(&mut t, KeyCode::Char('w'));
+        until(&mut t, |t| !t.model.busy());
+        assert_eq!((t.s.strategy.as_str(), t.model.power, &t.model.why), (quick()[2].id, Power::On, &None));
+        choose(&mut t, Act::Why);
+        until(&mut t, |t| !t.model.busy());
+        let s = screen(&mut t, 100, 40);
+        assert!(s.contains("The sites open from here") && s.contains("start it again."), "{s}");
     }
 
     #[test]

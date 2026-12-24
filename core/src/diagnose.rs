@@ -21,14 +21,14 @@ pub enum Kind {
 pub struct Finding {
     pub kind: Kind,
     pub name: &'static str,
-    /// Linux: programi baslatan systemd servisini kalici kapatan komut. Yalniz gosterilir, calistirilmaz.
-    pub stop: Option<String>,
+    /// Linux: programi baslatan systemd servisini kalici kapatan komut. Yalniz kullanici dugmeye basarsa calistirilir.
+    pub stop: Option<Vec<String>>,
 }
 
 #[derive(Default)]
 struct Process {
     name: String,
-    stop: Option<String>,
+    stop: Option<Vec<String>>,
 }
 
 /// Surec adinin basi (kucuk harf), gorunen ad
@@ -143,22 +143,28 @@ fn nobody_answers(at: std::net::SocketAddr) -> bool {
     ask().is_err_and(|e| e.kind() == std::io::ErrorKind::ConnectionRefused)
 }
 
-/// Acik bir VPN karti var mi: `tun` ya da WireGuard
+/// Acik bir VPN karti var mi: `tun` ya da WireGuard. Sanal makinelerin `tap` kartlari ve yalniz kendi agini tasiyan
+/// Tailscale sayilmaz.
 fn tunnel(cards: &std::path::Path) -> bool {
     let wireguard = |dir: &std::path::Path| std::fs::read_to_string(dir.join("uevent")).is_ok_and(|t| t.contains("DEVTYPE=wireguard"));
-    std::fs::read_dir(cards).into_iter().flatten().flatten().any(|c| c.path().join("tun_flags").exists() || wireguard(&c.path()))
+    std::fs::read_dir(cards).into_iter().flatten().flatten().any(|c| {
+        let tun = std::fs::read_to_string(c.path().join("tun_flags")).ok().and_then(|f| u32::from_str_radix(f.trim().trim_start_matches("0x"), 16).ok());
+        !c.file_name().to_string_lossy().starts_with("tailscale") && (tun.is_some_and(|f| f & 1 != 0) || wireguard(&c.path()))
+    })
 }
 
 /// "0::/system.slice/zapret.service" -> bu servisi kalici kapatan komut
 #[cfg(any(target_os = "linux", target_os = "android", test))]
-fn stop_command(cgroup: &str) -> Option<String> {
+fn stop_command(cgroup: &str) -> Option<Vec<String>> {
     let path = cgroup.lines().find_map(|l| l.strip_prefix("0::"))?;
     let unit = path.rsplit('/').find(|p| p.ends_with(".service"))?;
-    let plain = unit.chars().all(|c| c.is_ascii_alphanumeric() || "-_.@:".contains(c));
+    // Root olarak calisacak: secenek gibi okunabilecek ad kabul edilmez
+    let plain = !unit.starts_with('-') && unit.chars().all(|c| c.is_ascii_alphanumeric() || "-_.@:".contains(c));
+    let command = |args: &[&str]| Some(args.iter().map(|a| a.to_string()).collect());
     match path {
         _ if !plain || unit.starts_with("app-") || unit.starts_with("user@") => None, // oturumdaki uygulama, servis degil
-        p if p.starts_with("/system.slice/") => Some(format!("sudo systemctl disable --now {unit}")),
-        p if p.contains("/user@") => Some(format!("systemctl --user disable --now {unit}")),
+        p if p.starts_with("/system.slice/") => command(&["systemctl", "disable", "--now", unit]),
+        p if p.contains("/user@") => command(&["systemctl", "--user", "disable", "--now", unit]),
         _ => None,
     }
 }
@@ -232,7 +238,7 @@ impl Finding {
                 "Şu an çalışıyor. Yalnız durdurursan bilgisayar açılınca geri gelir; kalıcı kapatmak için:",
                 "It is running now. If you only stop it, it comes back at the next boot; to turn it off for good:",
             );
-            format!(" {how} {c}")
+            format!(" {how} {}", crate::system::manual(c))
         });
         format!("{}: {why}{}", self.name, stop.unwrap_or_default())
     }
@@ -288,9 +294,9 @@ mod tests {
 
     #[test]
     fn says_how_to_turn_a_service_off() {
-        assert_eq!(stop_command("0::/system.slice/zapret.service\n").unwrap(), "sudo systemctl disable --now zapret.service");
+        assert_eq!(stop_command("0::/system.slice/zapret.service\n").unwrap().join(" "), "systemctl disable --now zapret.service");
         assert_eq!(
-            stop_command("0::/user.slice/user-1000.slice/user@1000.service/app.slice/byedpi.service").unwrap(),
+            stop_command("0::/user.slice/user-1000.slice/user@1000.service/app.slice/byedpi.service").unwrap().join(" "),
             "systemctl --user disable --now byedpi.service"
         );
         for other in [
@@ -298,6 +304,7 @@ mod tests {
             "0::/",
             "0::/user.slice/user-1000.slice/session-2.scope",
             "0::/system.slice/a b;c.service",
+            "0::/system.slice/--root=x.service",
             "0::/user.slice/user-1000.slice/user@1000.service/app.slice/app-warp@1.service",
         ] {
             assert_eq!(stop_command(other), None, "{other}");

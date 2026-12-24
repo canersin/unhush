@@ -5,6 +5,7 @@ use crate::{
     config::ConfigError,
     proto::ServiceError,
     strategy::{Family, Strategy},
+    system::RootError,
 };
 
 pub fn strategy(s: &Strategy, l: Lang) -> String {
@@ -59,6 +60,20 @@ pub fn error(e: &ServiceError, l: Lang) -> String {
         ServiceError::Engine(d) => with(l.t("Motor başlatılamadı.", "The engine could not start."), d),
         ServiceError::Superseded => l.t("Yeni bir istek geldiği için bırakıldı.", "Dropped because of a newer request.").into(),
         ServiceError::Io(d) => with(l.t("Serviste bir hata oldu.", "The service hit an error."), d),
+    }
+}
+
+/// Yetki isteyen isin neden olmadigi; gerekirse kullanicinin calistiracagi komut
+pub fn root_error(e: &RootError, l: Lang) -> String {
+    match e {
+        RootError::Manual(command) => {
+            format!(
+                "{}\n{command}",
+                l.t("İzin penceresi açılamadı. Şu komutu terminalde çalıştır:", "The permission window could not be opened. Run this in a terminal:")
+            )
+        }
+        RootError::Cancelled => l.t("İzin verilmedi, bir şey değişmedi.", "Permission was not given; nothing changed.").into(),
+        RootError::Failed(d) => format!("{}\n{d}", l.t("Yapılamadı.", "It did not work.")),
     }
 }
 

@@ -16,7 +16,7 @@ use unhush_core::{
     diagnose, engine_version,
     i18n::Lang,
     isp,
-    model::{issue_url, problem_report, share_report, Finder, Model},
+    model::{issue_url, problem_report, share_report, Finder, Model, Why},
     names,
     net::Site,
     presets::{Preset, PRESETS},
@@ -24,7 +24,9 @@ use unhush_core::{
     settings::Settings,
     share, strategy,
     system::{self, open_page},
-    transfer, update, VERSION,
+    transfer, update,
+    why::{Cause, Fix},
+    VERSION,
 };
 
 const HELP_EN: &str = "Opens blocked sites.
@@ -34,6 +36,7 @@ const HELP_EN: &str = "Opens blocked sites.
   unhush on | off          turn on or off
   unhush status [--json]   what is running
   unhush test              check whether your sites open
+  unhush why [--fix]       why sites do not open, and fix it
   unhush doctor            check the system and look for conflicts
   unhush report [--github] print a problem report, or open it on GitHub
   unhush setup [--yes]     (Linux) install the background service
@@ -68,6 +71,7 @@ const HELP_TR: &str = "Engelli siteleri açar.
   unhush on | off          açar ya da kapatır
   unhush status [--json]   ne çalışıyor
   unhush test              sitelerin açılıp açılmadığına bakar
+  unhush why [--fix]       sitelerin neden açılmadığını bulur, istersen düzeltir
   unhush doctor            sistemi denetler, çakışan programları arar
   unhush report [--github] sorun raporunu yazar ya da GitHub'da açar
   unhush setup [--yes]     (Linux) arka plan servisini kurar
@@ -109,7 +113,10 @@ fn main() -> ExitCode {
     match cli.run(&args.iter().map(String::as_str).collect::<Vec<_>>()) {
         Ok(()) => ExitCode::SUCCESS,
         Err(e) => {
-            eprintln!("{e}");
+            // Bos: neden zaten yazildi
+            if !e.is_empty() {
+                eprintln!("{e}");
+            }
             ExitCode::FAILURE
         }
     }
@@ -118,14 +125,19 @@ fn main() -> ExitCode {
 /// Yanimizdaki servis programini root olarak calistirir. Parolayi sudo/doas kendisi sorar.
 fn root_command(action: &str, l: Lang) -> Done {
     let exe = system::service_exe().ok_or("unhush-service?")?;
-    let status = |p: &std::path::Path, args: &[&str]| std::process::Command::new(p).args(args).status().map_err(|e| e.to_string());
-    let service = exe.display().to_string();
-    // Root isek dogrudan olur; degilsek servis programi ilk denetimde durur
+    run_as_root(&[exe.display().to_string(), action.into()], l)
+}
+
+/// Kabuk kullanilmaz.
+fn run_as_root(command: &[String], l: Lang) -> Done {
+    let status = |c: &[String]| std::process::Command::new(&c[0]).args(&c[1..]).status().map_err(|e| e.to_string());
+    let own = command.iter().any(|a| a == "--user"); // kullanicinin kendi servisi
+                                                     // Root isek dogrudan olur; degilsek servis programi ilk denetimde durur
     let root = is_root();
     let done = match ["sudo", "doas"].iter().find_map(|p| system::program(p)) {
-        _ if root => status(&exe, &[action])?,
-        Some(p) => status(&p, &[&service, action])?,
-        None => return Err(format!("{} {}", l.t("Root olarak çalıştır:", "Run as root:"), system::manual(&[service, action.into()]))),
+        _ if root || own => status(command)?,
+        Some(p) => status(&[&[p.display().to_string()], command].concat())?,
+        None => return Err(format!("{} {}", l.t("Root olarak çalıştır:", "Run as root:"), system::manual(command))),
     };
     if !done.success() {
         return Err(l.t("Olmadı.", "It did not work.").into());
@@ -138,6 +150,18 @@ fn other_zapret(l: Lang) -> Option<String> {
     let text =
         l.t("başka bir zapret kurulu. Dokunulmayacak; ikisini birlikte çalıştırma.", "another zapret is installed. It will be left alone; do not run both.");
     system::other_zapret().map(|p| format!("! {p}: {text}"))
+}
+
+/// Terminal yoksa yanit hayirdir.
+fn ask(question: &str) -> bool {
+    if !std::io::stdin().is_terminal() {
+        return false;
+    }
+    print!("{question} ");
+    let _ = std::io::stdout().flush();
+    let mut answer = String::new();
+    let _ = std::io::stdin().read_line(&mut answer);
+    ["e", "evet", "y", "yes"].contains(&answer.trim().to_lowercase().as_str())
 }
 
 fn is_root() -> bool {
@@ -192,6 +216,8 @@ impl Cli {
                 self.call(&Request::Status)?;
                 self.test()
             }
+            ["why"] => self.why(false),
+            ["why", "--fix"] => self.why(true),
             ["doctor"] => self.doctor(),
             ["report"] => {
                 say(self.report());
@@ -493,11 +519,7 @@ impl Cli {
             if !std::io::stdin().is_terminal() {
                 return Err(l.t("Onay gerekli: unhush setup --yes", "Confirmation needed: unhush setup --yes").into());
             }
-            print!("{} ", l.t("Kurulsun mu? [e/H]", "Install? [y/N]"));
-            let _ = std::io::stdout().flush();
-            let mut answer = String::new();
-            let _ = std::io::stdin().read_line(&mut answer);
-            if !["e", "evet", "y", "yes"].contains(&answer.trim().to_lowercase().as_str()) {
+            if !ask(l.t("Kurulsun mu? [e/H]", "Install? [y/N]")) {
                 return Err(l.t("Bir şey değişmedi.", "Nothing changed.").into());
             }
         }
@@ -521,6 +543,48 @@ impl Cli {
             model.tick(start.elapsed().as_secs_f64(), &mut settings);
         }
         problem_report(&settings, &model)
+    }
+
+    /// Nedeni soyler; istenirse duzeltip yeniden bakar.
+    fn why(&mut self, yes: bool) -> Done {
+        let l = self.l;
+        let mut model = Model::new(|| {}, Real);
+        let start = Instant::now();
+        let wait = |model: &mut Model, s: &mut Settings, done: &dyn Fn(&Model) -> bool| {
+            let from = start.elapsed();
+            while !done(model) && start.elapsed() - from < Duration::from_secs(90) {
+                thread::sleep(Duration::from_millis(50));
+                model.tick(start.elapsed().as_secs_f64(), s);
+            }
+        };
+        wait(&mut model, &mut self.s, &|m| m.reachable.is_some() && !m.busy());
+        // Her duzeltmeden sonra baska bir neden cikabilir
+        for _ in 0..4 {
+            model.explain(&self.s);
+            wait(&mut model, &mut self.s, &|m| matches!(m.why, Some(Why::Found(_))));
+            let Some(Why::Found(cause)) = model.why.clone() else { return Err(l.t("Yanıt gelmedi.", "No answer came.").into()) };
+            say(cause.text(l));
+            if let Some(e) = &model.error {
+                say(names::error(e, l));
+            }
+            let Some(fix) = cause.fix() else {
+                return if cause == Cause::Fine { Ok(()) } else { Err(String::new()) };
+            };
+            if !yes && !ask(&format!("{}? {}", fix.label(l), l.t("[e/H]", "[y/N]"))) {
+                return Err(String::new());
+            }
+            match fix {
+                Fix::Find { deep } => return self.find(deep),
+                Fix::Setup => return self.setup(yes),
+                Fix::Stop(command) => run_as_root(&command, l)?,
+                Fix::Start | Fix::SecureDns => {
+                    model.fix(&mut self.s);
+                    self.save()?;
+                    wait(&mut model, &mut self.s, &|m| matches!(m.why, Some(Why::Found(_))) && !m.busy());
+                }
+            }
+        }
+        Err(String::new())
     }
 
     fn doctor(&self) -> Done {
@@ -597,7 +661,7 @@ impl Cli {
         let l = self.l;
         let was_on = self.call(&Request::Status)?.running;
         let live = std::io::stdout().is_terminal();
-        let total = candidates(deep).len();
+        let mut total = candidates(deep).len();
         let (mut tried, mut result, mut error) = (vec![], (Outcome::Cancelled, None), None);
         if live {
             print!("{}", l.t("Deneniyor…", "Trying…"));
@@ -605,6 +669,7 @@ impl Cli {
         }
         self.work(Command::Find { config: self.s.engine_config(), timeout: self.s.timeout(), was_on, deep }, |e| {
             match e {
+                Event::Order(ids) => total = ids.len(),
                 Event::Tried(t) => {
                     tried.push(t);
                     let n = tried.len();
@@ -637,7 +702,7 @@ impl Cli {
             (outcome, _) => Err(names::outcome(outcome, deep, l).1.into()),
         };
         if live && std::io::stdin().is_terminal() {
-            self.offer_share(Finder { deep, results: tried, outcome: Some(result.0) })?;
+            self.offer_share(Finder { deep, results: tried, outcome: Some(result.0), ..Finder::default() })?;
         }
         done
     }

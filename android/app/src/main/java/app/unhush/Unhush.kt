@@ -10,7 +10,6 @@ import android.content.Intent
 import android.net.ConnectivityManager
 import android.net.LinkProperties
 import android.net.Network
-import android.net.Uri
 import android.os.Build
 import android.os.Handler
 import android.os.HandlerThread
@@ -80,9 +79,9 @@ object Unhush {
         val manager = app.getSystemService(NotificationManager::class.java)
         if (!manager.areNotificationsEnabled()) return
         manager.createNotificationChannel(NotificationChannel("update", s.t("Yeni sürüm", "New version"), NotificationManager.IMPORTANCE_DEFAULT))
-        val open = PendingIntent.getActivity(app, 2, Intent(Intent.ACTION_VIEW, Uri.parse(s.updatePage)), PendingIntent.FLAG_IMMUTABLE)
+        val open = PendingIntent.getActivity(app, 2, Intent(app, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE)
         val n = Notification.Builder(app, "update").setSmallIcon(R.drawable.face).setContentTitle("Unhush $version")
-            .setContentText(s.t("Yeni sürüm çıktı. İndirmek için dokun.", "A new version is out. Tap to download.")).setContentIntent(open).setAutoCancel(true)
+            .setContentText(s.t("Yeni sürüm çıktı. Güncellemek için dokun.", "A new version is out. Tap to update.")).setContentIntent(open).setAutoCancel(true)
         manager.notify(2, n.build())
         seen.edit().putString("seen", version).apply()
     }
@@ -112,6 +111,8 @@ object Unhush {
         // Root yöneticisi yanıtı bekletebilir: durum okuyan iş parçacığı beklemesin
         thread { rootAsk.value = if (Native.mode(on) || !on) RootAsk.No else RootAsk.Refused }
     }
+
+    fun download() = worker.post { Native.download() }
 
     fun retryRoot() = worker.post { Native.retryRoot() }
 

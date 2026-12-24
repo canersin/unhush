@@ -18,6 +18,9 @@ object Native {
     @JvmStatic external fun issue(): String
     @JvmStatic external fun palettes(): String
 
+    /** Yeni sürümü indirir; ilerleme `state` içinde */
+    @JvmStatic external fun download()
+
     /** Çalışan ayar, başkasına verilecek kod olarak */
     @JvmStatic external fun export(): String
 

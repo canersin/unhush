@@ -14,7 +14,15 @@ use crate::{
     widgets::*,
 };
 use eframe::egui::{self, vec2, Layout, RichText, Sense, Ui};
-use unhush_core::{apps, config::AppMode, diagnose, names, presets::PRESETS, strategy, transfer, update};
+use unhush_core::{
+    apps,
+    config::AppMode,
+    diagnose, names,
+    presets::PRESETS,
+    strategy, transfer,
+    update::{self, Download},
+    why::{Cause, Fix},
+};
 
 pub fn show(app: &mut App, ui: &mut Ui) {
     let l = app.settings.lang;
@@ -95,7 +103,8 @@ fn home(app: &mut App, ui: &mut Ui, l: Lang) {
             });
         }
     }
-    for f in app.model.conflicts.iter().filter(|f| f.kind == diagnose::Kind::Dns) {
+    // Neden sorulduysa yaniti asagidaki kartta
+    for f in app.model.conflicts.iter().filter(|f| f.kind == diagnose::Kind::Dns && app.model.why.is_none()) {
         notice(ui, Icon::Warning, pal().warn, &f.text(l));
     }
     if let Some(e) = &app.model.error {
@@ -118,6 +127,60 @@ fn home(app: &mut App, ui: &mut Ui, l: Lang) {
         home_sites(app, ui, l);
         home_method(app, ui, l);
     }
+    why(app, ui, l);
+}
+
+/// "Neden acilmiyor?": tek neden, varsa tek dugmelik cozum. Sorun yokken gorunmez.
+fn why(app: &mut App, ui: &mut Ui, l: Lang) {
+    let m = &app.model;
+    let blocked = m.power == Power::On && (m.any(SiteState::Blocked) || m.any(SiteState::Dns));
+    let dead = m.conflicts.iter().any(|f| f.kind == diagnose::Kind::Dns);
+    let trouble = blocked || dead || m.error.is_some() || m.crashed.is_some() || m.reachable == Some(false) || m.why.is_some();
+    if !trouble || m.finding() || m.adapting || m.reachable.is_none() {
+        return;
+    }
+    let (found, looking) = match &m.why {
+        Some(Why::Found(c)) => (Some(c.clone()), false),
+        Some(Why::Looking) => (None, true),
+        None => (None, false),
+    };
+    let fix = m.fix_offered();
+    let stop_error = m.stop_error.clone();
+    let free = !m.busy();
+    card(ui, |ui| {
+        ui.label(RichText::new(l.t("Neden açılmıyor?", "Why won't it open?")).size(15.0));
+        match &found {
+            Some(c) => {
+                let (icon, color) = if *c == Cause::Fine { (Icon::CheckCircle, pal().ok) } else { (Icon::Warning, pal().warn) };
+                notice(ui, icon, color, &c.text(l));
+            }
+            None if looking => muted(ui, l.t("Bakılıyor, birkaç saniye sürer…", "Looking, this takes a few seconds…")),
+            None => muted(ui, l.t("Bütün kontrolleri yapar, sorunu ve çözümünü söyler.", "Runs every check, then tells you the problem and how to fix it.")),
+        }
+        if let Some(e) = &stop_error {
+            problem(ui, l, "stop", &names::root_error(e, l));
+        }
+        ui.add_space(4.0);
+        ui.horizontal_wrapped(|ui| {
+            ui.add_enabled_ui(free, |ui| {
+                if let Some(fix) = &fix {
+                    if pill(ui, Kind::Filled, None, fix.label(l), 0.0).clicked() {
+                        match app.model.fix(&mut app.settings) {
+                            Some(Fix::Setup) => app.page = Page::System,
+                            Some(Fix::Find { .. }) => app.page = Page::Strategies,
+                            Some(Fix::Stop(command)) => app.model.stop_program(command, &app.settings),
+                            _ => {}
+                        }
+                    }
+                }
+                let again = if found.is_some() { l.t("Yeniden bak", "Look again") } else { l.t("Nedenini bul", "Find out why") };
+                let kind = if fix.is_some() { Kind::Outline } else { Kind::Filled };
+                if pill(ui, kind, None, again, 0.0).clicked() {
+                    app.model.explain(&app.settings);
+                }
+            });
+        });
+    });
 }
 
 /// Iki ana sayfa karti yan yanayken esit boyda dursun: baslik ve site satirlari kadar.
@@ -761,11 +824,35 @@ fn update_notice(app: &App, ui: &mut Ui, l: Lang) {
     if let Some(v) = app.update.get() {
         card(ui, |ui| {
             let title = format!("{} {v}", l.t("Yeni sürüm var:", "New version available:"));
-            setting(ui, &title, l.t("İndirme sayfası tarayıcıda açılır.", "Opens the download page in your browser."), 120.0, |ui| {
-                if pill(ui, Kind::Filled, None, l.t("İndir", "Download"), 0.0).clicked() {
-                    ui.ctx().open_url(egui::OpenUrl::new_tab(update::page()));
-                }
+            let state = update::download_state();
+            let text = match &state {
+                Download::Loading(n) => format!("{} %{n}", l.t("İndiriliyor…", "Downloading…")),
+                Download::Ready(_) => l.t("İndi. Kurulum başlayınca Unhush kapanır.", "Downloaded. Unhush closes when the installer starts.").into(),
+                Download::Failed => l.t("İndirilemedi. Yeniden dene ya da sayfadan indir.", "The download failed. Try again, or use the download page.").into(),
+                Download::Idle if update::FILE.is_some() => l.t("İndirilir ve kurulum başlar.", "Downloads it and starts the installer.").into(),
+                Download::Idle => l.t("İndirme sayfası tarayıcıda açılır.", "Opens the download page in your browser.").to_owned(),
+            };
+            let ctx = ui.ctx().clone();
+            setting(ui, &title, &text, 120.0, |ui| {
+                let label = if matches!(state, Download::Ready(_)) { l.t("Kur", "Install") } else { l.t("İndir", "Download") };
+                ui.add_enabled_ui(!matches!(state, Download::Loading(_)), |ui| {
+                    if pill(ui, Kind::Filled, None, label, 0.0).clicked() {
+                        match &state {
+                            Download::Ready(file) => crate::app::open_installer(file),
+                            _ if update::FILE.is_some() => update::download(move || {
+                                if let Download::Ready(file) = update::download_state() {
+                                    crate::app::open_installer(&file);
+                                }
+                                ctx.request_repaint();
+                            }),
+                            _ => ctx.open_url(egui::OpenUrl::new_tab(update::page())),
+                        }
+                    }
+                });
             });
+            if state == Download::Failed && pill(ui, Kind::Outline, None, l.t("İndirme sayfası", "Download page"), 0.0).clicked() {
+                ui.ctx().open_url(egui::OpenUrl::new_tab(update::page()));
+            }
         });
     }
 }

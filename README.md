@@ -34,6 +34,8 @@ It runs on Linux, Windows, macOS, Android, OpenWrt and Entware routers, and Free
 - **Finds what works for you.** Tests methods against the sites you chose and checks the winner three times.
 - **Adapts.** If sites stop opening on a new network, it searches again by itself and remembers the result for that provider.
 - **Encrypted DNS**, so the provider cannot hand out wrong addresses. If a local DNS program such as dnscrypt-proxy stops, Unhush answers in its place.
+- **"Why won't it open?"** runs every check and gives one answer, with a button that fixes it when that is possible.
+- **Updates from inside the app** on Windows and Android. The download is checked against GitHub's checksum before it is installed.
 - **Share a working setup** as a code or a file, between computers and phones.
 - **Whitelist or blacklist.** By default only the sites you list are touched. Ready-made groups for Discord, Roblox, YouTube, Instagram, X, Reddit, Wikipedia and more.
 - **Pick the apps.** Apply it to every app, only the ones you pick, or all but those. Linux with systemd and nftables, Windows and Android.
@@ -227,6 +229,7 @@ unhush on                # or: off
 unhush add youtube example.com
 unhush mode except       # everything except the listed sites
 unhush apps add discord  # pick an app, then: unhush apps only | except | all
+unhush why               # why sites do not open, and fix it
 unhush export            # your setup as a code; use one with: unhush import CODE
 unhush update            # is there a newer version
 unhush test              # exits with 0 only if every site opens
@@ -309,6 +312,7 @@ There is no telemetry and no account. Unhush talks to these services, and only f
 - Cloudflare for your public IP address, then Team Cymru's public DNS records to turn its first three parts into a provider name
 - GitHub, a few times a day, to see whether there is a newer version (not for pacman installs, and not from the plain command line)
 - When a search ends, Unhush may offer to send the result. Nothing is sent unless you press **Send**, and **Details** shows the exact text. Your country and provider name are saved with it; your IP address, site list and user name are not. `unhush set ask-share off` stops the question
+- When a search starts, the same server is asked which methods worked for others on your provider. Only the engine's name is sent; your IP address is not stored
 - The sites on your list, to test whether they open
 
 With "Adapt when the network changes" off, the provider is looked up only when you run `unhush doctor`.

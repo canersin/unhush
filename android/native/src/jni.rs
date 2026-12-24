@@ -115,6 +115,7 @@ extern "system" fn Java_app_unhush_Native_init(mut env: JNIEnv, class: JClass, d
     let host = Host { dir: dir.join("service"), active: Box::new(active) };
     let _ = ENV.set(Env { embedded: Embedded::start(host, files.clone()), files });
     *app() = build(settings);
+    update::clean();
     update::watch(|v| {
         let _ = UPDATE.set(v);
         changed();
@@ -198,6 +199,13 @@ extern "system" fn Java_app_unhush_Native_preview<'a>(mut env: JNIEnv<'a>, _: JC
     let code = text(&mut env, &code);
     let what = app().as_ref().map(|a| preview(&code, &a.settings).to_string()).unwrap_or_else(|| "null".into());
     give(&env, what)
+}
+
+/// Yeni surumu uygulamanin kendi klasorune indirir ve ozetini dogrular; ilerleme durumda gorunur.
+#[no_mangle]
+extern "system" fn Java_app_unhush_Native_download(_: JNIEnv, _: JClass) {
+    update::download(changed);
+    changed();
 }
 
 #[no_mangle]

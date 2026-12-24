@@ -200,7 +200,11 @@ fn notify(title: &str, text: &str) {
     }
 }
 
+/// Uygulama kendisi indirebiliyorsa pencere acilir: kart ana sayfada.
 fn open_update() {
+    if update::FILE.is_some() {
+        return spawn(None);
+    }
     system::open_page(&update::page());
 }
 

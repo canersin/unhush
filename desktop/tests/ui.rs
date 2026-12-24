@@ -33,6 +33,8 @@ struct Fake {
     free: bool,
     no_service: bool,
     ip_blocked: bool,
+    /// Acik duran baska bir zapret
+    other: Arc<Mutex<bool>>,
     status: Arc<Mutex<Status>>,
     calls: Arc<Mutex<Vec<Request>>>,
 }
@@ -83,7 +85,21 @@ impl World for Fake {
     fn reachable(&self, _: IpAddr, _: Duration) -> bool {
         !self.ip_blocked
     }
+    fn dead_dns(&self) -> bool {
+        false
+    }
+    fn missing(&self) -> Option<Check> {
+        None
+    }
+    fn stop_program(&self, command: &[String]) -> Result<(), RootError> {
+        assert_eq!(command, stop_zapret());
+        *self.other.lock().unwrap() = false;
+        Ok(())
+    }
     fn conflicts(&self) -> Vec<Finding> {
+        if *self.other.lock().unwrap() {
+            return vec![Finding { kind: Kind::Bypass, name: "zapret", stop: Some(stop_zapret()) }];
+        }
         vec![Finding { kind: Kind::Vpn, name: "Test VPN", stop: None }]
     }
     fn check(&self, _: &str, _: Duration, _: bool, _: bool) -> Site {
@@ -96,6 +112,10 @@ impl World for Fake {
     fn check_at(&self, _: &str, _: &[IpAddr], _: Duration, _: bool) -> bool {
         self.open()
     }
+}
+
+fn stop_zapret() -> Vec<String> {
+    ["systemctl", "disable", "--now", "zapret.service"].map(String::from).to_vec()
 }
 
 fn harness<'a>(size: (f32, f32), lang: Lang) -> Harness<'a, App> {
@@ -185,9 +205,8 @@ fn every_page_fits(size: (f32, f32)) {
                     app.settings.sites.push(format!("{}.example.com", "cok-uzun-bir-alan-adi".repeat(3)));
                     if page == Page::Strategies {
                         let results = quick()[..9].iter().enumerate().map(|(i, s)| Tried { id: s.id, opened: (i % 4) as u8, of: 3 }).collect();
-                        app.model.finder = Some(Finder { deep: false, results, outcome: Some(Outcome::NoneWorked) });
-                        app.model.conflicts =
-                            vec![Finding { kind: Kind::Bypass, name: "zapret", stop: Some("sudo systemctl disable --now zapret.service".into()) }];
+                        app.model.finder = Some(Finder { results, outcome: Some(Outcome::NoneWorked), ..Finder::default() });
+                        app.model.conflicts = vec![Finding { kind: Kind::Bypass, name: "zapret", stop: Some(stop_zapret()) }];
                     }
                     if page == Page::System {
                         app.system.checks = missing_checks();
@@ -256,6 +275,35 @@ fn finder_picks_what_works() {
     let calls = fake.calls.lock().unwrap();
     assert_eq!(calls.iter().filter(|c| matches!(c, Request::Start(_))).count(), 1);
     assert!(matches!(calls.last(), Some(Request::Start(c)) if c.strategy == "oob-mid"));
+}
+
+/// Arkadasin durumu: baska bir zapret acik kalmis, Unhush'inki de yetmiyor.
+#[test]
+fn why_fixes_one_thing_after_another() {
+    let fake = Fake { works: &["oob-mid"], other: Arc::new(Mutex::new(true)), ..Fake::default() };
+    let mut h = with(fake.clone(), (640.0, 900.0), Lang::Tr);
+    let ask = |h: &mut Harness<App>, button: &str| {
+        h.run();
+        assert_fits(h, 640.0, button);
+        h.get_by_label(button).click();
+        h.step();
+        until(h, |a| !a.model.busy());
+        h.run();
+    };
+    h.get_by_label("Başlat").click();
+    until(&mut h, |a| a.model.power == Power::On && !a.model.busy());
+    ask(&mut h, "Nedenini bul");
+    h.get_by_label_contains("zapret");
+    shot(&mut h, "why-other");
+    ask(&mut h, "Kapat ve bir daha açma");
+    assert!(!*fake.other.lock().unwrap());
+    // "Test VPN" yalniz Linux'ta kesin bilinir; orada once o soylenir
+    if cfg!(target_os = "linux") {
+        assert!(h.query_by_label_contains("Test VPN").is_some() && h.state().model.fix_offered().is_none());
+    } else {
+        ask(&mut h, "Uygun ayarı bul");
+        assert_eq!(h.state().settings.strategy, "oob-mid");
+    }
 }
 
 fn finished(a: &App) -> Option<Outcome> {

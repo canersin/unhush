@@ -134,6 +134,57 @@ pub fn get(ip: IpAddr, host: &str, path: &str) -> Option<Vec<u8>> {
     body(&request(ip, host, path, Hello::Small, Duration::from_secs(4), 256 << 10, None)?)
 }
 
+/// GitHub'daki bir dosyayi indirir. Yonlendirme yalniz GitHub'in dosya sunucularina izlenir.
+/// `progress`: inen bayt; false donerse birakilir.
+pub fn download(url: &str, size: u64, progress: impl Fn(u64) -> bool) -> Option<Vec<u8>> {
+    let mut url = url.to_owned();
+    for _ in 0..4 {
+        let (host, path) = github(&url)?;
+        let text = format!("GET {path} HTTP/1.1\r\nHost: {host}\r\nUser-Agent: Unhush\r\nAccept: */*\r\nConnection: close\r\n\r\n");
+        let ips: Vec<IpAddr> = dns::resolve(host).into_iter().filter(|ip| ip.is_ipv4()).take(3).collect();
+        let mut s = ips.iter().find_map(|ip| {
+            let mut s = connect(*ip, host, Duration::from_secs(15))?;
+            s.write_all(text.as_bytes()).ok()?;
+            Some(s)
+        })?;
+        let mut out = vec![];
+        let mut part = vec![0; 64 << 10];
+        // Baslik icin biraz fazlasi
+        while out.len() as u64 <= size + (64 << 10) {
+            match s.read(&mut part) {
+                Ok(0) | Err(_) => break,
+                Ok(n) => out.extend_from_slice(&part[..n]),
+            }
+            if !progress(out.len() as u64) {
+                return None;
+            }
+        }
+        match redirect(&out) {
+            Some(next) => url = next,
+            None => return body(&out).filter(|b| b.len() as u64 == size),
+        }
+    }
+    None
+}
+
+/// "https://sunucu/yol", yalniz GitHub'in sunuculari
+fn github(url: &str) -> Option<(&str, &str)> {
+    let rest = url.strip_prefix("https://")?;
+    let (host, path) = rest.split_at(rest.find('/')?);
+    let ours = host == "github.com" || host.ends_with(".githubusercontent.com");
+    let plain = |s: &str| s.bytes().all(|b| b.is_ascii_graphic());
+    (ours && plain(host) && plain(path)).then_some((host, path))
+}
+
+fn redirect(response: &[u8]) -> Option<String> {
+    let end = response.windows(4).position(|w| w == b"\r\n\r\n")?;
+    let head = std::str::from_utf8(&response[..end]).ok()?;
+    if !matches!(head.split(' ').nth(1)?, "301" | "302" | "307" | "308") {
+        return None;
+    }
+    head.lines().find_map(|l| l.split_once(':').filter(|(k, _)| k.eq_ignore_ascii_case("location")).map(|(_, v)| v.trim().to_owned()))
+}
+
 /// JSON yollar; sunucu 200 derse true.
 pub fn post(ip: IpAddr, host: &str, path: &str, json: &str) -> bool {
     let head = format!(
@@ -298,6 +349,23 @@ mod tests {
         assert_eq!(body(b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n3\r\nabc\r\n2;x\r\nde\r\n0\r\n\r\n").unwrap(), b"abcde");
         assert!(body(b"HTTP/1.1 404 X\r\n\r\nabc").is_none());
         assert!(body(b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\nff\r\nab").is_none());
+    }
+
+    #[test]
+    fn downloads_stay_on_github() {
+        assert_eq!(github("https://github.com/a/b?c=1"), Some(("github.com", "/a/b?c=1")));
+        assert!(github("https://release-assets.githubusercontent.com/x").is_some());
+        for bad in [
+            "http://github.com/a",
+            "https://github.com.evil.example/a",
+            "https://evil.example/github.com",
+            "https://xgithubusercontent.com/a",
+            "https://github.com/a b",
+        ] {
+            assert!(github(bad).is_none(), "{bad}");
+        }
+        assert_eq!(redirect(b"HTTP/1.1 302 Found\r\nLocation: https://x/y\r\n\r\n").unwrap(), "https://x/y");
+        assert!(redirect(b"HTTP/1.1 200 OK\r\nLocation: https://x/y\r\n\r\n").is_none());
     }
 
     /// Gercek internete cikar: `cargo test -p unhush-core live -- --ignored --nocapture`

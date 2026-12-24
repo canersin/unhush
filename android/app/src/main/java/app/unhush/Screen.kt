@@ -8,6 +8,7 @@ import android.content.ActivityNotFoundException
 import android.content.Context
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
+import androidx.core.content.FileProvider
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.background
@@ -48,6 +49,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
+import java.io.File
 
 private enum class Page(val icon: Icon) { Home(Icon.Home), Sites(Icon.Globe), Methods(Icon.Tune), Settings(Icon.Settings), Advanced(Icon.Code) }
 
@@ -198,8 +200,28 @@ private fun Home(s: State, allowed: (() -> Unit) -> Unit, find: () -> Unit) {
     }
     s.update?.let { v ->
         val context = LocalContext.current
+        val download = s.download
+        // İnince kurulumu bir kez kendiliğinden aç; vazgeçilirse düğme durur
+        var asked by rememberSaveable { mutableStateOf(false) }
+        LaunchedEffect(download.state) {
+            if (download.state == "Ready" && asked) install(context, s, download.file)
+            if (download.state == "Ready") asked = false
+        }
         Notice(s, "${s.t("Yeni sürüm var:", "New version available:")} $v", bad = false) {
-            Button({ browse(context, s, s.updatePage) }) { Text(s.t("İndir", "Download")) }
+            when (download.state) {
+                "Loading" -> {
+                    LinearProgressIndicator({ download.percent / 100f }, Modifier.fillMaxWidth())
+                    Muted("${s.t("İndiriliyor…", "Downloading…")} %${download.percent}")
+                }
+                "Ready" -> Button({ install(context, s, download.file) }) { Text(s.t("Kur", "Install")) }
+                else -> {
+                    if (download.state == "Failed") Muted(s.t("İndirilemedi. Yeniden dene ya da sayfadan indir.", "The download failed. Try again, or use the download page."))
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Button({ asked = true; Unhush.download() }) { Text(s.t("Güncelle", "Update")) }
+                        if (download.state == "Failed") OutlinedButton({ browse(context, s, s.updatePage) }) { Text(s.t("İndirme sayfası", "Download page")) }
+                    }
+                }
+            }
         }
     }
     if (s.reachable == false && s.root) {
@@ -241,6 +263,28 @@ private fun Home(s: State, allowed: (() -> Unit) -> Unit, find: () -> Unit) {
         Text(s.method.name, style = MaterialTheme.typography.titleMedium)
         Muted(s.method.text)
         FilledTonalButton(find, enabled = s.canToggle && !s.busy) { Text(s.t("Bana uygun ayarı bul", "Find what works for me")) }
+    }
+    if (!s.finding && !s.adapting && (s.on && blocked || s.error != null || s.crashed != null || s.why != null)) WhyCard(s, allowed)
+}
+
+/** Tek neden, varsa tek düğmelik çözüm. Sorun yokken görünmez. */
+@Composable
+private fun WhyCard(s: State, allowed: (() -> Unit) -> Unit) = Section {
+    val why = s.why
+    Text(s.t("Neden açılmıyor?", "Why won't it open?"), style = MaterialTheme.typography.titleMedium)
+    when {
+        why == null -> Muted(s.t("Bütün kontrolleri yapar, sorunu ve çözümünü söyler.", "Runs every check, then tells you the problem and how to fix it."))
+        why.text == null -> Muted(s.t("Bakılıyor, birkaç saniye sürer…", "Looking, this takes a few seconds…"))
+        else -> Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            Symbol(if (why.fine) Icon.Check else Icon.Warning, color = if (why.fine) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error)
+            Text(why.text, style = MaterialTheme.typography.bodyMedium)
+        }
+    }
+    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        why?.fix?.let { Button({ allowed { Unhush.act("fix") } }, enabled = !s.busy) { Text(it) } }
+        val again = if (why?.text != null) s.t("Yeniden bak", "Look again") else s.t("Nedenini bul", "Find out why")
+        if (why?.fix != null) OutlinedButton({ Unhush.act("why") }, enabled = !s.busy) { Text(again) }
+        else Button({ Unhush.act("why") }, enabled = !s.busy) { Text(again) }
     }
 }
 
@@ -415,6 +459,14 @@ private fun Share(s: State) {
         TextButton({ open = !open }) { Text(if (open) s.t("Gizle", "Hide") else s.t("Ne gidecek?", "What is sent?")) }
         if (open) Text(report, style = MaterialTheme.typography.bodySmall, fontFamily = FontFamily.Monospace)
     }
+}
+
+/** İndirilen ve özeti doğrulanan sürümü sistemin kurucusuna verir; imzayı ve onayı o sorar. */
+private fun install(context: Context, s: State, file: String) = try {
+    val uri = FileProvider.getUriForFile(context, "app.unhush.files", File(file))
+    context.startActivity(Intent(Intent.ACTION_VIEW).setDataAndType(uri, "application/vnd.android.package-archive").addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION))
+} catch (_: ActivityNotFoundException) {
+    browse(context, s, s.updatePage)
 }
 
 private fun browse(context: Context, s: State, url: String) = try {

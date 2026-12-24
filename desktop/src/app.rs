@@ -122,6 +122,20 @@ impl Face {
     }
 }
 
+/// Dogrulanmis kurulum dosyasini acar; yonetici iznini Windows sorar. Vazgecilirse dugme durur.
+#[cfg(windows)]
+pub fn open_installer(file: &std::path::Path) {
+    use std::os::windows::ffi::OsStrExt;
+    use windows_sys::Win32::UI::{Shell::ShellExecuteW, WindowsAndMessaging::SW_SHOWNORMAL};
+    let wide = |s: &std::ffi::OsStr| s.encode_wide().chain([0]).collect::<Vec<u16>>();
+    let (verb, file) = (wide("open".as_ref()), wide(file.as_os_str()));
+    unsafe { ShellExecuteW(std::ptr::null_mut(), verb.as_ptr(), file.as_ptr(), std::ptr::null(), std::ptr::null(), SW_SHOWNORMAL) };
+}
+
+/// Oteki sistemlerde `update::FILE` yoktur.
+#[cfg(not(windows))]
+pub fn open_installer(_: &std::path::Path) {}
+
 fn load_png(ctx: &egui::Context, png: &[u8]) -> egui::TextureHandle {
     let png = image::load_from_memory(png).expect("gomulu logo").into_rgba8();
     let png = egui::ColorImage::from_rgba_unmultiplied([png.width() as usize, png.height() as usize], &png);
@@ -142,6 +156,7 @@ impl App {
                 crate::tray::spawn(Some("--tray"));
             }
             let (found, ctx) = (update.clone(), ctx.clone());
+            unhush_core::update::clean();
             unhush_core::update::watch(move |v| {
                 let _ = found.set(v);
                 ctx.request_repaint();

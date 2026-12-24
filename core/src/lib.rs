@@ -18,6 +18,7 @@ pub mod strategy;
 pub mod system;
 pub mod transfer;
 pub mod update;
+pub mod why;
 
 /// Uygulamanin gorunen adi. Dosya, servis ve klasor adlarinda kucuk harfli hali kullanilir.
 pub const NAME: &str = "Unhush";

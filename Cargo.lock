@@ -4103,6 +4103,7 @@ name = "unhush-core"
 version = "0.1.2"
 dependencies = [
  "libc",
+ "ring",
  "rustls",
  "serde",
  "serde_json",
