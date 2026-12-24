@@ -105,14 +105,19 @@ pub enum Via {
     Lane(u8),
 }
 
-/// Aramada ayni anda denenen yontem sayisi
-pub const LANES: u8 = if cfg!(target_os = "linux") { 4 } else { 1 };
+/// Aramada ayni anda en cok bu kadar yontem denenir
+pub const LANES: u8 = if cfg!(target_os = "linux") { 8 } else { 1 };
+
+/// Her yontemin motoru ayri surectir: modem gibi zayif cihazlarda cekirdek sayisi kadar
+pub fn lanes() -> u8 {
+    thread::available_parallelism().map_or(1, |n| n.get().min(LANES.into()) as u8)
+}
 
 /// Bir deneme motorunun baglantilari yerel kapilarindan taninir. Araliklar, sistemin kendi dagittigi kapilarin (32768+)
 /// altindadir: arama surerken oteki programlarin baglantilarina dokunulmaz.
 pub fn lane_ports(lane: u8) -> std::ops::RangeInclusive<u16> {
-    let first = 20000 + 3000 * (u16::from(lane) - 1);
-    first..=first + 2999
+    let first = 20000 + 1500 * (u16::from(lane) - 1);
+    first..=first + 1499
 }
 
 /// `lane`in araligindan sirayla bir kapi secer: ayni kapi hemen yeniden kullanilirsa ag onu eski baglantiyla karistirabilir.

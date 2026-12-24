@@ -78,7 +78,7 @@ pub struct Real;
 
 impl World for Real {
     fn lanes(&self) -> u8 {
-        net::LANES
+        net::lanes()
     }
     fn call(&self, request: &Request) -> io::Result<Response> {
         client::call(request)
@@ -363,7 +363,7 @@ impl<W: World> Search<'_, W> {
             Ok(Err(ServiceError::Superseded)) | Err(_) => return Ok((Outcome::Cancelled, None)),
             Ok(Err(e)) => return Err(e),
         }
-        let before = Probe { world: self.world, timeout: self.timeout, hosts: &hosts, base: 0, cancelled: self.cancelled }.once(&hosts, None);
+        let before = Probe { world: self.world, timeout: self.timeout, hosts: &hosts, base: 0 }.once(&hosts, None);
         (self.before)(hosts.iter().zip(&before).map(|((h, _), r)| (h.clone(), r.err())).collect());
         let mut base = opened(&before);
         if base as usize == hosts.len() {
@@ -378,35 +378,41 @@ impl<W: World> Search<'_, W> {
             return Ok((Outcome::IpBlocked, None));
         }
         config.ips = self.world.resolve_all(&config.sites);
-        let probe = Probe { world: self.world, timeout: self.timeout, hosts: &hosts, base, cancelled: self.cancelled };
+        let probe = Probe { world: self.world, timeout: self.timeout, hosts: &hosts, base };
         // Iyiden kotuye; esitse once denenen
         let mut good: Vec<(Score, &'static str)> = vec![];
         let mut finalists = 0;
         let mut lanes = usize::from(self.world.lanes().max(1));
-        let mut rest = &self.order[..];
+        let mut rest = self.order.clone();
         while !rest.is_empty() {
             if (self.cancelled)() {
                 return Ok((Outcome::Cancelled, None));
             }
-            let (group, after) = rest.split_at(lanes.min(rest.len()));
+            let group: Vec<_> = rest.drain(..lanes.min(rest.len())).collect();
             let together = group.len() > 1;
             config.strategy = group[0].id.into();
             let request = if together { Request::TryMany(config.clone(), group.iter().map(|s| s.id.into()).collect()) } else { Request::Try(config.clone()) };
             let results = match self.world.call(&request) {
-                Ok(Ok(_)) if together => probe.group(group.len()),
-                Ok(Ok(_)) => vec![probe.measure(0)],
+                Ok(Ok(_)) if together => probe.group(group.len(), self.cancelled),
+                Ok(Ok(_)) => vec![Some(probe.measure(0, self.cancelled))],
                 Ok(Err(e @ (ServiceError::Config(_) | ServiceError::EngineMissing(_)))) => return Err(e),
                 Ok(Err(ServiceError::Superseded)) | Err(_) => return Ok((Outcome::Cancelled, None)),
                 // Eski servis, ya da motorlar burada yan yana calisamiyor
                 Ok(Err(_)) if together => {
                     lanes = 1;
+                    rest.splice(..0, group);
                     continue;
                 }
                 // Ayar ya da servis hatasi stratejiyle ilgili degil: aramayi surdurmek anlamsiz
                 Ok(Err(e @ (ServiceError::Rules(_) | ServiceError::BadRequest))) => return Err(e),
-                Ok(Err(_)) => vec![(vec![Err(Failure::NoConnection); hosts.len()], 0)],
+                Ok(Err(_)) => vec![Some((vec![Err(Failure::NoConnection); hosts.len()], 0))],
             };
-            for (s, (sites, steady)) in group.iter().zip(results) {
+            let mut unfinished = vec![];
+            for (s, result) in group.into_iter().zip(results) {
+                let Some((sites, steady)) = result else {
+                    unfinished.push(s);
+                    continue;
+                };
                 let opened = opened(&sites);
                 let missed = sites.iter().enumerate().fold(0, |bits, (i, r)| bits | u8::from(r.is_err()) << i);
                 (self.tried)(Tried { id: s.id, opened, of: hosts.len() as u8, missed });
@@ -415,7 +421,8 @@ impl<W: World> Search<'_, W> {
                 }
                 finalists += usize::from(opened as usize == hosts.len());
             }
-            rest = after;
+            // Kusursuz bulunan tek basina tutmazsa yarim kalanlar yeniden denenir
+            rest.splice(..0, unfinished);
             good.sort_by_key(|(score, _)| std::cmp::Reverse(*score));
             let enough = good.first().is_some_and(|((_, steady), _)| *steady == EXTRA_ROUNDS) || finalists >= FINALISTS;
             if !(enough || rest.is_empty()) {
@@ -425,7 +432,7 @@ impl<W: World> Search<'_, W> {
             while let (true, Some(((n, _), id))) = (self.world.lanes() > 1, good.first().copied()) {
                 config.strategy = id.into();
                 match self.world.call(&Request::Try(config.clone())) {
-                    Ok(Ok(_)) if opened(&probe.rounds(0)) >= n => break,
+                    Ok(Ok(_)) if opened(&probe.rounds(0, self.cancelled)) >= n => break,
                     Ok(Err(ServiceError::Superseded)) | Err(_) => return Ok((Outcome::Cancelled, None)),
                     _ if (self.cancelled)() => return Ok((Outcome::Cancelled, None)),
                     _ => {}
@@ -445,6 +452,8 @@ impl<W: World> Search<'_, W> {
     }
 }
 
+/// Denemeyi yarida birakmak gerekiyor mu
+type Stop<'a> = &'a (dyn Fn() -> bool + Sync);
 type Sites = Vec<Result<(), Failure>>;
 /// (acilan site, uzun denemede tutan tur): buyuk olan iyidir
 type Score = (u8, usize);
@@ -460,7 +469,6 @@ struct Probe<'a, W> {
     hosts: &'a [(String, Vec<IpAddr>)],
     /// Motorsuz acilanlar: yontem bundan cogunu acmali
     base: u8,
-    cancelled: &'a (dyn Fn() -> bool + Sync),
 }
 
 impl<W: World> Probe<'_, W> {
@@ -472,36 +480,50 @@ impl<W: World> Probe<'_, W> {
         })
     }
 
-    /// Sans eseri acilan secilmesin: uc turda da acilan siteler sayilir
-    fn rounds(&self, engine: u8) -> Sites {
+    /// Sans eseri acilan secilmesin: uc turda da acilan siteler sayilir. Acilmayan yeniden denenmez, sonucu degismez.
+    fn rounds(&self, engine: u8, stop: Stop) -> Sites {
         let mut ok = self.once(self.hosts, Some(engine));
         for _ in 0..2 {
-            if opened(&ok) > self.base && !(self.cancelled)() {
-                ok = ok.iter().zip(self.once(self.hosts, Some(engine))).map(|(a, b)| a.and(b)).collect();
+            if opened(&ok) > self.base && !stop() {
+                let left: Vec<_> = self.hosts.iter().zip(&ok).filter(|(_, r)| r.is_ok()).map(|(h, _)| h.clone()).collect();
+                let again = self.once(&left, Some(engine));
+                ok.iter_mut().filter(|r| r.is_ok()).zip(again).for_each(|(r, new)| *r = new);
             }
         }
         ok
     }
 
-    fn measure(&self, engine: u8) -> (Sites, usize) {
-        let ok = self.rounds(engine);
-        let steady = if opened(&ok) as usize == self.hosts.len() { self.steady(engine) } else { 0 };
+    fn measure(&self, engine: u8, stop: Stop) -> (Sites, usize) {
+        let ok = self.rounds(engine, stop);
+        let steady = if opened(&ok) as usize == self.hosts.len() { self.steady(engine, stop) } else { 0 };
         (ok, steady)
     }
 
-    /// Yan yana calisan motorlarin hepsi
-    fn group(&self, lanes: usize) -> Vec<(Sites, usize)> {
+    /// Yan yana calisan motorlarin hepsi. Biri kusursuz cikinca otekiler beklenmez; denemesi yarim kalan None'dur.
+    fn group(&self, lanes: usize, cancelled: Stop) -> Vec<Option<(Sites, usize)>> {
+        let found = AtomicBool::new(false);
+        let one = &|lane| {
+            let cut = AtomicBool::new(false);
+            let result = self.measure(lane, &|| {
+                let stop = found.load(Ordering::Relaxed) || cancelled();
+                cut.fetch_or(stop, Ordering::Relaxed);
+                stop
+            });
+            let perfect = result.1 == EXTRA_ROUNDS;
+            found.fetch_or(perfect, Ordering::Relaxed);
+            (perfect || !cut.into_inner()).then_some(result)
+        };
         thread::scope(|s| {
-            let jobs: Vec<_> = (1..=lanes).map(|lane| s.spawn(move || self.measure(lane as u8))).collect();
-            jobs.into_iter().map(|j| j.join().unwrap_or_else(|_| (vec![Err(Failure::NoConnection); self.hosts.len()], 0))).collect()
+            let jobs: Vec<_> = (1..=lanes).map(|lane| s.spawn(move || one(lane as u8))).collect();
+            jobs.into_iter().map(|j| j.join().ok().flatten()).collect()
         })
     }
 
     /// Butun sitelerin acildigi tur sayisi. Buyuk sitelerin birden cok adresi var: her turda sirayla baskasi denenir.
-    fn steady(&self, engine: u8) -> usize {
+    fn steady(&self, engine: u8, stop: Stop) -> usize {
         let mut hosts = self.hosts.to_vec();
         let (mut good, mut missed) = (0, 0);
-        while good + missed < EXTRA_ROUNDS && missed < MAX_MISSES && !(self.cancelled)() {
+        while good + missed < EXTRA_ROUNDS && missed < MAX_MISSES && !stop() {
             hosts.iter_mut().for_each(|(_, ips)| ips.rotate_left(1));
             match self.once(&hosts, Some(engine)).iter().all(Result::is_ok) {
                 true => good += 1,
@@ -673,6 +695,9 @@ mod tests {
 
         let (found, _, calls) = run(Lanes { works: order[6].id, only_together: order[1].id, ..Lanes::default() });
         assert_eq!((found.1, calls), (Some(order[6].id), vec![4, 1, 4, 1]), "tek basina tutmayan secilmez");
+
+        let (found, ..) = run(Lanes { works: order[3].id, only_together: order[0].id, ..Lanes::default() });
+        assert_eq!(found.1, Some(order[3].id), "ayni grupta yarim kalan yeniden denenir");
 
         let (found, _, calls) = run(Lanes { works: order[2].id, old_service: true, ..Lanes::default() });
         assert_eq!((found.1, calls), (Some(order[2].id), vec![1, 1, 1, 1]), "eski servisle tek tek");

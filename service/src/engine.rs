@@ -292,10 +292,9 @@ impl Service {
     fn kill(&mut self) {
         if !self.lanes.is_empty() {
             platform::detach();
-            for mut child in self.lanes.drain(..) {
-                platform::terminate(&mut child);
-                let _ = child.wait();
-            }
+            // Denemeliktir, duzgun kapanmasi beklenmez
+            self.lanes.iter_mut().for_each(|child| drop(child.kill()));
+            self.lanes.drain(..).for_each(|mut child| drop(child.wait()));
         }
         if let Some(mut r) = self.running.take() {
             platform::detach();

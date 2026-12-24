@@ -111,7 +111,7 @@ struct Own {
 
 impl World for Own {
     fn lanes(&self) -> u8 {
-        platform::LANES
+        platform::LANES.min(net::lanes())
     }
     fn call(&self, request: &Request) -> io::Result<Response> {
         engine::ask(&self.engine, request.clone(), Some(self.generation))
