@@ -227,6 +227,9 @@ impl App {
                 "more": matches!(f.outcome, Some(Outcome::NoneWorked)) && !f.deep,
             })
         });
+        // Derin aramaninkiler yalniz secildiyse ya da denendiyse gorunur
+        let tried = |id| m.finder.as_ref().is_some_and(|f| f.result(id).is_some());
+        let extra: Vec<_> = strategy::all()[quick().len()..].iter().filter(|x| x.id == s.strategy().id || tried(x.id)).collect();
         let sites = if s.list_mode == ListMode::Only { &s.sites } else { &s.except };
         let presets = m.apps(s).iter().map(|p| json!({ "name": p.name.get(l), "on": has(s, p) })).collect::<Vec<_>>();
         let why = m.why.as_ref().map(|w| match w {
@@ -264,7 +267,7 @@ impl App {
             "conflicts": m.conflicts.iter().map(|c| c.text(l)).collect::<Vec<_>>(),
             "finder": finder, "presets": presets, "list": sites,
             "method": { "id": s.strategy().id, "name": names::strategy(s.strategy(), l), "text": names::description(s.strategy(), l), "params": s.strategy().params },
-            "methods": quick().iter().map(|x| json!({ "id": x.id, "name": names::strategy(x, l), "text": names::description(x, l) })).collect::<Vec<_>>(),
+            "methods": extra.into_iter().chain(quick()).map(|x| json!({ "id": x.id, "name": names::strategy(x, l), "text": names::description(x, l) })).collect::<Vec<_>>(),
             "tcp_ok": valid_ports(&s.tcp_ports), "udp_ok": valid_ports(&s.udp_ports),
             "settings": s, "colors": colors(s),
             "share": m.asks_share(s).then(|| json!({ "state": format!("{:?}", m.share), "report": share_report(s, m) })),

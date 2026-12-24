@@ -375,10 +375,23 @@ impl Model {
         // Bildigimiz bir listeyse onun kendisi acilir, ikinci bir kopyasi degil; moda baglantiyi veren karar verir
         let own: Vec<List> = PRESETS.iter().map(List::from).collect();
         let known = |x: List| own.iter().chain(self.served()).find(|k| k.sites == x.sites).map_or(x.clone(), |k| List { mode: x.mode, ..k.clone() });
-        let found: Vec<List> = found.into_iter().map(known).collect();
-        self.change = Some(found.iter().map(|x| settings.add_list(x)).sum());
-        self.arrived = found;
+        self.arrive(found.into_iter().map(known).collect(), settings);
         true
+    }
+
+    /// Topluluktan secilenleri ekler; `arrived` ne geldigini gosterir
+    pub fn arrive(&mut self, lists: Vec<List>, settings: &mut Settings) {
+        self.change = Some(lists.iter().map(|x| settings.add_list(x)).sum());
+        self.arrived = lists;
+    }
+
+    /// Topluluk sayfasindakiler: gelistiricininkiler ya da kullanicilarinkiler, once engellenen uygulamalar
+    pub fn shelf(&self, community: bool) -> Vec<List> {
+        let own: Vec<List> = PRESETS.iter().map(List::from).collect();
+        let all = if self.served().is_empty() { &own } else { self.served() };
+        let mut out: Vec<List> = all.iter().filter(|x| x.show.community == community).cloned().collect();
+        out.sort_by_key(|x| (!x.app, x.mode == ListMode::Except));
+        out
     }
 
     /// Baglantiyla gelenlerin hepsini geri kaldirir

@@ -30,10 +30,13 @@ impl Text {
 
     /// Disaridan gelen yazi: kisa ve tek satir
     fn clean(&mut self) {
-        for s in [&mut self.tr, &mut self.en] {
-            *s = s.chars().filter(|c| !c.is_control()).take(120).collect::<String>().trim().to_owned();
-        }
+        self.tr = line(&self.tr);
+        self.en = line(&self.en);
     }
+}
+
+fn line(s: &str) -> String {
+    s.chars().filter(|c| !c.is_control()).take(120).collect::<String>().trim().to_owned()
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
@@ -49,6 +52,25 @@ pub struct List {
     /// Siteler hangi listeye gider
     pub mode: ListMode,
     pub sites: Vec<String>,
+    #[serde(flatten)]
+    pub show: Show,
+}
+
+/// Yalniz gorunus
+#[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize)]
+pub struct Show {
+    /// Kullanicilardan gelen, gelistiricinin onayladigi liste; degilse gelistiricinin kendisininki
+    #[serde(default)]
+    pub community: bool,
+    /// Listeyi yapanin adi
+    #[serde(default)]
+    pub by: String,
+    /// Sunucudaki yolu; `share::logo` denetler
+    #[serde(default)]
+    pub logo: String,
+    /// "#RRGGBB"
+    #[serde(default)]
+    pub color: String,
 }
 
 /// Liste ne yapar; her yerde ayni sozlerle
@@ -125,13 +147,21 @@ impl List {
 impl From<&Preset> for List {
     fn from(p: &Preset) -> Self {
         let name = Text { tr: p.name.into(), en: p.name.into() };
-        Self { id: p.id(), name, about: Text::default(), app: true, mode: ListMode::Only, sites: p.sites.iter().map(|s| s.to_string()).collect() }
+        Self {
+            id: p.id(),
+            name,
+            about: Text::default(),
+            app: true,
+            mode: ListMode::Only,
+            sites: p.sites.iter().map(|s| s.to_string()).collect(),
+            show: Show::default(),
+        }
     }
 }
 
 impl From<&Taken> for List {
     fn from(t: &Taken) -> Self {
-        Self { id: t.id.clone(), name: t.name.clone(), about: Text::default(), app: false, mode: t.mode, sites: t.sites.clone() }
+        Self { id: t.id.clone(), name: t.name.clone(), about: Text::default(), app: false, mode: t.mode, sites: t.sites.clone(), show: Show::default() }
     }
 }
 
@@ -226,6 +256,7 @@ pub fn parse(body: &[u8]) -> Option<Vec<List>> {
     for l in &mut lists {
         l.name.clean();
         l.about.clean();
+        l.show.by = line(&l.show.by);
         l.sites = clean(l.sites.iter().map(String::as_str));
     }
     lists.retain(|l| !l.sites.is_empty() && !l.name.tr.is_empty() && !l.id.is_empty() && l.id.len() <= 80);
@@ -290,7 +321,7 @@ fn parse_link(text: &str) -> Option<Vec<List>> {
             name = Text { tr: sites.first()?.clone(), en: sites.first()?.clone() };
         }
         // Basi "link:": sunucudaki bir listenin yerine gecemez
-        (!sites.is_empty()).then(|| List { id: format!("link:{}", name.en), name, about: Text::default(), app: false, mode, sites })
+        (!sites.is_empty()).then(|| List { id: format!("link:{}", name.en), name, about: Text::default(), app: false, mode, sites, show: Show::default() })
     };
     // Adsiz: "only,a.com"
     Some(rest.strip_prefix(':').unwrap_or(rest).split(';').take(MAX_LISTS).filter_map(one).collect())
@@ -328,7 +359,15 @@ mod tests {
 
     fn given(id: &str, sites: &[&str]) -> List {
         let name = Text { tr: id.into(), en: id.into() };
-        List { id: id.into(), name, about: Text::default(), app: false, mode: ListMode::Only, sites: sites.iter().map(|s| s.to_string()).collect() }
+        List {
+            id: id.into(),
+            name,
+            about: Text::default(),
+            app: false,
+            mode: ListMode::Only,
+            sites: sites.iter().map(|s| s.to_string()).collect(),
+            show: Show::default(),
+        }
     }
 
     fn with(sites: &[&str]) -> Settings {

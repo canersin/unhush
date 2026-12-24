@@ -27,6 +27,13 @@ pub fn lists() -> Option<Vec<List>> {
     servers().find_map(|ip| net::get(ip, HOST, "/lists")).and_then(|b| community::parse(&b))
 }
 
+/// Listenin resmi (PNG). Yolu sunucu soyler: yalniz kendi resim yollarimiz istenir.
+pub fn logo(path: &str) -> Option<Vec<u8>> {
+    let good = |name: &str| !name.is_empty() && name.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-');
+    let known = path.strip_prefix("/logo/").is_some_and(good) || path.strip_prefix("/logos/").and_then(|p| p.strip_suffix(".png")).is_some_and(good);
+    known.then(|| servers().find_map(|ip| net::get(ip, HOST, path))).flatten().filter(|b| b.starts_with(b"\x89PNG"))
+}
+
 /// Bu saglayicidaki baska kullanicilarda ise yarayan yontemler. Yalniz motorun adi gider; saglayiciyi sunucu baglantidan bilir.
 pub fn popular() -> Vec<&'static str> {
     if HOST.is_empty() {
@@ -52,6 +59,13 @@ mod tests {
         let first = strategy::quick()[0].id;
         assert_eq!(known(format!(r#"["--lua=x", "{first}", "yok"]"#).as_bytes()), [first]);
         assert!(known(b"<html>").is_empty() && known(br#"{"a":1}"#).is_empty());
+    }
+
+    #[test]
+    fn a_logo_is_asked_only_from_our_own_paths() {
+        for odd in ["", "/", "/lists", "/logo/", "/logos/../x.png", "/logo/1 HTTP/1.1\r\nX: y", "https://a.com/logo/1", "/logos/a.svg"] {
+            assert_eq!(logo(odd), None, "{odd}");
+        }
     }
 
     /// Gercek sunucuya bir deneme kaydi yollar: `cargo test -p unhush-core live_share -- --ignored --nocapture`

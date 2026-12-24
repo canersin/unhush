@@ -51,11 +51,12 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
 
-private enum class Page(val icon: Icon) { Home(Icon.Home), Sites(Icon.Globe), Methods(Icon.Tune), Settings(Icon.Settings), Advanced(Icon.Code) }
+private enum class Page(val icon: Icon) { Home(Icon.Home), Sites(Icon.Shield), Community(Icon.Globe), Methods(Icon.Tune), Settings(Icon.Settings), Advanced(Icon.Code) }
 
 private fun Page.title(s: State) = when (this) {
     Page.Home -> s.t("Ana sayfa", "Home")
     Page.Sites -> s.t("Siteler", "Sites")
+    Page.Community -> s.t("Topluluk", "Community")
     Page.Methods -> s.t("Yöntemler", "Methods")
     Page.Settings -> s.t("Ayarlar", "Settings")
     Page.Advanced -> s.t("Gelişmiş", "Advanced")
@@ -65,24 +66,29 @@ private fun Page.title(s: State) = when (this) {
 @Composable
 fun Screen(s: State, allowed: (() -> Unit) -> Unit) {
     var page by rememberSaveable { mutableStateOf(Page.Home) }
-    BackHandler(page != Page.Home) { page = Page.Home }
+    BackHandler(page != Page.Home) { page = if (page == Page.Advanced) Page.Settings else Page.Home }
+    val site = rememberCommunity(s)
+    ShareDialog(s)
     LaunchedEffect(s.community.arrived != null) { if (s.community.arrived != null) page = Page.Sites }
     Scaffold(bottomBar = {
         NavigationBar {
-            Page.entries.forEach { p ->
-                NavigationBarItem(page == p, { page = p }, { Symbol(p.icon) }, label = { Text(p.title(s), maxLines = 1, overflow = TextOverflow.Ellipsis) })
+            // Gelişmiş, Ayarlar'ın içinde: altta beşten çok öğe sığmaz
+            (Page.entries - Page.Advanced).forEach { p ->
+                NavigationBarItem(page == p || p == Page.Settings && page == Page.Advanced, { page = p }, { Symbol(p.icon) }, label = { Text(p.title(s), maxLines = 1, overflow = TextOverflow.Ellipsis) })
             }
         }
     }) { inner ->
-        key(page) {
+        if (page == Page.Community) CommunityPage(s, site, Modifier.fillMaxSize().padding(inner).consumeWindowInsets(inner).imePadding())
+        else key(page) {
             Box(Modifier.fillMaxSize().padding(inner).imePadding().verticalScroll(rememberScrollState()), Alignment.TopCenter) {
                 Column(Modifier.widthIn(max = 640.dp).fillMaxWidth().padding(16.dp), Arrangement.spacedBy(12.dp)) {
                     val find = { deep: Boolean -> allowed { Unhush.act("find", "deep" to deep) }; page = Page.Methods }
                     when (page) {
                         Page.Home -> Home(s, allowed) { find(false) }
-                        Page.Sites -> Sites(s)
+                        Page.Sites -> Sites(s) { page = Page.Community }
+                        Page.Community -> {}
                         Page.Methods -> Methods(s, find)
-                        Page.Settings -> SettingsPage(s)
+                        Page.Settings -> SettingsPage(s) { page = Page.Advanced }
                         Page.Advanced -> Advanced(s)
                     }
                 }
@@ -297,7 +303,7 @@ private fun Muted(text: String, modifier: Modifier, align: TextAlign) =
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun Sites(s: State) {
+private fun Sites(s: State, community: () -> Unit) {
     Title(s.t("Siteler", "Sites"), s.t("Hangi sitelerin engelden geçirileceğini seç.", "Choose which sites get unblocked."))
     val only = s.text("list_mode") == "Only"
     LaunchedEffect(Unit) { Unhush.act("lists", "again" to false) }
@@ -315,7 +321,7 @@ private fun Sites(s: State) {
             s.presets.forEachIndexed { i, p -> FilterChip(p.on, { Unhush.act("preset", "index" to i, "on" to !p.on) }, { Text(p.name) }) }
         }
     }
-    CommunityLists(s)
+    CommunityLists(s, community)
     if (s.community.canReport) ProblemSite(s)
     Apps(s)
     Section {
@@ -386,10 +392,9 @@ private fun SiteNames(s: State, sites: List<String>) {
 
 /** Hazır listeler: "Ekle" kullanıcınınkine katar, listesini silmez */
 @Composable
-private fun CommunityLists(s: State) = Section {
+private fun CommunityLists(s: State, community: () -> Unit) = Section {
     val c = s.community
     Text(s.t("Topluluk listeleri", "Community lists"), style = MaterialTheme.typography.titleMedium)
-    val context = LocalContext.current
     Muted(s.t("Kendi listene eklenir. Kaldırınca ortak siteler kalır.", "Added to your own list. Shared sites stay when you remove one."))
     if (c.arrived == null) c.change?.let { Text(changed(s, it), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.primary) }
     when {
@@ -419,7 +424,7 @@ private fun CommunityLists(s: State) = Section {
         }
         if (open) SiteNames(s, list.sites)
     }
-    OutlinedButton({ browse(context, s, c.page) }) { Text(s.t("Topluluk sitesini aç", "Open the community site")) }
+    OutlinedButton(community) { Text(s.t("Topluluğa göz at", "Browse the community")) }
 }
 
 /** Ortak siteler neden durdu, kullanıcı bilsin */
@@ -552,6 +557,35 @@ private fun Methods(s: State, find: (Boolean) -> Unit) {
     }
 }
 
+private fun shareText(s: State) = s.t(
+    "Aynı sağlayıcıyı kullananlara yardım eder. Sağlayıcının adı ve ülken de kaydedilir; IP adresin ve kendi eklediğin siteler kaydedilmez.",
+    "It helps others on your provider. Your provider's name and country are saved too; your IP address and the sites you added yourself are not.",
+)
+
+/** Arama bitince hangi sayfada olunursa olunsun bir kez sorar; geçiştirilirse Yöntemler sayfasındaki kart durur */
+@Composable
+private fun ShareDialog(s: State) {
+    var waiting by rememberSaveable { mutableStateOf(false) }
+    LaunchedEffect(s.finding) { if (s.finding) waiting = true }
+    val (state, report) = s.share ?: return
+    if (!waiting || s.finding || state != "Ask") return
+    var open by remember { mutableStateOf(false) }
+    AlertDialog(
+        { waiting = false },
+        { Button({ Unhush.act("share"); waiting = false }) { Text(s.t("Gönder", "Send")) } },
+        dismissButton = { TextButton({ waiting = false }) { Text(s.t("Şimdi değil", "Not now")) } },
+        title = { Text(s.t("Sonucu paylaşmak ister misin?", "Share the result?")) },
+        text = {
+            Column(Modifier.verticalScroll(rememberScrollState()), Arrangement.spacedBy(8.dp)) {
+                Text(shareText(s))
+                TextButton({ open = !open }) { Text(if (open) s.t("Gizle", "Hide") else s.t("Ne gidecek?", "What is sent?")) }
+                if (open) Text(report, style = MaterialTheme.typography.bodySmall, fontFamily = FontFamily.Monospace)
+                TextButton({ Unhush.set("ask_share" to false) }) { Text(s.t("Bir daha sorma", "Don't ask again")) }
+            }
+        },
+    )
+}
+
 /** Arama bitince: sonucu bize yollamak ister misin */
 @Composable
 private fun Share(s: State) {
@@ -562,12 +596,7 @@ private fun Share(s: State) {
             return@Section
         }
         Text(s.t("Sonucu paylaşmak ister misin?", "Share the result?"), style = MaterialTheme.typography.titleMedium)
-        Muted(
-            s.t(
-                "Aynı sağlayıcıyı kullananlara yardım eder. Sağlayıcının adı ve ülken de kaydedilir; IP adresin ve kendi eklediğin siteler kaydedilmez.",
-                "It helps others on your provider. Your provider's name and country are saved too; your IP address and the sites you added yourself are not.",
-            ),
-        )
+        Muted(shareText(s))
         if (state == "Failed") Text(s.t("Gönderilemedi. Biraz sonra yeniden dene.", "Could not be sent. Try again later."), color = MaterialTheme.colorScheme.error)
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Button({ Unhush.act("share") }, enabled = state != "Sending") { Text(if (state == "Sending") s.t("Gönderiliyor…", "Sending…") else s.t("Gönder", "Send")) }
@@ -587,7 +616,7 @@ private fun install(context: Context, s: State, file: String) = try {
     browse(context, s, s.updatePage)
 }
 
-private fun browse(context: Context, s: State, url: String) = try {
+internal fun browse(context: Context, s: State, url: String) = try {
     context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
 } catch (_: ActivityNotFoundException) {
     Toast.makeText(context, s.t("Tarayıcı bulunamadı", "No browser found"), Toast.LENGTH_SHORT).show()
@@ -637,7 +666,7 @@ private fun Exchange(s: State) = Section {
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun SettingsPage(s: State) {
+private fun SettingsPage(s: State, advanced: () -> Unit) {
     Title(s.t("Ayarlar", "Settings"), s.t("Değişiklikler kendiliğinden kaydedilir.", "Changes are saved automatically."))
     Section {
         Text(s.t("Çalışma şekli", "How it works"), style = MaterialTheme.typography.titleMedium)
@@ -657,6 +686,7 @@ private fun SettingsPage(s: State) {
         Switch(s.t("Ağ değişince uyum sağla", "Adapt when the network changes"), s.t("Yeni ağda siteler açılmazsa uygun ayarı bulur ve hatırlar.", "If sites stop opening on a new network, it finds and remembers a setup that works."), s.flag("adapt")) { Unhush.set("adapt" to it) }
         Switch(s.t("Şifreli DNS", "Encrypted DNS"), s.t("Site adresleri Cloudflare'e şifreli sorulur; sağlayıcı yanlış adres veremez.", "Site addresses are asked from Cloudflare over encryption, so your provider cannot fake them."), s.flag("dns")) { Unhush.set("dns" to it) }
         Switch(s.t("Discord sesli sohbet", "Discord voice chat"), s.t("Ses bağlantısını da açar.", "Unblocks voice connections too."), s.flag("voice")) { Unhush.set("voice" to it) }
+        Switch(s.t("Arama sonucunu paylaşmayı sor", "Ask to share search results"), s.t("Sorulur, sen göndermeden bir şey gitmez.", "You are asked; nothing is sent until you press Send."), s.flag("ask_share")) { Unhush.set("ask_share" to it) }
     }
     Exchange(s)
     Section {
@@ -671,6 +701,11 @@ private fun SettingsPage(s: State) {
     Section {
         Text(s.t("Dil", "Language"), style = MaterialTheme.typography.titleMedium)
         Choice(listOf("Tr" to "Türkçe", "En" to "English"), s.text("lang")) { Unhush.set("lang" to it) }
+    }
+    Section {
+        Text(s.t("Gelişmiş", "Advanced"), style = MaterialTheme.typography.titleMedium)
+        Muted(s.t("Portlar, motor parametreleri, sorun raporu ve sıfırlama.", "Ports, engine parameters, problem report and reset."))
+        FilledTonalButton(advanced) { Text(s.t("Aç", "Open")) }
     }
 }
 

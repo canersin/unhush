@@ -10,7 +10,7 @@ CREATE TABLE IF NOT EXISTS problems (
 CREATE INDEX IF NOT EXISTS by_site ON problems (site, day);
 CREATE TABLE IF NOT EXISTS submissions (
   id INTEGER PRIMARY KEY, day TEXT, from_country TEXT, asn INTEGER, provider TEXT,
-  name TEXT, about TEXT, country TEXT, sites TEXT, state TEXT NOT NULL DEFAULT 'new'
+  name TEXT, about TEXT, country TEXT, sites TEXT, maker TEXT, email TEXT, logo TEXT, state TEXT NOT NULL DEFAULT 'new'
 );
 CREATE INDEX IF NOT EXISTS by_state ON submissions (state);
 CREATE TABLE IF NOT EXISTS votes (id INTEGER PRIMARY KEY, day TEXT, country TEXT, asn INTEGER, list TEXT, good INTEGER);

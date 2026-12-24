@@ -1,4 +1,5 @@
 //! Sayfalar
+pub mod community;
 pub mod system;
 
 use crate::{
@@ -16,7 +17,7 @@ use crate::{
 use eframe::egui::{self, vec2, Layout, RichText, Sense, Ui};
 use unhush_core::{
     apps,
-    community::{self, Change, Problem},
+    community::{self as lists, Change, Problem},
     config::AppMode,
     diagnose, names, strategy, transfer,
     update::{self, Download},
@@ -31,6 +32,7 @@ pub fn show(app: &mut App, ui: &mut Ui) {
     match app.page {
         Page::Home => home(app, ui, l),
         Page::Sites => sites(app, ui, l),
+        Page::Community => community::show(app, ui, l),
         Page::Strategies => strategies(app, ui, l),
         Page::Settings => settings(app, ui, l),
         Page::Appearance => appearance(app, ui, l),
@@ -318,7 +320,7 @@ fn sites(app: &mut App, ui: &mut Ui, l: Lang) {
                         .on_hover_text(l.t("Bu listeyi birine vermek için bağlantısını kopyalar.", "Copies a link to give this list to someone."))
                         .clicked()
                 {
-                    ui.ctx().copy_text(community::link(mode, "", &list));
+                    ui.ctx().copy_text(lists::link(mode, "", &list));
                 }
             });
         });
@@ -357,12 +359,12 @@ fn arrived(app: &mut App, ui: &mut Ui, l: Lang) {
     let lists = app.model.arrived.clone();
     let Some(mode) = lists.first().map(|x| x.mode) else { return };
     card(ui, |ui| {
-        ui.label(RichText::new(format!("{} {}", l.t("Eklendi:", "Added:"), community::names(&lists, l))).size(15.0));
-        ui.label(RichText::new(community::effect(mode, l)).size(12.5).color(effect_color(mode)));
+        ui.label(RichText::new(format!("{} {}", l.t("Eklendi:", "Added:"), lists::names(&lists, l))).size(15.0));
+        ui.label(RichText::new(lists::effect(mode, l)).size(12.5).color(effect_color(mode)));
         if let Some(c) = app.model.change {
             muted(ui, change_text(c, l));
         }
-        if let Some(note) = community::other_mode(mode, app.settings.list_mode, l) {
+        if let Some(note) = lists::other_mode(mode, app.settings.list_mode, l) {
             muted(ui, note);
             let go = if mode == ListMode::Only {
                 l.t("Whitelist moduna geç", "Switch to whitelist mode")
@@ -373,7 +375,7 @@ fn arrived(app: &mut App, ui: &mut Ui, l: Lang) {
                 app.settings.list_mode = mode;
             }
         }
-        site_names(ui, &community::all_sites(&lists), l);
+        site_names(ui, &lists::all_sites(&lists), l);
         ui.horizontal_wrapped(|ui| {
             if pill(ui, Kind::Filled, None, l.t("Tamam", "OK"), 0.0).clicked() {
                 app.model.arrived.clear();
@@ -457,7 +459,7 @@ fn community_lists(app: &mut App, ui: &mut Ui, l: Lang) {
             });
             // Oteki moda eklenmis: burada neden etkisiz oldugu gorunsun
             if list.mode != app.settings.list_mode {
-                ui.label(RichText::new(community::effect(list.mode, l)).size(12.5).color(effect_color(list.mode)));
+                ui.label(RichText::new(lists::effect(list.mode, l)).size(12.5).color(effect_color(list.mode)));
             }
             egui::CollapsingHeader::new(RichText::new(l.t("Siteleri gör", "Show the sites")).size(12.5).color(pal().muted))
                 .id_salt(("community", &list.id))
@@ -473,8 +475,8 @@ fn community_lists(app: &mut App, ui: &mut Ui, l: Lang) {
                 }
             }
         }
-        if pill(ui, Kind::Tonal, None, l.t("Topluluk sitesini aç", "Open the community site"), 0.0).clicked() {
-            ui.ctx().open_url(egui::OpenUrl::new_tab(community::page()));
+        if pill(ui, Kind::Tonal, None, l.t("Topluluğa göz at", "Browse the community"), 0.0).clicked() {
+            app.page = Page::Community;
         }
     });
 }
@@ -739,6 +741,13 @@ fn settings(app: &mut App, ui: &mut Ui, l: Lang) {
                 l.t("Siteler sen bir şey yapmadan açılır.", "Sites open without you doing anything."),
             );
         });
+        divider(ui);
+        row(
+            ui,
+            &mut s.ask_share,
+            l.t("Arama sonucunu paylaşmayı sor", "Ask to share search results"),
+            l.t("Sorulur, sen göndermeden bir şey gitmez.", "You are asked; nothing is sent until you press Send."),
+        );
         if autostart != app.model.autostart {
             app.model.set_autostart(autostart);
         }

@@ -3,6 +3,7 @@
 import lists from "./lists.json" with { type: "json" };
 
 const MAX = 16 * 1024;
+const MAX_SUBMIT = 120 * 1024; // carries a picture
 const text = (v, n) => (typeof v === "string" ? v.slice(0, n) : "");
 const list = (v) => (Array.isArray(v) ? v.slice(0, 200).map((x) => text(x, 160)).join(", ") : "");
 const VERSION = /^\d+\.\d+\.\d+$/;
@@ -20,18 +21,29 @@ const ANDROID_APPS = ["app.unhush", "io.github.canersin.unhush"].map((package_na
 }));
 
 const isDomain = (x) => typeof x === "string" && x.length <= 253 && DOMAIN.test(x);
+const EMAIL = /^[^\s@<>"',;]{1,64}@(?:[a-z0-9-]+\.)+[a-z]{2,}$/i;
+// The page sends a small square PNG. Only its beginning is checked: it is served as image/png with nosniff, never as anything else.
+function isLogo(v) {
+  if (typeof v !== "string" || v.length > 100_000 || !/^iVBORw0KGgo[A-Za-z0-9+/]+={0,2}$/.test(v)) return false;
+  try {
+    const head = new DataView(Uint8Array.from(atob(v.slice(0, 32)), (c) => c.charCodeAt(0)).buffer);
+    return [16, 20].every((at) => head.getUint32(at) >= 16 && head.getUint32(at) <= 256) && atob(v).length > 60;
+  } catch {
+    return false;
+  }
+}
 const line = (v, n) => text(v, 1000).replace(/\p{C}/gu, "").trim().slice(0, n);
 
 // Ours and the approved submissions, with the votes of the last 90 days; the visitor's own country first
 async function everyList(env, country) {
   const since = new Date(Date.now() - 90 * 864e5).toISOString().slice(0, 10);
   const [sent, votes] = await Promise.all([
-    env.DB.prepare("SELECT id, name, about, country, sites FROM submissions WHERE state = 'ok' ORDER BY id DESC LIMIT 200").bind().all(),
+    env.DB.prepare("SELECT id, name, about, country, sites, maker, logo <> '' AS pictured FROM submissions WHERE state = 'ok' ORDER BY id DESC LIMIT 200").bind().all(),
     // One provider counts once a day for each answer, so pressing again and again changes little
     env.DB.prepare("SELECT list, good, count(DISTINCT day || ' ' || asn) AS n FROM votes WHERE day >= ? GROUP BY list, good").bind(since).all(),
   ]);
   const both = (x) => ({ tr: x, en: x });
-  const all = [...lists, ...sent.results.map((x) => ({ id: "c" + x.id, mode: "Only", country: x.country || undefined, name: both(x.name), about: both(x.about), sites: x.sites.split(" ") }))];
+  const all = [...lists, ...sent.results.map((x) => ({ id: "c" + x.id, mode: "Only", community: true, by: x.maker, logo: x.pictured ? "/logo/" + x.id : undefined, country: x.country || undefined, name: both(x.name), about: both(x.about), sites: x.sites.split(" ") }))];
   const count = (id, good) => votes.results.find((v) => v.list === id && v.good === good)?.n;
   return all.map((l) => ({ ...l, good: count(l.id, 1), bad: count(l.id, 0) })).toSorted((a, b) => (b.country === country) - (a.country === country));
 }
@@ -44,6 +56,13 @@ export default {
     if (get && pathname === "/.well-known/assetlinks.json") return Response.json(ANDROID_APPS);
     const popular = get && pathname === "/methods";
     const community = get && pathname === "/lists";
+    const logo = get && /^\/logo\/(\d{1,9})$/.exec(pathname);
+    if (logo) {
+      const { results } = await env.DB.prepare("SELECT logo FROM submissions WHERE id = ? AND state = 'ok' AND logo <> ''").bind(Number(logo[1])).all();
+      if (!results.length) return new Response("not found", { status: 404 });
+      const png = Uint8Array.from(atob(results[0].logo), (c) => c.charCodeAt(0));
+      return new Response(png, { headers: { ...PAGE_HEADERS, "content-type": "image/png", "cache-control": "public, max-age=86400" } });
+    }
     if (get && !popular && !community) {
       // A shared list (/l) travels after the "#", which browsers never send: the page is the same for everyone
       const file = await env.ASSETS.fetch(pathname === "/l" ? new URL("/", request.url) : request);
@@ -52,7 +71,8 @@ export default {
       return answer;
     }
     if (request.method !== "POST" && !get) return new Response("Unhush", { status: 405 });
-    if (!get && Number(request.headers.get("content-length") ?? MAX + 1) > MAX) return new Response("too large", { status: 413 });
+    const max = pathname === "/submit" ? MAX_SUBMIT : MAX;
+    if (!get && Number(request.headers.get("content-length") ?? max + 1) > max) return new Response("too large", { status: 413 });
     const from = request.headers.get("cf-connecting-ip") ?? "";
     if (!(await env.LIMIT.limit({ key: from })).success) return new Response("slow down", { status: 429 });
     const cf = request.cf ?? {};
@@ -72,7 +92,7 @@ export default {
     let r;
     try {
       const body = await request.text();
-      if (body.length > MAX) return new Response("too large", { status: 413 });
+      if (body.length > max) return new Response("too large", { status: 413 });
       r = JSON.parse(body);
     } catch {
       return new Response("bad request", { status: 400 });
@@ -87,13 +107,16 @@ export default {
     if (pathname === "/submit") {
       const name = line(r?.name, 60);
       const sites = Array.isArray(r?.sites) ? [...new Set(r.sites)] : [];
-      const good = name && sites.length > 0 && sites.length <= 500 && sites.every(isDomain) && /^([A-Z]{2})?$/.test(r.country ?? "");
+      const maker = line(r?.by, 40);
+      const email = line(r?.email, 254);
+      const picture = r?.logo ?? "";
+      const good = name && maker && EMAIL.test(email) && (picture === "" || isLogo(picture)) && sites.length > 0 && sites.length <= 500 && sites.every(isDomain) && /^([A-Z]{2})?$/.test(r.country ?? "");
       if (!good) return new Response("bad request", { status: 400 });
       // A flood must not fill the database: past this many unread ones, new ones are refused
       const { results } = await env.DB.prepare("SELECT count(*) AS n FROM submissions WHERE state = 'new'").bind().all();
       if (results[0].n >= 500) return new Response("try later", { status: 503 });
-      await env.DB.prepare("INSERT INTO submissions (day, from_country, asn, provider, name, about, country, sites) VALUES (?,?,?,?,?,?,?,?)")
-        .bind(...place, name, line(r.about, 120), r.country ?? "", sites.join(" "))
+      await env.DB.prepare("INSERT INTO submissions (day, from_country, asn, provider, name, about, country, sites, maker, email, logo) VALUES (?,?,?,?,?,?,?,?,?,?,?)")
+        .bind(...place, name, line(r.about, 120), r.country ?? "", sites.join(" "), maker, email, picture)
         .run();
       return new Response("ok");
     }

@@ -528,6 +528,31 @@ fn community_lists_are_added_to_the_own_list() {
 }
 
 #[test]
+fn many_apps_are_picked_and_added_to_either_list() {
+    for (width, lang) in [(400.0, Lang::Tr), (1100.0, Lang::En)] {
+        let mut h = harness((width, 900.0), lang);
+        h.state_mut().settings.sites.clear();
+        h.state_mut().page = Page::Community;
+        until(&mut h, |a| matches!(a.model.lists, Lists::Ready(_)) && !a.model.busy());
+        h.run();
+        for id in ["discord", "youtube", "linkedin", "wikipedia", "kick"] {
+            let file = format!("{}/../server/share/public/logos/{id}.png", env!("CARGO_MANIFEST_DIR"));
+            h.state().community.picture(&format!("/logos/{id}.png"), &std::fs::read(file).unwrap());
+        }
+        h.get_by_label("Discord").click();
+        h.run();
+        h.get_by_label("Roblox").click();
+        h.run();
+        shot(&mut h, &format!("community-page-{width}"));
+        h.get_by_label(lang.t("Blacklist'e ekle", "Add to blacklist")).click();
+        h.run();
+        let s = &h.state().settings;
+        assert!(s.sites.is_empty() && s.except.contains(&"discord.com".into()) && s.except.contains(&"roblox.com".into()));
+        assert_eq!((h.state().page, s.lists.len()), (Page::Sites, 2));
+    }
+}
+
+#[test]
 fn problem_report_has_no_private_data() {
     let mut h = harness((1100.0, 700.0), Lang::En);
     h.state_mut().settings.sites.insert(0, "gizli-site.com".into());
@@ -685,7 +710,7 @@ fn result_is_sent_with_one_button() {
 #[test]
 fn settings_are_taken_from_a_code() {
     for (width, lang) in [(400.0, Lang::Tr), (1100.0, Lang::En)] {
-        let mut h = harness((width, 1000.0), lang);
+        let mut h = harness((width, 1200.0), lang);
         h.state_mut().page = Page::Settings;
         h.state_mut().code = "bozuk".into();
         (0..30).for_each(|_| h.step());

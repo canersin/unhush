@@ -84,15 +84,21 @@ const shared = await call("/l");
 assert.match(shared.headers.get("content-security-policy"), /default-src 'none'/);
 assert.equal(await shared.text(), "/");
 
-const sent = { name: " Oyun\n siteleri ", about: "", country: "TR", sites: ["a.com", "b.com", "a.com"] };
+const PNG = "iVBORw0KGgoAAAANSUhEUgAAABAAAAAQCAYAAAAf8/9hAAAAFUlEQVR4nGP4TyFgGDVg1IBRAwYLAAAgHv4QkZDJkQAAAABJRU5ErkJggg==";
+const sent = { name: " Oyun\n siteleri ", about: "", country: "TR", sites: ["a.com", "b.com", "a.com"], by: "Ali", email: "ali@example.com", logo: PNG };
 assert.equal((await call("/submit", sent)).status, 200);
-for (const bad of [{ name: "" }, { name: 5 }, { country: "tr'" }, { sites: [] }, { sites: "a.com" }, { sites: ["<b>"] }, { sites: [["a.com"]] }, { sites: Array(501).fill(0).map((_, i) => `s${i}.com`) }])
+for (const bad of [{ name: "" }, { by: "" }, { by: undefined }, { email: "" }, { email: undefined }, { email: "ali" }, { email: "<b>@x.com" }, { logo: "PHN2Zz4=" }, { logo: 5 }, { logo: PNG + "<" }, { logo: PNG.slice(0, 20) }, { name: 5 }, { country: "tr'" }, { sites: [] }, { sites: "a.com" }, { sites: ["<b>"] }, { sites: [["a.com"]] }, { sites: Array(501).fill(0).map((_, i) => `s${i}.com`) }])
   assert.equal((await call("/submit", { ...sent, ...bad })).status, 400, JSON.stringify(bad).slice(0, 60));
 const find = async () => (await (await call("/lists")).json()).find((l) => l.id === "c1");
 assert.equal(await find(), undefined, "waits for approval");
+assert.equal((await call("/logo/1")).status, 404, "so does its picture");
 assert.equal((await call("/vote", { id: "c1", good: true })).status, 400);
 db.exec("UPDATE submissions SET state = 'ok'");
-assert.deepEqual(await find(), { id: "c1", mode: "Only", country: "TR", name: { tr: "Oyun siteleri", en: "Oyun siteleri" }, about: { tr: "", en: "" }, sites: ["a.com", "b.com"] });
+assert.deepEqual(await find(), { id: "c1", mode: "Only", community: true, by: "Ali", logo: "/logo/1", country: "TR", name: { tr: "Oyun siteleri", en: "Oyun siteleri" }, about: { tr: "", en: "" }, sites: ["a.com", "b.com"] });
+const picture = await call("/logo/1");
+assert.deepEqual([picture.headers.get("content-type"), picture.headers.get("x-content-type-options")], ["image/png", "nosniff"]);
+assert.equal(Buffer.from(await picture.arrayBuffer()).toString("base64"), PNG);
+assert.ok(!(await (await call("/lists")).text()).includes("example.com"), "the e-mail is never shown");
 for (const good of [true, true, false]) assert.equal((await call("/vote", { id: "c1", good })).status, 200);
 assert.equal((await call("/vote", { id: "c1", good: 1 })).status, 400);
 assert.deepEqual([(await find()).good, (await find()).bad], [1, 1], "one provider counts once a day");

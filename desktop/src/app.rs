@@ -17,6 +17,7 @@ use unhush_core::{
 pub enum Page {
     Home,
     Sites,
+    Community,
     Strategies,
     Settings,
     Appearance,
@@ -27,14 +28,16 @@ pub enum Page {
 }
 
 impl Page {
-    pub const ALL: [Page; 8] = [Page::Home, Page::Sites, Page::Strategies, Page::Settings, Page::Appearance, Page::Advanced, Page::About, Page::System];
+    pub const ALL: [Page; 9] =
+        [Page::Home, Page::Sites, Page::Community, Page::Strategies, Page::Settings, Page::Appearance, Page::Advanced, Page::About, Page::System];
     /// Alt menudekiler; Hakkinda ust seritteki simgeden acilir.
-    const DOCK: [Page; 6] = [Page::Home, Page::Sites, Page::Strategies, Page::Settings, Page::Appearance, Page::Advanced];
+    const DOCK: [Page; 7] = [Page::Home, Page::Sites, Page::Community, Page::Strategies, Page::Settings, Page::Appearance, Page::Advanced];
 
     pub fn title(self, l: Lang) -> &'static str {
         match self {
             Page::Home => l.t("Ana sayfa", "Home"),
             Page::Sites => l.t("Siteler", "Sites"),
+            Page::Community => l.t("Topluluk", "Community"),
             Page::Strategies => l.t("Stratejiler", "Strategies"),
             Page::Settings => l.t("Ayarlar", "Settings"),
             Page::Appearance => l.t("Görünüm", "Appearance"),
@@ -47,7 +50,8 @@ impl Page {
     fn icon(self) -> Icon {
         match self {
             Page::Home => Icon::Home,
-            Page::Sites => Icon::Globe,
+            Page::Sites => Icon::Shield,
+            Page::Community => Icon::Globe,
             Page::Strategies => Icon::Tune,
             Page::Settings => Icon::Settings,
             Page::Appearance => Icon::Palette,
@@ -70,6 +74,7 @@ pub struct App {
     /// Sorunu bildirilecek site
     pub problem_site: String,
     pub new_app: String,
+    pub community: pages::community::Community,
     /// Baskasindan alinan ayar kodu
     pub code: String,
     /// Secilebilecek uygulamalar; ilk gerektiginde arka planda okunur
@@ -84,7 +89,7 @@ pub struct App {
     drawn: Option<Page>,
     theme: Option<MonetTheme>,
     saved: Vec<u8>,
-    persist: bool,
+    pub(crate) persist: bool,
 }
 
 /// Genis pencerede icerik bundan fazla yayilmaz, ortada durur.
@@ -180,6 +185,7 @@ impl App {
             new_site: String::new(),
             problem_site: String::new(),
             new_app: String::new(),
+            community: Default::default(),
             code: String::new(),
             apps: Default::default(),
             save_error: None,

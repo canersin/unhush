@@ -65,7 +65,7 @@ private fun scheme(c: Map<String, String>): ColorScheme {
 
 /** Material Symbols; masaüstüyle aynı alt küme. */
 enum class Icon(val code: Int) {
-    Home(0xe9b2), Globe(0xe80b), Tune(0xe429), Settings(0xe8b8), Code(0xe86f), Power(0xf8c7), Check(0xf0be), Cancel(0xe888), Refresh(0xe5d5),
+    Home(0xe9b2), Globe(0xe80b), Shield(0xe9e0), Tune(0xe429), Settings(0xe8b8), Code(0xe86f), Power(0xf8c7), Check(0xf0be), Cancel(0xe888), Refresh(0xe5d5),
     Warning(0xf083), Info(0xe88e), Close(0xe5cd), Add(0xe145), Copy(0xe14d), Search(0xef7a),
 }
 
