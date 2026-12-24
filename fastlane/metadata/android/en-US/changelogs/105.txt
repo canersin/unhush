@@ -1,0 +1,3 @@
+- First version ready for F-Droid.
+- The engine for root mode is now built from source.
+- The search first tries what worked for others on your provider or in your country.

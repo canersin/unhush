@@ -1,0 +1,3 @@
+- F-Droid'e hazır ilk sürüm.
+- Root modunun motoru artık kaynaktan derleniyor.
+- Arama, önce sağlayıcında ya da ülkende başkalarında çalışan yöntemleri deniyor.
