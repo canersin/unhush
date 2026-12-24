@@ -20,11 +20,17 @@ toml = "1"
 ksni = { version = "0.3.9", default-features = false, features = ["async-io", "blocking"] }
 
 [target.'cfg(windows)'.dependencies]
+# OpenGL surucusu olmayan bilgisayarlar icin Direct3D 12 (ekran karti yoksa Windows islemciyle cizer)
+eframe = { version = "0.38", default-features = false, features = ["wgpu_no_default_features"] }
+wgpu = { version = "30", default-features = false, features = ["std", "parking_lot", "dx12", "wgsl"] }
 windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_System_Registry", "Win32_Graphics_Gdi", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging"] }
 
 [target.'cfg(not(target_os = "linux"))'.dependencies]
 tray-icon = "0.29.0"
 winit = "0.30.13"
+
+[build-dependencies]
+embed-resource = "3"
 
 [dev-dependencies]
 egui_kittest = { version = "0.38", features = ["wgpu", "snapshot"] }

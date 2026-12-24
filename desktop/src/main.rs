@@ -13,7 +13,7 @@ fn main() -> eframe::Result {
         }
         _ => {}
     }
-    let Some(_lock) = tray::lock("window.lock") else {
+    let Some(lock) = tray::lock("window.lock") else {
         // Pencere zaten acik: one gelsin
         if let Some(f) = tray::show_request() {
             let _ = std::fs::write(f, "");
@@ -22,6 +22,41 @@ fn main() -> eframe::Result {
     };
     #[cfg(target_os = "macos")]
     register_service();
+    // Ekran karti kodu cokerse de sessizce kapanmasin
+    #[cfg(windows)]
+    let result = std::panic::catch_unwind(window).unwrap_or_else(|p| {
+        let text = p.downcast_ref::<String>().cloned().or_else(|| p.downcast_ref::<&str>().map(|s| (*s).to_owned()));
+        Err(eframe::Error::AppCreation(text.unwrap_or_default().into()))
+    });
+    #[cfg(not(windows))]
+    let result = window();
+    drop(lock);
+    #[cfg(windows)]
+    if let Err(e) = &result {
+        without_opengl(e);
+    }
+    result
+}
+
+/// OpenGL surucusu yoksa pencere Direct3D 12 ile yeniden acilir (olay dongusu ayni surecte ikinci kez kurulamaz).
+#[cfg(windows)]
+const DIRECT3D: &str = "--direct3d";
+
+#[cfg(windows)]
+fn without_opengl(error: &eframe::Error) {
+    use windows_sys::Win32::UI::WindowsAndMessaging::{MessageBoxW, MB_ICONERROR};
+    let retried = std::env::args().any(|a| a == DIRECT3D);
+    if !retried && std::env::current_exe().and_then(|exe| std::process::Command::new(exe).arg(DIRECT3D).spawn()).is_ok() {
+        return;
+    }
+    let l = Settings::load().lang;
+    let wide = |s: &str| s.encode_utf16().chain([0]).collect::<Vec<u16>>();
+    let text =
+        format!("{}\n\n{error}", l.t("Pencere açılamadı. Ekran kartı sürücünü güncelle.", "The window could not be opened. Update your graphics driver."));
+    unsafe { MessageBoxW(std::ptr::null_mut(), wide(&text).as_ptr(), wide(NAME).as_ptr(), MB_ICONERROR) };
+}
+
+fn window() -> eframe::Result {
     let settings = Settings::load();
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
@@ -31,6 +66,8 @@ fn main() -> eframe::Result {
             .with_inner_size([1000.0, 680.0])
             // Linux telefonlar 360 genisliktedir; ekran klavyesi acilinca yukseklik yariya iner
             .with_min_inner_size([340.0, 300.0]),
+        #[cfg(windows)]
+        renderer: if std::env::args().any(|a| a == DIRECT3D) { eframe::Renderer::Wgpu } else { eframe::Renderer::Glow },
         ..Default::default()
     };
     eframe::run_native(
