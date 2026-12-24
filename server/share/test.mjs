@@ -72,14 +72,19 @@ assert.deepEqual(problems.map((p) => [p.site, p.kind, p.country, p.asn]), [["exa
 assert.ok(!JSON.stringify(problems).includes("203.0.113.7"));
 
 const served = await (await call("/lists")).json();
+const all = await (await call("/lists?all")).json();
 assert.equal(served[0].country, "TR");
-assert.equal((await (await call("/lists", null, "RU")).json())[0].country, "RU", "the visitor's country first");
-for (const l of served) {
+const seenFrom = async (country, path = "/lists") => (await (await call(path, null, country)).json()).map((l) => l.country);
+assert.ok(served.every((l) => !l.country || l.country === "TR") && served.some((l) => !l.country));
+assert.deepEqual(new Set(await seenFrom("RU")), new Set(["RU", undefined]), "only the visitor's own country");
+for (const nowhere of ["US", "T1", ""]) assert.deepEqual(new Set(await seenFrom(nowhere)), new Set([undefined]), "nothing local elsewhere");
+assert.ok(["TR", "RU"].every((c) => all.some((l) => l.country === c)), "?all has every country");
+for (const l of all) {
   assert.ok(l.id && l.name.tr && l.name.en && (l.app || (l.about.tr && l.about.en)) && ["Only", "Except"].includes(l.mode) && l.sites.length, l.name.en);
   assert.equal(new Set(l.sites).size, l.sites.length, "listed twice in " + l.name.en);
   for (const site of l.sites) assert.match(site, /^(?!www\.)(?:[a-z0-9-]+\.)+[a-z]{2,}$/, l.name.en);
 }
-assert.equal(new Set(served.map((l) => l.id)).size, served.length);
+assert.equal(new Set(all.map((l) => l.id)).size, all.length);
 const shared = await call("/l");
 assert.match(shared.headers.get("content-security-policy"), /default-src 'none'/);
 assert.equal(await shared.text(), "/");

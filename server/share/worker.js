@@ -38,7 +38,11 @@ export default {
     const from = request.headers.get("cf-connecting-ip") ?? "";
     if (!(await env.LIMIT.limit({ key: from })).success) return new Response("slow down", { status: 429 });
     const cf = request.cf ?? {};
-    if (community) return Response.json(await everyList(env, cf.country));
+    if (community) {
+      // What belongs to one country is of no use elsewhere; "?all" is for those who travel or use a VPN
+      const every = await everyList(env, cf.country);
+      return Response.json(searchParams.has("all") ? every : every.filter((l) => !l.country || l.country === cf.country));
+    }
     if (popular) {
       const engine = searchParams.get("engine") ?? "";
       if (!/^[A-Za-z0-9]{1,20}$/.test(engine)) return new Response("bad request", { status: 400 });

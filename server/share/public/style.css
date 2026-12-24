@@ -94,6 +94,7 @@ kbd { position: absolute; right: 18px; top: 17px; border: 1px solid var(--line);
 .pop .badge { animation: pop .45s var(--spring) }
 @keyframes pop { 40% { transform: scale(.78) rotate(-9deg) } }
 .good { color: var(--good) } .bad { color: var(--bad) }
+button#abroad { display: block; margin: -16px auto 40px; padding: 10px }
 .empty { grid-column: 1/-1; text-align: center; padding: 48px 0; color: var(--soft) }
 .ghost { height: 84px; border-radius: 22px; background: linear-gradient(100deg, var(--card) 40%, var(--raise) 50%, var(--card) 60%) 0/300% 100%; animation: shine 1.3s linear infinite }
 @keyframes shine { from { background-position: 100% 0 } to { background-position: 0 0 } }

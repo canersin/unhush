@@ -19,7 +19,7 @@ const go = (path, body, { ctx = owner, origin = "https://admin", base = "https:/
   return admin.fetch(new Request(base + path, { method: data ? "POST" : "GET", body: data, headers: data ? { origin, "content-length": String(Buffer.byteLength(data)) } : {} }), e, ctx);
 };
 const status = async (...a) => (await go(...a)).status;
-const seen = async () => (await site.fetch(new Request("https://x/lists"), env)).json();
+const seen = async () => (await site.fetch(new Request("https://x/lists?all"), env)).json();
 const find = async (id) => (await seen()).find((l) => l.id === id);
 
 // Nobody gets in without Access

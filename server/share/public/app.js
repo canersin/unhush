@@ -14,7 +14,8 @@ const T = {
     sites: "Siteler, her satıra bir tane", cancel: "Vazgeç", send: "Gönder", sent: "Gönderildi, teşekkürler! İncelenince yayınlanacak.", notSent: "Gönderilemedi. Biraz sonra yeniden dene.",
     badSite: "Geçerli değil: ", noSites: "En az bir site yaz.", sending: "Gönderiliyor…", problemHow: "Sitenin adı, ülken ve sağlayıcının adı kaydedilir. Sık bildirilenler listelere eklenir.",
     site: "Site adresi", wontOpen: "Açılmıyor", breaks: "Unhush açıkken bozuluyor", problemSent: "Bildirildi, teşekkürler!", shared: "Seninle paylaşılan liste",
-    n: (n) => `${n} site`, stats: (a, p, s) => `${a} uygulama, ${p} liste, ${s} site`,
+    n: (n) => `${n} site`, stats: (a, p, s) => `${a} uygulama, ${p ? p + " liste, " : ""}${s} site`,
+    abroad: "Diğer ülkelerin listelerini de göster",
   },
   en: {
     hero: "Unblock", lead: "Pick your apps and add them to Unhush with one tap.", ours: "Official", theirs: "Community", picked: "Selected", oursText: "Made by the developer of Unhush.", advice: "The developer suggests", forOnly: "For the whitelist", forExcept: "For the blacklist", whyOnly: "Sites that get blocked. On your whitelist, Unhush unblocks them.", whyExcept: "Sites that already open. On your blacklist, Unhush leaves them alone so they don't break.", theirsText: "Sent by users, approved by the developer.", inviteTitle: "Put your own list here", inviteText: "Add your logo, write your sites, send. Once approved, anyone can add it with one tap.", emptyTheirs: "Nothing here yet. Send the first list!", photo: "Your logo", photoHow: "Optional. It is cropped to a square.", by: "Your name or nickname", email: "E-mail", emailWhy: "Only the developer sees your e-mail; it is not shown on the site. It is erased if your list is refused.", made: (x) => `by ${x}`, badPhoto: "That picture could not be opened.", search: "Search apps, lists or sites", submit: "Submit a list", report: "Report a problem",
@@ -29,7 +30,8 @@ const T = {
     sites: "Sites, one per line", cancel: "Cancel", send: "Send", sent: "Sent, thank you! It will appear after a review.", notSent: "Could not be sent. Try again later.",
     badSite: "Not valid: ", noSites: "Enter at least one site.", sending: "Sending…", problemHow: "The site's name, your country and provider are saved. Sites reported often are added to the lists.",
     site: "Site address", wontOpen: "Won't open", breaks: "Breaks with Unhush on", problemSent: "Reported, thank you!", shared: "A list shared with you",
-    n: (n) => `${n} site${n === 1 ? "" : "s"}`, stats: (a, p, s) => `${a} apps, ${p} lists, ${s} sites`,
+    n: (n) => `${n} site${n === 1 ? "" : "s"}`, stats: (a, p, s) => `${a} apps, ${p ? `${p} list${p === 1 ? "" : "s"}, ` : ""}${s} sites`,
+    abroad: "Also show lists for other countries",
   },
 };
 const COUNTRIES = ["TR", "RU", "AZ", "BY", "CN", "DE", "EG", "ES", "GB", "ID", "IN", "IR", "IT", "KZ", "PK", "SA", "UA", "US", "UZ", "VN"];
@@ -241,7 +243,8 @@ function draw() {
   $("kinds").hidden = tab === "theirs" || words.length > 0;
   // What the developer suggests for each list; pressing it again shows everything
   const advised = (l) => mine(l) && (!advice || l.mode === advice);
-  $("advice").hidden = $("kinds").hidden;
+  // Outside the countries with lists of their own there may be nothing to leave alone, so nothing to choose
+  $("advice").hidden = $("kinds").hidden || (!!lists && new Set(lists.filter(mine).map((l) => l.mode)).size < 2);
   $("advice").ariaLabel = t("advice");
   $("advice").replaceChildren(el("span", { className: "muted", textContent: t("advice") }), ...["Only", "Except"].map((m) => el("button", { className: "quiet " + m, textContent: t("for" + m), ariaPressed: String(advice === m), onclick: () => ((advice = advice === m ? "" : m), draw()) })));
   const kinds = ["all", "social", "play", "shop", "bank", "other", "pack"].filter((k) => k === "all" || !lists || lists.some((l) => advised(l) && kindOf(l) === k));
@@ -434,12 +437,19 @@ function counts() {
   step(start);
 }
 
-fetch("/lists")
-  .then((r) => (r.ok ? r.json() : Promise.reject()))
-  .then((x) => {
-    lists = x;
-    float();
-    counts();
-  })
-  .catch(() => (failed = !lists))
-  .then(draw);
+function load(path) {
+  fetch(path)
+    .then((r) => (r.ok ? r.json() : Promise.reject()))
+    .then((x) => {
+      const first = !lists;
+      lists = x;
+      // The server sends what fits the visitor's country
+      $("abroad").hidden = path !== "/lists";
+      if (first) float();
+      counts();
+    })
+    .catch(() => (failed = !lists))
+    .then(draw);
+}
+$("abroad").onclick = () => load("/lists?all");
+load("/lists");
