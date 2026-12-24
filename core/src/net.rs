@@ -3,7 +3,10 @@ use crate::dns;
 use rustls::{pki_types::ServerName, ClientConfig, ClientConnection, RootCertStore, StreamOwned};
 use std::io::{self, Read, Write};
 use std::net::{IpAddr, SocketAddr, TcpStream, ToSocketAddrs, UdpSocket};
-use std::sync::{Arc, OnceLock};
+use std::sync::{
+    atomic::{AtomicU16, Ordering::Relaxed},
+    Arc, OnceLock,
+};
 use std::thread;
 use std::time::Duration;
 
@@ -88,7 +91,47 @@ pub type Tls = StreamOwned<ClientConnection, TcpStream>;
 
 /// `ip`:443'e baglanir; sertifika ilk yazmada `host` icin dogrulanir.
 pub fn connect(ip: IpAddr, host: &str, timeout: Duration) -> Option<Tls> {
-    open_tls(ip, host, Hello::Small, timeout, None)
+    open_tls(ip, host, Hello::Small, timeout, Via::System)
+}
+
+/// Baglantinin nereden gecirilecegi
+#[derive(Clone, Copy)]
+pub enum Via {
+    /// Oldugu gibi; motor aciksa sistemin kurallariyla ona ugrar
+    System,
+    /// Yerel SOCKS kapisi
+    Proxy(u16),
+    /// Ayni anda calisan deneme motorlarindan biri, 1'den baslar
+    Lane(u8),
+}
+
+/// Aramada ayni anda denenen yontem sayisi
+pub const LANES: u8 = if cfg!(target_os = "linux") { 4 } else { 1 };
+
+/// Bir deneme motorunun baglantilari yerel kapilarindan taninir. Araliklar, sistemin kendi dagittigi kapilarin (32768+)
+/// altindadir: arama surerken oteki programlarin baglantilarina dokunulmaz.
+pub fn lane_ports(lane: u8) -> std::ops::RangeInclusive<u16> {
+    let first = 20000 + 3000 * (u16::from(lane) - 1);
+    first..=first + 2999
+}
+
+/// `lane`in araligindan sirayla bir kapi secer: ayni kapi hemen yeniden kullanilirsa ag onu eski baglantiyla karistirabilir.
+fn dial_from(lane: u8, to: &SocketAddr, timeout: Duration) -> io::Result<TcpStream> {
+    static NEXT: AtomicU16 = AtomicU16::new(0);
+    let ports = lane_ports(lane);
+    let mut last = io::ErrorKind::AddrInUse.into();
+    for _ in 0..20 {
+        let port = ports.start() + NEXT.fetch_add(1, Relaxed) % ports.len() as u16;
+        let s = socket2::Socket::new(socket2::Domain::for_address(*to), socket2::Type::STREAM, None)?;
+        s.set_reuse_address(true)?;
+        let any = if to.is_ipv4() { IpAddr::from([0u8; 4]) } else { IpAddr::from([0u8; 16]) };
+        match s.bind(&SocketAddr::new(any, port).into()).and_then(|()| s.connect_timeout(&(*to).into(), timeout)) {
+            Ok(()) => return Ok(s.into()),
+            Err(e) if matches!(e.kind(), io::ErrorKind::AddrInUse | io::ErrorKind::AddrNotAvailable) => last = e,
+            Err(e) => return Err(e),
+        }
+    }
+    Err(last)
 }
 
 /// Uygulama secilmisken de Unhush'in kendi denemeleri motordan gecmelidir. Linux'ta kural onlari bu oncelikten tanir:
@@ -112,10 +155,11 @@ fn dial(to: &SocketAddr, timeout: Duration) -> std::io::Result<TcpStream> {
     TcpStream::connect_timeout(to, timeout)
 }
 
-fn open_tls(ip: IpAddr, host: &str, hello: Hello, timeout: Duration, proxy: Option<u16>) -> Option<Tls> {
-    let tcp = match proxy {
-        Some(port) => socks(port, ip, timeout)?,
-        None => dial(&SocketAddr::new(ip, 443), timeout).ok()?,
+fn open_tls(ip: IpAddr, host: &str, hello: Hello, timeout: Duration, via: Via) -> Option<Tls> {
+    let tcp = match via {
+        Via::Proxy(port) => socks(port, ip, timeout)?,
+        Via::System => dial(&SocketAddr::new(ip, 443), timeout).ok()?,
+        Via::Lane(lane) => dial_from(lane, &SocketAddr::new(ip, 443), timeout).ok()?,
     };
     tcp.set_read_timeout(Some(timeout)).ok()?;
     tcp.set_write_timeout(Some(timeout)).ok()?;
@@ -125,8 +169,8 @@ fn open_tls(ip: IpAddr, host: &str, hello: Hello, timeout: Duration, proxy: Opti
 }
 
 /// Istegi yollar, en cok `max` bayt okur.
-fn request(ip: IpAddr, host: &str, path: &str, hello: Hello, timeout: Duration, max: u64, proxy: Option<u16>) -> Result<Vec<u8>, Failure> {
-    let s = open_tls(ip, host, hello, timeout, proxy).ok_or(Failure::NoConnection)?;
+fn request(ip: IpAddr, host: &str, path: &str, hello: Hello, timeout: Duration, max: u64, via: Via) -> Result<Vec<u8>, Failure> {
+    let s = open_tls(ip, host, hello, timeout, via).ok_or(Failure::NoConnection)?;
     exchange(s, &format!("GET {path} HTTP/1.1\r\nHost: {host}\r\nUser-Agent: Mozilla/5.0\r\nAccept: */*\r\nConnection: close\r\n\r\n"), max)
 }
 
@@ -164,17 +208,17 @@ fn socks(port: u16, ip: IpAddr, timeout: Duration) -> Option<TcpStream> {
     (hi == [5, 0] && reply[1] == 0).then_some(s)
 }
 
-fn opens(ip: IpAddr, host: &str, timeout: Duration, proxy: Option<u16>) -> Result<(), Failure> {
+fn opens(ip: IpAddr, host: &str, timeout: Duration, via: Via) -> Result<(), Failure> {
     thread::scope(|s| {
-        let small = s.spawn(|| request(ip, host, "/", Hello::Small, timeout, 16, proxy));
-        request(ip, host, "/", Hello::Browser, timeout, 16, proxy)?;
+        let small = s.spawn(|| request(ip, host, "/", Hello::Small, timeout, 16, via));
+        request(ip, host, "/", Hello::Browser, timeout, 16, via)?;
         small.join().unwrap_or(Err(Failure::Closed)).map(drop)
     })
 }
 
 /// Yanitin govdesi; yalniz 200'de.
 pub fn get(ip: IpAddr, host: &str, path: &str) -> Option<Vec<u8>> {
-    body(&request(ip, host, path, Hello::Small, Duration::from_secs(4), 256 << 10, None).ok()?)
+    body(&request(ip, host, path, Hello::Small, Duration::from_secs(4), 256 << 10, Via::System).ok()?)
 }
 
 /// GitHub'daki bir dosyayi indirir. Yonlendirme yalniz GitHub'in dosya sunucularina izlenir.
@@ -303,13 +347,13 @@ pub fn used_by_browser(ips: &[IpAddr]) -> Vec<IpAddr> {
     ips.iter().find(|ip| ip.is_ipv4()).into_iter().chain(ips.iter().find(|ip| ip.is_ipv6() && v6)).copied().collect()
 }
 
-fn all_open(ips: &[IpAddr], host: &str, timeout: Duration, proxy: Option<u16>) -> Result<(), Failure> {
+fn all_open(ips: &[IpAddr], host: &str, timeout: Duration, via: Via) -> Result<(), Failure> {
     let ips = used_by_browser(ips);
     if ips.is_empty() {
         return Err(Failure::NoConnection);
     }
     thread::scope(|s| {
-        let jobs: Vec<_> = ips.iter().map(|ip| s.spawn(move || opens(*ip, host, timeout, proxy))).collect();
+        let jobs: Vec<_> = ips.iter().map(|ip| s.spawn(move || opens(*ip, host, timeout, via))).collect();
         jobs.into_iter().try_for_each(|j| j.join().unwrap_or(Err(Failure::Closed)))
     })
 }
@@ -317,15 +361,16 @@ fn all_open(ips: &[IpAddr], host: &str, timeout: Duration, proxy: Option<u16>) -
 /// Kullanicinin tarayicisinin gorecegi sonuc.
 /// `proxy`: macOS'ta calisan motorun kapisi. `dns`: adlari o kapi sifreli DNS ile cozuyor.
 pub fn check(host: &str, timeout: Duration, proxy: Option<u16>, dns: bool) -> Site {
+    let via = proxy.map_or(Via::System, Via::Proxy);
     let used = if proxy.is_some() && dns { dns::resolve(host) } else { resolve_system(host) };
-    if all_open(&used, host, timeout, proxy).is_ok() {
+    if all_open(&used, host, timeout, via).is_ok() {
         return Site::Open;
     }
     let right = dns::resolve(host);
     if right.is_empty() || used.iter().any(|ip| is_one_of(*ip, &right)) {
         return Site::Blocked;
     }
-    if all_open(&right, host, timeout, proxy).is_ok() {
+    if all_open(&right, host, timeout, via).is_ok() {
         Site::Dns
     } else {
         Site::Blocked
@@ -347,17 +392,17 @@ pub fn reachable(ip: IpAddr, timeout: Duration) -> bool {
 }
 
 /// Engeli asma yontemini dener: DNS'e takilmamak icin dogrudan dogru IP'ye.
-pub fn check_at(host: &str, ips: &[IpAddr], timeout: Duration, proxy: Option<u16>) -> Result<(), Failure> {
-    all_open(ips, host, timeout, proxy)
+pub fn check_at(host: &str, ips: &[IpAddr], timeout: Duration, via: Via) -> Result<(), Failure> {
+    all_open(ips, host, timeout, via)
 }
 
 /// Calisan motorun arkasindan internet hala var mi: [baglanti, ad cozme]. En cok `timeout` surer.
 pub fn alive(timeout: Duration) -> [bool; 2] {
     let (tx, results) = std::sync::mpsc::channel();
-    let proxy = crate::proto::proxy_port();
+    let via = crate::proto::proxy_port().map_or(Via::System, Via::Proxy);
     for (ip, host) in [([1, 1, 1, 1], "one.one.one.one"), ([8, 8, 8, 8], "dns.google")] {
         let tx = tx.clone();
-        thread::spawn(move || tx.send((0, request(ip.into(), host, "/", Hello::Small, timeout, 16, proxy).is_ok())));
+        thread::spawn(move || tx.send((0, request(ip.into(), host, "/", Hello::Small, timeout, 16, via).is_ok())));
     }
     thread::spawn(move || tx.send((1, !resolve_system("one.one.one.one").is_empty())));
     let until = std::time::Instant::now() + timeout;
@@ -373,7 +418,7 @@ pub fn alive(timeout: Duration) -> [bool; 2] {
 
 /// Engellenmeyen iki adresle internet var mi
 pub fn online() -> bool {
-    let up = |ip: [u8; 4], h: &str| request(ip.into(), h, "/", Hello::Small, Duration::from_secs(5), 16, None).is_ok();
+    let up = |ip: [u8; 4], h: &str| request(ip.into(), h, "/", Hello::Small, Duration::from_secs(5), 16, Via::System).is_ok();
     up([1, 1, 1, 1], "one.one.one.one") || up([8, 8, 8, 8], "dns.google")
 }
 
@@ -424,7 +469,7 @@ mod tests {
             assert!(!ips.is_empty());
         }
         println!("saglayici: {:?}, ipv6: {}", crate::isp::current(), has_ipv6());
-        println!("yanlis sertifika: {:?}", check_at("discord.com", &[[8, 8, 8, 8].into()], Duration::from_secs(5), None));
+        println!("yanlis sertifika: {:?}", check_at("discord.com", &[[8, 8, 8, 8].into()], Duration::from_secs(5), Via::System));
         println!("{} ip", resolve_all(&["discord.com".into(), "roblox.com".into()], &["apis.roblox.com"]).len());
     }
 }

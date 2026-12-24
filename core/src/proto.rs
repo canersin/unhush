@@ -35,6 +35,9 @@ pub enum Request {
     Start(EngineConfig),
     /// Arama icin gecici calistirma: ayar saklanmaz, sistem ayarina dokunulmaz
     Try(EngineConfig),
+    /// Ayni ayarla en cok `net::LANES` yontem birden; her birinden yalniz kendi yerel kapi araligi gecer.
+    /// Bilmeyen (eski) servis `BadRequest` der, o zaman tek tek denenir.
+    TryMany(EngineConfig, Vec<String>),
     Stop,
     /// Bilgisayar acilinca son ayarla baslasin mi
     Autostart(bool),

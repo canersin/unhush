@@ -1,9 +1,6 @@
 //! Hareketler. Yayli kayma ve yumusak yavaslama Lapse'dan (ayni yazarin uygulamasi, GPL-3.0) gelir.
 use eframe::egui::{self, emath::TSTransform, pos2, vec2, Id, Rect, Ui};
-use std::{
-    sync::atomic::{AtomicBool, Ordering},
-    time::Duration,
-};
+use std::{cell::Cell, time::Duration};
 
 pub const FAST: f32 = 0.12;
 pub const MEDIUM: f32 = 0.22;
@@ -11,15 +8,17 @@ pub const MEDIUM: f32 = 0.22;
 const STAGGER: f64 = 0.045;
 const RISE: f64 = 0.32;
 
-/// Ayarlardan kapatilabilir: hareket rahatsiz edebilir.
-static ON: AtomicBool = AtomicBool::new(true);
+thread_local! {
+    /// Ayarlardan kapatilabilir: hareket rahatsiz edebilir. Butun cizim tek is parcacigindadir.
+    static ON: Cell<bool> = const { Cell::new(true) };
+}
 
 pub fn set(on: bool) {
-    ON.store(on, Ordering::Relaxed);
+    ON.set(on);
 }
 
 pub fn on() -> bool {
-    ON.load(Ordering::Relaxed)
+    ON.get()
 }
 
 pub fn ease_out(t: f32) -> f32 {

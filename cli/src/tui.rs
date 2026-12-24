@@ -1272,7 +1272,7 @@ mod tests {
             }
             let mut s = self.status.lock().unwrap();
             match request {
-                Request::Start(c) | Request::Try(c) => {
+                Request::Start(c) | Request::Try(c) | Request::TryMany(c, _) => {
                     s.running = true;
                     s.strategy = Some(c.strategy.clone());
                 }
@@ -1310,13 +1310,13 @@ mod tests {
             None
         }
         fn check(&self, _: &str, _: Duration, _: bool, _: bool) -> Site {
-            if self.check_at("", &[], Duration::ZERO, true).is_ok() {
+            if self.check_at("", &[], Duration::ZERO, Some(0)).is_ok() {
                 Site::Open
             } else {
                 Site::Blocked
             }
         }
-        fn check_at(&self, _: &str, _: &[IpAddr], _: Duration, _: bool) -> Result<(), Failure> {
+        fn check_at(&self, _: &str, _: &[IpAddr], _: Duration, _: Option<u8>) -> Result<(), Failure> {
             let works = self.status.lock().unwrap().strategy.as_deref() == Some(self.works);
             works.then_some(()).ok_or(Failure::Reset)
         }

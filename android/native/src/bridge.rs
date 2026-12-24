@@ -268,7 +268,7 @@ mod tests {
         fn call(&self, request: &Request) -> io::Result<Response> {
             let mut s = self.0.lock().unwrap();
             match request {
-                Request::Start(c) | Request::Try(c) => (s.running, s.strategy) = (true, Some(c.strategy.clone())),
+                Request::Start(c) | Request::Try(c) | Request::TryMany(c, _) => (s.running, s.strategy) = (true, Some(c.strategy.clone())),
                 Request::Stop => (s.running, s.strategy) = (false, None),
                 Request::Autostart(on) => s.autostart = *on,
                 Request::Status | Request::NetworkChanged => {}

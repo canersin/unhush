@@ -3,7 +3,7 @@ use crate::{
     client,
     config::EngineConfig,
     diagnose::{self, Finding},
-    net::{self, Failure, Site},
+    net::{self, Failure, Site, Via},
     presets::{self, Target},
     proto::{proxy_port, Request, Response, ServiceError, Status},
     strategy::{self, quick, Strategy},
@@ -37,8 +37,18 @@ pub trait World: Send + Sync + 'static {
     fn check(&self, host: &str, timeout: Duration, engine_on: bool, dns: bool) -> Site {
         net::check(host, timeout, proxy_port().filter(|_| engine_on), dns)
     }
-    fn check_at(&self, host: &str, ips: &[IpAddr], timeout: Duration, engine_on: bool) -> Result<(), Failure> {
-        net::check_at(host, ips, timeout, proxy_port().filter(|_| engine_on))
+    /// `engine`: None motor kapali, 0 olagan motor, 1'den sonrasi ayni anda calisan deneme motorlari
+    fn check_at(&self, host: &str, ips: &[IpAddr], timeout: Duration, engine: Option<u8>) -> Result<(), Failure> {
+        let via = match engine {
+            None => Via::System,
+            Some(0) => proxy_port().map_or(Via::System, Via::Proxy),
+            Some(lane) => Via::Lane(lane),
+        };
+        net::check_at(host, ips, timeout, via)
+    }
+    /// Ayni anda kac yontem denenebilir
+    fn lanes(&self) -> u8 {
+        1
     }
     fn conflicts(&self) -> Vec<Finding> {
         diagnose::conflicts()
@@ -67,6 +77,9 @@ pub trait World: Send + Sync + 'static {
 pub struct Real;
 
 impl World for Real {
+    fn lanes(&self) -> u8 {
+        net::LANES
+    }
     fn call(&self, request: &Request) -> io::Result<Response> {
         client::call(request)
     }
@@ -323,7 +336,7 @@ pub struct Search<'a, W> {
     pub order: Vec<&'static Strategy>,
     /// Motor nasil olsa acik kalacak: agda engel yoksa da siteleri bozmayan bir ayar aranir
     pub stays_on: bool,
-    pub cancelled: &'a dyn Fn() -> bool,
+    pub cancelled: &'a (dyn Fn() -> bool + Sync),
     pub before: &'a dyn Fn(Vec<(String, Option<Failure>)>),
     pub tried: &'a dyn Fn(Tried),
 }
@@ -344,16 +357,15 @@ impl<W: World> Search<'_, W> {
         if hosts.is_empty() {
             return Ok((Outcome::Offline, None));
         }
-        let total = |v: &[Result<(), Failure>]| v.iter().filter(|r| r.is_ok()).count() as u8;
         // Servise ulasilamamasi ayrica durum olayiyla gorunur
         match self.world.call(&Request::Stop) {
             Ok(Ok(_)) => {}
             Ok(Err(ServiceError::Superseded)) | Err(_) => return Ok((Outcome::Cancelled, None)),
             Ok(Err(e)) => return Err(e),
         }
-        let before = self.probe(&hosts, false);
+        let before = Probe { world: self.world, timeout: self.timeout, hosts: &hosts, base: 0, cancelled: self.cancelled }.once(&hosts, None);
         (self.before)(hosts.iter().zip(&before).map(|((h, _), r)| (h.clone(), r.err())).collect());
-        let mut base = total(&before);
+        let mut base = opened(&before);
         if base as usize == hosts.len() {
             if !self.stays_on {
                 return Ok((Outcome::NotNeeded, None));
@@ -366,70 +378,137 @@ impl<W: World> Search<'_, W> {
             return Ok((Outcome::IpBlocked, None));
         }
         config.ips = self.world.resolve_all(&config.sites);
-        // (acilan site, uzun denemede tutan tur) buyuk olan iyidir
-        let mut best: Option<((u8, usize), &'static str)> = None;
+        let probe = Probe { world: self.world, timeout: self.timeout, hosts: &hosts, base, cancelled: self.cancelled };
+        // Iyiden kotuye; esitse once denenen
+        let mut good: Vec<(Score, &'static str)> = vec![];
         let mut finalists = 0;
-        for s in &self.order {
+        let mut lanes = usize::from(self.world.lanes().max(1));
+        let mut rest = &self.order[..];
+        while !rest.is_empty() {
             if (self.cancelled)() {
                 return Ok((Outcome::Cancelled, None));
             }
-            config.strategy = s.id.into();
-            let result = match self.world.call(&Request::Try(config.clone())) {
-                Ok(Ok(_)) => {
-                    let mut ok = self.probe(&hosts, true);
-                    // Sans eseri acilan secilmesin: uc turda da acilan siteler sayilir
-                    for _ in 0..2 {
-                        if total(&ok) > base && !(self.cancelled)() {
-                            ok = ok.iter().zip(self.probe(&hosts, true)).map(|(a, b)| a.and(b)).collect();
-                        }
-                    }
-                    ok
+            let (group, after) = rest.split_at(lanes.min(rest.len()));
+            let together = group.len() > 1;
+            config.strategy = group[0].id.into();
+            let request = if together { Request::TryMany(config.clone(), group.iter().map(|s| s.id.into()).collect()) } else { Request::Try(config.clone()) };
+            let results = match self.world.call(&request) {
+                Ok(Ok(_)) if together => probe.group(group.len()),
+                Ok(Ok(_)) => vec![probe.measure(0)],
+                Ok(Err(e @ (ServiceError::Config(_) | ServiceError::EngineMissing(_)))) => return Err(e),
+                Ok(Err(ServiceError::Superseded)) | Err(_) => return Ok((Outcome::Cancelled, None)),
+                // Eski servis, ya da motorlar burada yan yana calisamiyor
+                Ok(Err(_)) if together => {
+                    lanes = 1;
+                    continue;
                 }
                 // Ayar ya da servis hatasi stratejiyle ilgili degil: aramayi surdurmek anlamsiz
-                Ok(Err(e @ (ServiceError::Config(_) | ServiceError::EngineMissing(_) | ServiceError::Rules(_) | ServiceError::BadRequest))) => return Err(e),
-                Ok(Err(ServiceError::Superseded)) | Err(_) => return Ok((Outcome::Cancelled, None)),
-                Ok(Err(_)) => vec![Err(Failure::NoConnection); hosts.len()],
+                Ok(Err(e @ (ServiceError::Rules(_) | ServiceError::BadRequest))) => return Err(e),
+                Ok(Err(_)) => vec![(vec![Err(Failure::NoConnection); hosts.len()], 0)],
             };
-            let opened = total(&result);
-            let missed = result.iter().enumerate().fold(0, |bits, (i, r)| bits | u8::from(r.is_err()) << i);
-            (self.tried)(Tried { id: s.id, opened, of: hosts.len() as u8, missed });
-            let full = opened as usize == hosts.len();
-            let steady = if full { self.steady(&hosts) } else { 0 };
-            if opened > base && best.is_none_or(|(n, _)| (opened, steady) > n) {
-                best = Some(((opened, steady), s.id));
+            for (s, (sites, steady)) in group.iter().zip(results) {
+                let opened = opened(&sites);
+                let missed = sites.iter().enumerate().fold(0, |bits, (i, r)| bits | u8::from(r.is_err()) << i);
+                (self.tried)(Tried { id: s.id, opened, of: hosts.len() as u8, missed });
+                if opened > base {
+                    good.push(((opened, steady), s.id));
+                }
+                finalists += usize::from(opened as usize == hosts.len());
             }
-            finalists += usize::from(full);
-            if steady == EXTRA_ROUNDS || finalists == FINALISTS {
+            rest = after;
+            good.sort_by_key(|(score, _)| std::cmp::Reverse(*score));
+            let enough = good.first().is_some_and(|((_, steady), _)| *steady == EXTRA_ROUNDS) || finalists >= FINALISTS;
+            if !(enough || rest.is_empty()) {
+                continue;
+            }
+            // Yan yana denenirken tutan, tek basina ve olagan kurallarla da tutmali
+            while let (true, Some(((n, _), id))) = (self.world.lanes() > 1, good.first().copied()) {
+                config.strategy = id.into();
+                match self.world.call(&Request::Try(config.clone())) {
+                    Ok(Ok(_)) if opened(&probe.rounds(0)) >= n => break,
+                    Ok(Err(ServiceError::Superseded)) | Err(_) => return Ok((Outcome::Cancelled, None)),
+                    _ if (self.cancelled)() => return Ok((Outcome::Cancelled, None)),
+                    _ => {}
+                }
+                good.remove(0);
+                finalists = 0;
+            }
+            if !good.is_empty() {
                 break;
             }
         }
-        Ok(match best {
-            Some((_, id)) => (Outcome::Found, Some(id)),
+        Ok(match good.first() {
+            Some((_, id)) => (Outcome::Found, Some(*id)),
             None if !self.world.online() => (Outcome::Offline, None),
             None => (Outcome::NoneWorked, None),
         })
     }
+}
+
+type Sites = Vec<Result<(), Failure>>;
+/// (acilan site, uzun denemede tutan tur): buyuk olan iyidir
+type Score = (u8, usize);
+
+fn opened(sites: &[Result<(), Failure>]) -> u8 {
+    sites.iter().filter(|r| r.is_ok()).count() as u8
+}
+
+/// Calisan bir motoru sitelerle sinar. `engine`: `World::check_at`taki gibi
+struct Probe<'a, W> {
+    world: &'a W,
+    timeout: Duration,
+    hosts: &'a [(String, Vec<IpAddr>)],
+    /// Motorsuz acilanlar: yontem bundan cogunu acmali
+    base: u8,
+    cancelled: &'a (dyn Fn() -> bool + Sync),
+}
+
+impl<W: World> Probe<'_, W> {
+    fn once(&self, hosts: &[(String, Vec<IpAddr>)], engine: Option<u8>) -> Sites {
+        let (world, timeout) = (self.world, self.timeout);
+        thread::scope(|s| {
+            let jobs: Vec<_> = hosts.iter().map(|(h, ips)| s.spawn(move || world.check_at(h, ips, timeout, engine))).collect();
+            jobs.into_iter().map(|j| j.join().unwrap_or(Err(Failure::NoConnection))).collect()
+        })
+    }
+
+    /// Sans eseri acilan secilmesin: uc turda da acilan siteler sayilir
+    fn rounds(&self, engine: u8) -> Sites {
+        let mut ok = self.once(self.hosts, Some(engine));
+        for _ in 0..2 {
+            if opened(&ok) > self.base && !(self.cancelled)() {
+                ok = ok.iter().zip(self.once(self.hosts, Some(engine))).map(|(a, b)| a.and(b)).collect();
+            }
+        }
+        ok
+    }
+
+    fn measure(&self, engine: u8) -> (Sites, usize) {
+        let ok = self.rounds(engine);
+        let steady = if opened(&ok) as usize == self.hosts.len() { self.steady(engine) } else { 0 };
+        (ok, steady)
+    }
+
+    /// Yan yana calisan motorlarin hepsi
+    fn group(&self, lanes: usize) -> Vec<(Sites, usize)> {
+        thread::scope(|s| {
+            let jobs: Vec<_> = (1..=lanes).map(|lane| s.spawn(move || self.measure(lane as u8))).collect();
+            jobs.into_iter().map(|j| j.join().unwrap_or_else(|_| (vec![Err(Failure::NoConnection); self.hosts.len()], 0))).collect()
+        })
+    }
 
     /// Butun sitelerin acildigi tur sayisi. Buyuk sitelerin birden cok adresi var: her turda sirayla baskasi denenir.
-    fn steady(&self, hosts: &[(String, Vec<IpAddr>)]) -> usize {
-        let mut hosts = hosts.to_vec();
+    fn steady(&self, engine: u8) -> usize {
+        let mut hosts = self.hosts.to_vec();
         let (mut good, mut missed) = (0, 0);
         while good + missed < EXTRA_ROUNDS && missed < MAX_MISSES && !(self.cancelled)() {
             hosts.iter_mut().for_each(|(_, ips)| ips.rotate_left(1));
-            match self.probe(&hosts, true).iter().all(Result::is_ok) {
+            match self.once(&hosts, Some(engine)).iter().all(Result::is_ok) {
                 true => good += 1,
                 false => missed += 1,
             }
         }
         good
-    }
-
-    fn probe(&self, hosts: &[(String, Vec<IpAddr>)], on: bool) -> Vec<Result<(), Failure>> {
-        let (world, timeout) = (self.world, self.timeout);
-        thread::scope(|s| {
-            let jobs: Vec<_> = hosts.iter().map(|(h, ips)| s.spawn(move || world.check_at(h, ips, timeout, on))).collect();
-            jobs.into_iter().map(|j| j.join().unwrap_or(Err(Failure::NoConnection))).collect()
-        })
     }
 }
 
@@ -465,9 +544,9 @@ mod tests {
         fn resolve_all(&self, _: &[String]) -> Vec<IpAddr> {
             vec![]
         }
-        fn check_at(&self, _: &str, _: &[IpAddr], _: Duration, on: bool) -> Result<(), Failure> {
+        fn check_at(&self, _: &str, _: &[IpAddr], _: Duration, engine: Option<u8>) -> Result<(), Failure> {
             let now = self.now.lock().unwrap();
-            if !on {
+            if engine.is_none() {
                 return if self.blocked { Err(Failure::Reset) } else { Ok(()) };
             }
             // Ilk uc tur (uc site) tutar, sonra arada bir bozulur
@@ -522,5 +601,82 @@ mod tests {
         assert_eq!(run(flaky), ((Outcome::Found, Some(order[1].id)), 2));
         // Ilki kusursuzsa arama uzamaz
         assert_eq!(run(Net { blocked: true, ..Net::default() }), ((Outcome::Found, Some(order[0].id)), 1));
+    }
+
+    /// Yan yana deneme: 1'den baslayan serit, o sirada denenen yontem
+    #[derive(Default)]
+    struct Lanes {
+        works: &'static str,
+        /// Yan yana tutuyor gorunup tek basina tutmayan
+        only_together: &'static str,
+        old_service: bool,
+        now: Mutex<Vec<String>>,
+        calls: Mutex<Vec<usize>>,
+    }
+
+    impl World for Lanes {
+        fn call(&self, request: &Request) -> io::Result<Response> {
+            let ids = match request {
+                Request::TryMany(..) if self.old_service => return Ok(Err(ServiceError::BadRequest)),
+                Request::TryMany(_, ids) => ids.clone(),
+                Request::Try(c) => vec![c.strategy.clone()],
+                _ => return Ok(Ok(Status::default())),
+            };
+            self.calls.lock().unwrap().push(ids.len());
+            *self.now.lock().unwrap() = ids;
+            Ok(Ok(Status::default()))
+        }
+        fn online(&self) -> bool {
+            true
+        }
+        fn resolve(&self, _: &str) -> Vec<IpAddr> {
+            vec![[1, 1, 1, 1].into()]
+        }
+        fn resolve_all(&self, _: &[String]) -> Vec<IpAddr> {
+            vec![]
+        }
+        fn reachable(&self, _: IpAddr, _: Duration) -> bool {
+            true
+        }
+        fn lanes(&self) -> u8 {
+            4
+        }
+        fn check_at(&self, _: &str, _: &[IpAddr], _: Duration, engine: Option<u8>) -> Result<(), Failure> {
+            let Some(lane) = engine else { return Err(Failure::Reset) };
+            let now = self.now.lock().unwrap()[usize::from(lane.saturating_sub(1))].clone();
+            (now == self.works || (lane > 0 && now == self.only_together)).then_some(()).ok_or(Failure::Reset)
+        }
+    }
+
+    #[test]
+    fn methods_are_tried_side_by_side_and_the_winner_again_alone() {
+        let order: Vec<_> = quick().iter().collect();
+        let run = |world: Lanes| {
+            let tried = std::cell::RefCell::new(vec![]);
+            let search = Search {
+                world: &world,
+                timeout: Duration::from_secs(1),
+                order: order.clone(),
+                stays_on: false,
+                cancelled: &|| false,
+                before: &|_| {},
+                tried: &|t| tried.borrow_mut().push((t.id, t.opened == t.of)),
+            };
+            let found = search.run(&mut crate::settings::Settings::default().engine_config()).unwrap();
+            (found, tried.into_inner(), world.calls.into_inner().unwrap())
+        };
+        let (found, tried, calls) = run(Lanes { works: order[5].id, ..Lanes::default() });
+        assert_eq!(found, (Outcome::Found, Some(order[5].id)));
+        assert_eq!(tried.iter().map(|t| t.0).collect::<Vec<_>>(), order[..8].iter().map(|s| s.id).collect::<Vec<_>>(), "sira korunur");
+        assert!(tried.iter().all(|(id, all)| *all == (*id == order[5].id)), "sonuclar seritlere karismaz");
+        assert_eq!(calls, [4, 4, 1]);
+
+        let (found, _, calls) = run(Lanes { works: order[6].id, only_together: order[1].id, ..Lanes::default() });
+        assert_eq!((found.1, calls), (Some(order[6].id), vec![4, 1, 4, 1]), "tek basina tutmayan secilmez");
+
+        let (found, _, calls) = run(Lanes { works: order[2].id, old_service: true, ..Lanes::default() });
+        assert_eq!((found.1, calls), (Some(order[2].id), vec![1, 1, 1, 1]), "eski servisle tek tek");
+
+        assert_eq!(run(Lanes::default()).0, (Outcome::NoneWorked, None));
     }
 }

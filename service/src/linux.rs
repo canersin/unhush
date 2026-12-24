@@ -15,6 +15,7 @@ use std::{
 use unhush_core::{
     config::{format_ports, parse_ports, EngineConfig},
     diagnose::stopped_dns,
+    net,
     strategy::VOICE,
 };
 
@@ -22,7 +23,9 @@ use unhush_core::{
 pub const ENGINE: &str = if cfg!(target_os = "android") { "libnfqws2.so" } else { "nfqws2" };
 /// Sifreli DNS'in dinledigi kapi: bos olani secilir, kural oraya yonlendirir
 pub const DNS_PORT: u16 = 0;
+/// Motorun kuyrugu; yan yana calisan deneme motorlari sonrakileri kullanir
 pub const QUEUE: u16 = 210;
+pub const LANES: u8 = net::LANES;
 const TABLE: &str = "unhush";
 /// nfqws2 kendi paketlerini bu bitle isaretler (varsayilani)
 pub const MARK: u32 = 0x4000_0000;
@@ -67,7 +70,8 @@ fn kill_leftover() {
             let line = fs::read(d.path().join("cmdline")).ok()?;
             let mut args = line.split(|b| *b == 0);
             let engine = args.next()?.ends_with(format!("/{ENGINE}").as_bytes());
-            (engine && args.next()? == format!("--qnum={QUEUE}").as_bytes()).then_some(pid)
+            let queue = args.next()?;
+            (engine && (0..=LANES).any(|lane| queue == format!("--qnum={}", queue_of(lane)).as_bytes())).then_some(pid)
         })
     };
     for _ in 0..40 {
@@ -83,8 +87,12 @@ fn kill_leftover() {
     }
 }
 
-pub fn arguments(c: &mut Command, lua: &dyn Fn(&str) -> String, config: &EngineConfig) {
-    c.arg(format!("--qnum={QUEUE}"));
+fn queue_of(lane: u8) -> u16 {
+    QUEUE + u16::from(lane)
+}
+
+pub fn arguments(c: &mut Command, lua: &dyn Fn(&str) -> String, config: &EngineConfig, lane: u8) {
+    c.arg(format!("--qnum={}", queue_of(lane)));
     if cfg!(target_os = "android") {
         // Motor yetkisini "nobody"ye birakir. Kendi sectigi 2147483647 uygulama numarasi sayilir: bazi ozel ROM'larin libc'si
         // uygulamalarda her dosya acista process_vm_readv cagirir, motorun seccomp suzgeci de bunun icin sureci oldurur.
@@ -128,9 +136,9 @@ pub fn before_spawn(c: &mut Command) {
 pub fn after_spawn(_: &Child) {}
 
 /// Motor kuyruga baglandi mi. Kapsayicilarda cekirdegin listesi okunamayabilir: o zaman motorun son hazirlik satirina bakilir.
-pub fn ready(_: &Child, log: &Log) -> bool {
+pub fn ready(_: &Child, log: &Log, lane: u8) -> bool {
     match fs::read_to_string("/proc/net/netfilter/nfnetlink_queue") {
-        Ok(queues) => queues.lines().any(|l| l.split_whitespace().next() == Some(&QUEUE.to_string())),
+        Ok(queues) => queues.lines().any(|l| l.split_whitespace().next() == Some(&queue_of(lane).to_string())),
         Err(_) => log.lock().unwrap_or_else(|e| e.into_inner()).iter().any(|l| l.contains("setting copy_packet mode")),
     }
 }
@@ -161,6 +169,12 @@ pub fn attach(config: &EngineConfig, _temporary: bool) -> Result<(), String> {
         }
         r => r,
     }
+}
+
+/// `count` deneme motoru: her birine yalniz kendi yerel kapi araligindan cikan baglantilar gider.
+pub fn attach_lanes(config: &EngineConfig, count: u8) -> Result<(), String> {
+    guard::start();
+    apply(&lane_rules(config, count))
 }
 
 /// Kurallarimiz hala yerinde mi
@@ -316,6 +330,37 @@ table inet {TABLE} {{
     {back} tcp sport {tcp} tcp flags & (syn | ack) == (syn | ack) {q}
     {back} tcp sport {tcp} tcp flags & (fin | rst) != 0 {q}
   }}
+  chain predefrag {{
+    type filter hook output priority -401; policy accept;
+    meta mark & {MARK:#x} != 0 notrack
+  }}
+}}
+"
+    )
+}
+
+/// `ruleset` ile ayni paketler, ama yalniz denemelerin baglantilarindan
+fn lane_rules(config: &EngineConfig, count: u8) -> String {
+    let tcp = format!("{{ {} }}", format_ports(&parse_ports(&config.tcp_ports).unwrap_or_default(), ", "));
+    let (mut post, mut pre) = (String::new(), String::new());
+    for lane in 1..=count {
+        let ports = net::lane_ports(lane);
+        let (ports, q) = (format!("{}-{}", ports.start(), ports.end()), format!("queue num {} bypass", queue_of(lane)));
+        let out = format!("    oifname != \"lo\" meta mark & {MARK:#x} == 0 tcp sport {ports} tcp dport {tcp}");
+        let back = format!("    iifname != \"lo\" tcp dport {ports} tcp sport {tcp}");
+        post += &format!("{out} ct original packets 1-9 {q}\n{out} tcp flags & (fin | rst) != 0 {q}\n");
+        pre += &format!("{back} ct reply packets 1-3 {q}\n{back} tcp flags & (syn | ack) == (syn | ack) {q}\n{back} tcp flags & (fin | rst) != 0 {q}\n");
+    }
+    format!(
+        "add table inet {TABLE}
+delete table inet {TABLE}
+table inet {TABLE} {{
+  chain post {{
+    type filter hook postrouting priority srcnat + 1; policy accept;
+{post}  }}
+  chain pre {{
+    type filter hook prerouting priority filter; policy accept;
+{pre}  }}
   chain predefrag {{
     type filter hook output priority -401; policy accept;
     meta mark & {MARK:#x} != 0 notrack

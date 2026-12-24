@@ -38,7 +38,10 @@ pub fn recover() {
     let _ = run_quiet("/bin/pkill", &["-9", "-f", &format!("/{ENGINE} --port={PORT} ")]);
 }
 
-pub fn arguments(c: &mut Command, lua: &dyn Fn(&str) -> String, config: &EngineConfig) {
+/// Yontemler tek tek denenir
+pub const LANES: u8 = 1;
+
+pub fn arguments(c: &mut Command, lua: &dyn Fn(&str) -> String, config: &EngineConfig, _lane: u8) {
     c.arg(format!("--port={PORT}"));
     for file in ["zapret-lib.lua", "zapret-antidpi.lua", "zapret-gui.lua"] {
         c.arg(format!("--lua-init=@{}", lua(file)));
@@ -64,7 +67,7 @@ pub fn before_spawn(_: &mut Command) {
 
 pub fn after_spawn(_: &Child) {}
 
-pub fn ready(_: &Child, log: &Log) -> bool {
+pub fn ready(_: &Child, log: &Log, _lane: u8) -> bool {
     log.lock().unwrap_or_else(|e| e.into_inner()).iter().any(|l| l.contains("initializing raw sockets"))
 }
 
@@ -169,4 +172,9 @@ fn restore() -> io::Result<()> {
 /// Agin kendi DNS sunuculari icin bakilacak dosyalar
 pub fn resolv_files() -> Vec<PathBuf> {
     vec![saved_resolv(), RESOLV.into()]
+}
+
+/// `LANES` 1 iken cagrilmaz
+pub fn attach_lanes(_: &EngineConfig, _: u8) -> Result<(), String> {
+    Err("tek tek".into())
 }

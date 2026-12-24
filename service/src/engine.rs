@@ -81,6 +81,8 @@ struct Service {
     engine: PathBuf,
     saved: Saved,
     running: Option<Running>,
+    /// Aramada yan yana calisan motorlar
+    lanes: Vec<Child>,
     crashed: Option<String>,
     restarts: u32,
     log: Log,
@@ -103,6 +105,7 @@ pub fn serve(options: &Options, tx: Sender<Msg>, inbox: Receiver<Msg>) {
         engine: options.engine.clone(),
         saved,
         running: None,
+        lanes: vec![],
         crashed: None,
         restarts: 0,
         log: Log::default(),
@@ -178,6 +181,7 @@ impl Service {
                 }
             }
             Request::Try(config) => self.start(config, true)?,
+            Request::TryMany(config, strategies) => self.start_many(config, &strategies)?,
             Request::Stop => {
                 self.stop();
                 if adapting.is_none() {
@@ -215,20 +219,15 @@ impl Service {
         // Aramayi Unhush'in kendisi yapar: uygulama secimi sonucu etkilememeli
         let config = if temporary { EngineConfig { app_mode: AppMode::All, ..config } } else { config };
         self.stop();
-        let mut command = command(&self.engine, strategy, &config)?;
-        platform::before_spawn(&mut command);
-        let mut child = command.stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn()?;
-        platform::after_spawn(&child);
-        let log = Log::default();
+        let mut command = command(&self.engine, strategy, &config, 0)?;
+        let (mut child, log) = spawn(&mut command)?;
         self.log = log.clone();
-        collect(child.stdout.take(), &log);
-        collect(child.stderr.take(), &log);
 
         let deadline = Instant::now() + Duration::from_secs(12);
         let mut ready = false;
         while !ready && Instant::now() < deadline && child.try_wait()?.is_none() {
             thread::sleep(Duration::from_millis(50));
-            ready = platform::ready(&child, &log);
+            ready = platform::ready(&child, &log, 0);
         }
         let ready = ready && child.try_wait()?.is_none();
         self.running = Some(Running { child, config: config.clone(), log: log.clone(), since: Instant::now(), temporary });
@@ -244,6 +243,46 @@ impl Service {
         Ok(())
     }
 
+    /// Yan yana birkac yontem. Biri bile acilamazsa hepsi kapanir: arayan tek tek denemeye doner.
+    fn start_many(&mut self, config: EngineConfig, strategies: &[String]) -> Result<(), ServiceError> {
+        if strategies.is_empty() || strategies.len() > usize::from(platform::LANES) {
+            return Err(ServiceError::BadRequest);
+        }
+        self.stop();
+        let config = EngineConfig { app_mode: AppMode::All, voice: false, ..config };
+        let done = self.open_lanes(&config, strategies);
+        if done.is_err() {
+            self.stop();
+        }
+        done
+    }
+
+    fn open_lanes(&mut self, config: &EngineConfig, strategies: &[String]) -> Result<(), ServiceError> {
+        // Once hepsinin komutu: liste dosyalari ortaktir, bir motor okurken yeniden yazilmasin
+        let mut commands = vec![];
+        for (lane, id) in (1..).zip(strategies) {
+            let config = EngineConfig { strategy: id.clone(), ..config.clone() };
+            let strategy = config.validate().map_err(ServiceError::Config)?;
+            commands.push(command(&self.engine, strategy, &config, lane)?);
+        }
+        let mut logs = vec![];
+        for c in &mut commands {
+            let (child, log) = spawn(c)?;
+            self.lanes.push(child);
+            logs.push(log);
+        }
+        let deadline = Instant::now() + Duration::from_secs(12);
+        for ((lane, child), log) in (1..).zip(&mut self.lanes).zip(&logs) {
+            while !platform::ready(child, log, lane) {
+                if Instant::now() > deadline || child.try_wait()?.is_some() {
+                    return Err(ServiceError::Engine(tail(log, 4)));
+                }
+                thread::sleep(Duration::from_millis(20));
+            }
+        }
+        platform::attach_lanes(config, self.lanes.len() as u8).map_err(ServiceError::Rules)
+    }
+
     fn stop(&mut self) {
         self.crashed = None;
         self.restarts = 0;
@@ -251,6 +290,13 @@ impl Service {
     }
 
     fn kill(&mut self) {
+        if !self.lanes.is_empty() {
+            platform::detach();
+            for mut child in self.lanes.drain(..) {
+                platform::terminate(&mut child);
+                let _ = child.wait();
+            }
+        }
         if let Some(mut r) = self.running.take() {
             platform::detach();
             platform::terminate(&mut r.child);
@@ -286,6 +332,16 @@ impl Service {
     }
 }
 
+fn spawn(command: &mut Command) -> io::Result<(Child, Log)> {
+    platform::before_spawn(command);
+    let mut child = command.stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn()?;
+    platform::after_spawn(&child);
+    let log = Log::default();
+    collect(child.stdout.take(), &log);
+    collect(child.stderr.take(), &log);
+    Ok((child, log))
+}
+
 fn collect(pipe: Option<impl Read + Send + 'static>, log: &Log) {
     let (Some(pipe), log) = (pipe, log.clone()) else { return };
     thread::spawn(move || {
@@ -306,7 +362,8 @@ fn tail(log: &Log, lines: usize) -> String {
 }
 
 /// Listeleri yazar ve motorun tam komutunu kurar.
-fn command(engine: &Path, strategy: &Strategy, config: &EngineConfig) -> Result<Command, ServiceError> {
+/// `lane`: 0 olagan motor, sonrasi yan yana denenenler
+fn command(engine: &Path, strategy: &Strategy, config: &EngineConfig, lane: u8) -> Result<Command, ServiceError> {
     let exe = engine.join(platform::ENGINE);
     if !exe.is_file() {
         return Err(ServiceError::EngineMissing(exe.display().to_string()));
@@ -332,7 +389,7 @@ fn command(engine: &Path, strategy: &Strategy, config: &EngineConfig) -> Result<
     c.current_dir(engine);
     // Android'de paketin dosyalari tek klasordedir ve adlari "lib*.so" olmak zorundadir
     let lua = |name: &str| if cfg!(target_os = "android") { engine.join(format!("lib{name}.so")) } else { engine.join("lua").join(name) };
-    platform::arguments(&mut c, &|name| path(lua(name)), config);
+    platform::arguments(&mut c, &|name| path(lua(name)), config, lane);
     // Filtre ilk (TLS) profile aittir: ses profili `voice_arguments` ile sonra eklenir
     platform::method(&mut c, strategy, filter);
     platform::voice_arguments(&mut c, config);
@@ -360,7 +417,7 @@ pub fn check(options: Options) -> io::Result<()> {
                 app_mode: if list_mode == ListMode::Only { AppMode::Only } else { AppMode::Except },
                 apps: vec!["discord.exe".into()],
             };
-            let mut c = command(&options.engine, s, &config).map_err(|e| io::Error::other(format!("{e:?}")))?;
+            let mut c = command(&options.engine, s, &config, 0).map_err(|e| io::Error::other(format!("{e:?}")))?;
             platform::before_spawn(&mut c);
             c.arg("--dry-run").stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
             commands.push((s.id, c));

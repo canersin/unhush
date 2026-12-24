@@ -53,7 +53,7 @@ impl World for Fake {
         let mut s = self.status.lock().unwrap();
         match request {
             Request::Status => return Ok(Ok(s.clone())),
-            Request::Start(c) | Request::Try(c) => {
+            Request::Start(c) | Request::Try(c) | Request::TryMany(c, _) => {
                 if let Err(e) = c.validate() {
                     return Ok(Err(ServiceError::Config(e)));
                 }
@@ -112,7 +112,7 @@ impl World for Fake {
             Site::Blocked
         }
     }
-    fn check_at(&self, _: &str, _: &[IpAddr], _: Duration, _: bool) -> Result<(), Failure> {
+    fn check_at(&self, _: &str, _: &[IpAddr], _: Duration, _: Option<u8>) -> Result<(), Failure> {
         self.open().then_some(()).ok_or(Failure::Reset)
     }
 }

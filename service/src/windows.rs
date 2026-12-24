@@ -66,7 +66,10 @@ pub fn recover() {
     secure_dns(false);
 }
 
-pub fn arguments(c: &mut Command, lua: &dyn Fn(&str) -> String, config: &EngineConfig) {
+/// Yontemler tek tek denenir
+pub const LANES: u8 = 1;
+
+pub fn arguments(c: &mut Command, lua: &dyn Fn(&str) -> String, config: &EngineConfig, _lane: u8) {
     c.arg(format!("--wf-tcp-out={}", config.tcp_ports));
     if config.voice {
         c.arg(format!("--wf-udp-out={}", config.udp_ports));
@@ -122,7 +125,7 @@ pub fn after_spawn(child: &Child) {
 }
 
 /// winws2 WinDivert'i actiktan sonra bunu yazar.
-pub fn ready(_: &Child, log: &Log) -> bool {
+pub fn ready(_: &Child, log: &Log, _lane: u8) -> bool {
     log.lock().unwrap_or_else(|e| e.into_inner()).iter().any(|l| l.contains("capture is started"))
 }
 
@@ -339,4 +342,9 @@ fn service_main(_: Vec<std::ffi::OsString>) {
     report(ServiceState::Running, 0);
     engine::serve(&Options { engine, allow: vec![] }, tx, inbox);
     report(ServiceState::Stopped, 0);
+}
+
+/// `LANES` 1 iken cagrilmaz
+pub fn attach_lanes(_: &EngineConfig, _: u8) -> Result<(), String> {
+    Err("tek tek".into())
 }

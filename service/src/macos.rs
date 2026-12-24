@@ -53,7 +53,10 @@ pub fn recover() {
     detach();
 }
 
-pub fn arguments(c: &mut Command, _lua: &dyn Fn(&str) -> String, _: &EngineConfig) {
+/// Yontemler tek tek denenir
+pub const LANES: u8 = 1;
+
+pub fn arguments(c: &mut Command, _lua: &dyn Fn(&str) -> String, _: &EngineConfig, _lane: u8) {
     c.args(["--socks", "--bind-addr=127.0.0.1"]).arg(format!("--port={ENGINE_PORT}"));
 }
 
@@ -71,7 +74,7 @@ pub fn after_spawn(child: &Child) {
     let _ = fs::write(pid_file(), child.id().to_string());
 }
 
-pub fn ready(_: &Child, _: &Log) -> bool {
+pub fn ready(_: &Child, _: &Log, _lane: u8) -> bool {
     TcpStream::connect(("127.0.0.1", ENGINE_PORT)).is_ok()
 }
 
@@ -203,4 +206,9 @@ end run";
     } else {
         Err(String::from_utf8_lossy(&out.stderr).trim().to_owned())
     }
+}
+
+/// `LANES` 1 iken cagrilmaz
+pub fn attach_lanes(_: &EngineConfig, _: u8) -> Result<(), String> {
+    Err("tek tek".into())
 }

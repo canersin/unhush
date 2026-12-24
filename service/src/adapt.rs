@@ -110,6 +110,9 @@ struct Own {
 }
 
 impl World for Own {
+    fn lanes(&self) -> u8 {
+        platform::LANES
+    }
     fn call(&self, request: &Request) -> io::Result<Response> {
         engine::ask(&self.engine, request.clone(), Some(self.generation))
     }
@@ -226,7 +229,7 @@ pub fn probation(engine: Sender<Msg>, shared: Arc<Shared>, old: Option<EngineCon
 fn count(world: &Own, config: &EngineConfig) -> u8 {
     let hosts = presets::targets(&config.sites);
     thread::scope(|s| {
-        let jobs: Vec<_> = hosts.iter().map(|t| s.spawn(|| world.check_at(&t.host, &world.resolve(&t.host), TIMEOUT, true))).collect();
+        let jobs: Vec<_> = hosts.iter().map(|t| s.spawn(|| world.check_at(&t.host, &world.resolve(&t.host), TIMEOUT, Some(0)))).collect();
         jobs.into_iter().filter_map(|j| j.join().ok()).filter(|r| r.is_ok()).count() as u8
     })
 }

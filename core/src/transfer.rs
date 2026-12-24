@@ -98,6 +98,7 @@ mod tests {
 
     #[test]
     fn settings_survive_the_trip() {
+        let _one = crate::strategy::ENGINE_TESTS.lock().unwrap_or_else(|e| e.into_inner());
         let from = Settings {
             sites: vec!["example.com".into()],
             strategy: strategy::quick()[2].id.into(),
@@ -117,6 +118,7 @@ mod tests {
 
     #[test]
     fn broken_or_harmful_codes_are_refused() {
+        let _one = crate::strategy::ENGINE_TESTS.lock().unwrap_or_else(|e| e.into_inner());
         let me = Settings::default();
         let make = |f: fn(&mut Settings)| {
             let mut s = Settings::default();

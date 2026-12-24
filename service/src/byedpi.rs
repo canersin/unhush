@@ -42,7 +42,10 @@ pub fn create_run_dir(dir: &Path) -> io::Result<()> {
 /// Motor ve tunel uygulama surecine baglidir: geride bir sey kalmaz.
 pub fn recover() {}
 
-pub fn arguments(c: &mut Command, _lua: &dyn Fn(&str) -> String, _: &EngineConfig) {
+/// Yontemler tek tek denenir
+pub const LANES: u8 = 1;
+
+pub fn arguments(c: &mut Command, _lua: &dyn Fn(&str) -> String, _: &EngineConfig, _lane: u8) {
     // Adlari ve UDP'yi `relay` halleder
     c.args(["-i", "127.0.0.1", "-p", &ENGINE_PORT.to_string(), "-N", "-U", "-c", "2000"]);
 }
@@ -72,7 +75,7 @@ pub fn before_spawn(c: &mut Command) {
 
 pub fn after_spawn(_: &Child) {}
 
-pub fn ready(_: &Child, _: &Log) -> bool {
+pub fn ready(_: &Child, _: &Log, _lane: u8) -> bool {
     TcpStream::connect(("127.0.0.1", ENGINE_PORT)).is_ok()
 }
 
@@ -100,4 +103,9 @@ pub fn active(on: bool) {
     if let Some(h) = HOST.get() {
         (h.active)(on);
     }
+}
+
+/// `LANES` 1 iken cagrilmaz
+pub fn attach_lanes(_: &EngineConfig, _: u8) -> Result<(), String> {
+    Err("tek tek".into())
 }
