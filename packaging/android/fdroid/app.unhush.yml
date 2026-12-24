@@ -40,6 +40,7 @@ AllowedAPKSigningKeys: bb2a711bb3da558421378c1ae2647de26b4ef716e40dfcbf9601cae61
 
 AutoUpdateMode: Version
 UpdateCheckMode: Tags ^v[0-9.]+$
-UpdateCheckData: Cargo.toml|android-version-code = (\d+)|Cargo.toml|(?m)^version = "(.+)"
+UpdateCheckData: Cargo.toml|android-version-code = (\d+)|Cargo.toml|(?m)^version =
+  "(.+)"
 CurrentVersion: 0.1.5
 CurrentVersionCode: 105

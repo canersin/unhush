@@ -4,6 +4,7 @@
 # Needs ANDROID_NDK_HOME, make, a C compiler for this computer, curl, git and bzip2.
 # Options follow zapret2's own release build (.github/workflows/build.yml there).
 set -eu
+export LC_ALL=C   # files are always taken in the same order
 OUT=$1; shift; API=26
 ZAPRET=7ed891086e276c9b749825d4d4b4d4e23180a593   # v1.0.9, the version in fetch-engine.sh
 LUAJIT=dcc9c9ee67e1a5d3d636bd7745e95ddb4a1c70bc   # v2.1-20250826

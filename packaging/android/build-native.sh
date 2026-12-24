@@ -3,6 +3,7 @@
 # Needs ANDROID_NDK_HOME, cargo-ndk, the Rust toolchain named below with its Android targets, and what build-engine.sh needs. Sources can be given with BYEDPI_DIR and HEV_DIR.
 # Android only runs files that the installer unpacked as lib*.so, hence the names.
 set -eu
+export LC_ALL=C   # files are always taken in the same order
 HERE=$(cd "$(dirname "$0")" && pwd); ROOT=$(cd "$HERE/../.." && pwd); ABIS=${*:-arm64-v8a x86_64}
 BYEDPI=97bdf6b4735ae0d004bed76aee4af0372cd55ab7
 HEV=c6e985795197a32c0371b266963b94b278811fd5
@@ -21,7 +22,7 @@ source_at() { # DIZIN DEPO COMMIT: commit kimligi icerigin ozetidir
 [ -n "${BYEDPI_DIR:-}" ] || { BYEDPI_DIR=$TMP/byedpi; source_at "$BYEDPI_DIR" hufrea/byedpi $BYEDPI; }
 [ -n "${HEV_DIR:-}" ] || { HEV_DIR=$TMP/hev; source_at "$HEV_DIR" heiher/hev-socks5-tunnel $HEV; }
 "$ANDROID_NDK_HOME/ndk-build" -s NDK_PROJECT_PATH="$TMP/ndk" APP_BUILD_SCRIPT="$HEV_DIR/Android.mk" NDK_APPLICATION_MK="$HEV_DIR/Application.mk" \
-    APP_PLATFORM=android-$API APP_ABI="$ABIS" APP_CFLAGS="-O3 -ffile-prefix-map=$HEV_DIR=hev" hev-socks5-tunnel -j"$(nproc)" >/dev/null
+    APP_PLATFORM=android-$API APP_ABI="$ABIS" APP_CFLAGS="-O3 -ffile-prefix-map=$HEV_DIR=hev" APP_LDFLAGS=-Wl,--build-id=none hev-socks5-tunnel -j"$(nproc)" >/dev/null
 sh "$HERE/build-engine.sh" "$TMP/engine" $ABIS
 BIN=$(echo "$ANDROID_NDK_HOME"/toolchains/llvm/prebuilt/*/bin)
 for abi in $ABIS; do
