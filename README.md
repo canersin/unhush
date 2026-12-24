@@ -70,6 +70,7 @@ Everything is on the [releases page](https://github.com/canersin/unhush/releases
 | Arch and derivatives | AUR: `unhush-bin` or `unhush-git` |
 | NixOS | flake in this repository |
 | Alpine, Gentoo, Void | recipes in [`packaging/linux`](packaging/linux) |
+| postmarketOS, Alpine and other musl systems | `unhush-linux-musl-<arch>.tar.gz` |
 | Any other Linux, servers | `unhush-linux-<arch>.tar.gz` |
 | OpenWrt, Keenetic, Asus and other Entware routers | `unhush-router-<arch>.tar.gz` |
 | FreeBSD 14 and 15 | `unhush-freebsd-x86_64.tar.gz` |
@@ -161,7 +162,11 @@ cd unhush-linux-x86_64
 sudo ./install.sh          # or: sudo ./install.sh --cli   without the desktop app
 ```
 
-The installer works with systemd, OpenRC, runit, s6, dinit and sysvinit, on nftables or iptables. The desktop app needs glibc 2.35 or newer (Ubuntu 22.04, Debian 12). The service and the command line tool run everywhere, including musl distributions.
+The installer works with systemd, OpenRC, runit, s6, dinit and sysvinit, on nftables or iptables. The desktop app in this file needs glibc 2.35 or newer (Ubuntu 22.04, Debian 12); on musl distributions take the `unhush-linux-musl` file. The service and the command line tool run everywhere.
+
+### Linux phones
+
+The desktop app fits a phone screen and works with the on-screen keyboard. Most phones are `arm64`: on Mobian take the `.deb`, on postmarketOS `unhush-linux-musl-arm64.tar.gz`. The phone's kernel needs NFQUEUE support; `unhush doctor` tells you whether it is there.
 
 There is no Flatpak, Snap or AppImage: Unhush needs a root service and firewall rules, which those formats cannot provide.
 

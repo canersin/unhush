@@ -243,6 +243,9 @@ macro_rules! at_size {
         }
     };
 }
+at_size!(phone, 360.0, 720.0);
+at_size!(phone_with_keyboard, 360.0, 380.0);
+at_size!(phone_on_its_side, 720.0, 340.0);
 at_size!(smallest, 400.0, 480.0);
 at_size!(medium, 640.0, 560.0);
 at_size!(normal, 1100.0, 700.0);
@@ -632,4 +635,28 @@ fn settings_are_taken_from_a_code() {
         assert_eq!((h.state().settings.sites.as_slice(), h.state().code.as_str()), (&["example.org".to_owned()][..], ""));
         assert_eq!(h.state().settings.lang, lang);
     }
+}
+
+/// Linux telefonda alana dokununca ekran klavyesi pencereyi kisaltir: alan odakta ve gorunur kalmali.
+#[test]
+fn typing_survives_the_screen_keyboard() {
+    let mut h = harness((360.0, 673.0), Lang::En);
+    h.state_mut().page = Page::Sites;
+    h.run_steps(20);
+    // Klavye parmak daha kalkmadan acilir
+    let at = h.get_by_role(egui::accesskit::Role::TextInput).rect().center();
+    let button = |pressed| egui::Event::PointerButton { pos: at, button: egui::PointerButton::Primary, pressed, modifiers: Default::default() };
+    h.event(egui::Event::PointerMoved(at));
+    h.event(button(true));
+    h.step();
+    h.set_size(vec2(360.0, 380.0));
+    h.run_steps(5);
+    h.event(button(false));
+    h.run_steps(20);
+    let field = h.get_by_role(egui::accesskit::Role::TextInput);
+    assert!(field.is_focused(), "odak kayboldu");
+    assert!(field.rect().bottom() < 380.0, "alan klavyenin altinda kaldi");
+    field.type_text("example.org");
+    h.run_steps(3);
+    assert_eq!(h.state().new_site, "example.org");
 }

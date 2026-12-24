@@ -70,6 +70,7 @@ Hepsi [sürümler sayfasında](https://github.com/canersin/unhush/releases/lates
 | Arch ve türevleri | AUR: `unhush-bin` ya da `unhush-git` |
 | NixOS | bu depodaki flake |
 | Alpine, Gentoo, Void | [`packaging/linux`](packaging/linux) içindeki tarifler |
+| postmarketOS, Alpine ve musl kullanan diğer sistemler | `unhush-linux-musl-<mimari>.tar.gz` |
 | Diğer Linux'lar, sunucular | `unhush-linux-<mimari>.tar.gz` |
 | OpenWrt, Keenetic, Asus ve Entware'li diğer modemler | `unhush-router-<mimari>.tar.gz` |
 | FreeBSD 14 ve 15 | `unhush-freebsd-x86_64.tar.gz` |
@@ -161,7 +162,11 @@ cd unhush-linux-x86_64
 sudo ./install.sh          # masaüstü uygulaması olmadan: sudo ./install.sh --cli
 ```
 
-Kurulum systemd, OpenRC, runit, s6, dinit ve sysvinit ile, nftables ya da iptables üzerinde çalışır. Masaüstü uygulaması glibc 2.35 ve üstünü ister (Ubuntu 22.04, Debian 12). Servis ve komut satırı musl'lı dağıtımlar dahil her yerde çalışır.
+Kurulum systemd, OpenRC, runit, s6, dinit ve sysvinit ile, nftables ya da iptables üzerinde çalışır. Bu dosyadaki masaüstü uygulaması glibc 2.35 ve üstünü ister (Ubuntu 22.04, Debian 12); musl'lı dağıtımlarda `unhush-linux-musl` dosyasını al. Servis ve komut satırı her yerde çalışır.
+
+### Linux telefonlar
+
+Masaüstü uygulaması telefon ekranına sığar ve ekran klavyesiyle çalışır. Telefonların çoğu `arm64`'tür: Mobian'da `.deb`, postmarketOS'ta `unhush-linux-musl-arm64.tar.gz` dosyasını al. Telefonun çekirdeğinde NFQUEUE desteği olmalı; var mı, `unhush doctor` söyler.
 
 Flatpak, Snap ve AppImage yok: Unhush root yetkili bir servis ve güvenlik duvarı kuralları ister, bu biçimler bunu sağlayamaz.
 

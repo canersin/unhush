@@ -240,7 +240,14 @@ pub fn divider(ui: &mut Ui) {
 }
 
 pub fn text_field(ui: &mut Ui, value: &mut String, hint: &str, width: f32) -> Response {
-    ui.add(egui::TextEdit::singleline(value).hint_text(RichText::new(hint).color(pal().muted)).desired_width(width).margin(Margin::symmetric(12, 9)))
+    let r = ui.add(egui::TextEdit::singleline(value).hint_text(RichText::new(hint).color(pal().muted)).desired_width(width).margin(Margin::symmetric(12, 9)));
+    // Telefonda ekran klavyesi acilinca pencere kisalir: yazilan alan gorunur kalsin
+    let height = ui.ctx().content_rect().height();
+    let before = ui.data_mut(|d| std::mem::replace(d.get_temp_mut_or(r.id.with("height"), height), height));
+    if r.has_focus() && height < before {
+        r.scroll_to_me(Some(egui::Align::Center));
+    }
+    r
 }
 
 /// Renkli kenarli bilgi kutusu.

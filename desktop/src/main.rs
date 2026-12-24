@@ -29,7 +29,8 @@ fn main() -> eframe::Result {
             .with_app_id("unhush")
             .with_icon(eframe::icon_data::from_png_bytes(include_bytes!("../assets/icon.png")).unwrap_or_default())
             .with_inner_size([1000.0, 680.0])
-            .with_min_inner_size([400.0, 480.0]),
+            // Linux telefonlar 360 genisliktedir; ekran klavyesi acilinca yukseklik yariya iner
+            .with_min_inner_size([340.0, 300.0]),
         ..Default::default()
     };
     eframe::run_native(

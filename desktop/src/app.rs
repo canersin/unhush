@@ -136,6 +136,11 @@ pub fn open_installer(file: &std::path::Path) {
 #[cfg(not(windows))]
 pub fn open_installer(_: &std::path::Path) {}
 
+/// Telefon boyunda pencere
+pub fn phone(ctx: &egui::Context) -> bool {
+    ctx.content_rect().width() < 480.0
+}
+
 fn load_png(ctx: &egui::Context, png: &[u8]) -> egui::TextureHandle {
     let png = image::load_from_memory(png).expect("gomulu logo").into_rgba8();
     let png = egui::ColorImage::from_rgba_unmultiplied([png.width() as usize, png.height() as usize], &png);
@@ -337,7 +342,8 @@ impl App {
         let open = motion::spring(ui.ctx(), resp.id.with("open"), f32::from(u8::from(is_on)), 0.35);
         let press = 5.0 * motion::spring(ui.ctx(), resp.id.with("press"), f32::from(u8::from(resp.is_pointer_button_down_on())), 0.35);
         // Acikken isilti soluk alip verir
-        let breath = if is_on { motion::pulse(ui, 3.2) } else { 0.0 };
+        // Telefonda surekli cizmek pil yer
+        let breath = if is_on && !phone(ui.ctx()) { motion::pulse(ui, 3.2) } else { 0.0 };
         let p = ui.painter();
         for i in 1..=4 {
             p.circle_filled(c, R + (2.0 + breath) * i as f32, pal().accent.gamma_multiply((0.04 + 0.02 * breath) * t));
@@ -372,12 +378,15 @@ impl App {
             .exact_size(56.0)
             .frame(frame.inner_margin(Margin::symmetric(16, 8)))
             .show(ui, |ui| ui.horizontal_centered(|ui| self.header(ui)));
-        egui::Panel::bottom("dock")
-            .resizable(false)
-            .show_separator_line(false)
-            .exact_size(82.0)
-            .frame(frame.inner_margin(Margin { left: 10, right: 10, top: 6, bottom: 14 }))
-            .show(ui, |ui| self.dock(ui));
+        // Ekran klavyesi acikken kalan yer yazilan alana kalsin
+        let typing = ui.ctx().content_rect().height() < 480.0 && ui.ctx().egui_wants_keyboard_input();
+        // Panel kalkmaz, sifira iner: kalkarsa sayfadaki kimlikler kayar ve yazilan alan odagini yitirir
+        let (height, margin) = if typing { (0.0, Margin::ZERO) } else { (82.0, Margin { left: 10, right: 10, top: 6, bottom: 14 }) };
+        egui::Panel::bottom("dock").resizable(false).show_separator_line(false).exact_size(height).frame(frame.inner_margin(margin)).show(ui, |ui| {
+            if !typing {
+                self.dock(ui);
+            }
+        });
         // Menuden sonra: basildigi karede yeni sayfa hazir halde gorunup kaybolmasin
         if self.drawn != Some(self.page) {
             let place = |page: Page| Page::DOCK.iter().position(|p| *p == page);

@@ -24,6 +24,12 @@ jobs:
       - run: cargo build --locked --release -p unhush-app
       - run: cargo build --locked --release -p unhush -p unhush-service --target ${{ matrix.rust }}-unknown-linux-musl
       - run: mkdir dist && sh packaging/linux/build.sh ${{ matrix.arch }} dist target/${{ matrix.rust }}-unknown-linux-musl/release target/release
+      - name: musl build with the desktop app (postmarketOS, Alpine)
+        run: |
+          docker run --rm -v "$PWD:/src" -w /src -e CARGO_TARGET_DIR=/src/target/alpine -e RUSTFLAGS="-C target-feature=-crt-static" alpine:3.25 \
+            sh -c 'apk add -q cargo build-base && cargo build --locked --release -p unhush-app'
+          mkdir musl && sh packaging/linux/build.sh ${{ matrix.arch }} musl target/${{ matrix.rust }}-unknown-linux-musl/release target/alpine/release
+          mv musl/unhush-linux-${{ matrix.arch }}.tar.gz dist/unhush-linux-musl-${{ matrix.arch }}.tar.gz
       # The engine itself validates every method's parameters
       # (from /opt: the engine drops its privileges and could not read the runner's home)
       - run: sudo cp -r dist/unhush-linux-${{ matrix.arch }}/files /opt/unhush && sudo /opt/unhush/unhush-service check
