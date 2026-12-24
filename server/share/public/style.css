@@ -88,9 +88,7 @@ kbd { position: absolute; right: 18px; top: 17px; border: 1px solid var(--line);
 .mark svg { width: 18px; fill: none; stroke: var(--bg); stroke-width: 3; stroke-linecap: round; stroke-linejoin: round; stroke-dasharray: 24; stroke-dashoffset: 24; transition: stroke-dashoffset .3s .08s }
 .on .mark { background: var(--ink); border-color: var(--ink) } .on .mark svg { stroke-dashoffset: 0 }
 .badge { width: 54px; height: 54px; flex: none; border-radius: 16px; display: grid; place-items: center; font-weight: 700; font-size: 23px; color: #fff; background: var(--c, #56526a); transition: transform .4s var(--spring); overflow: hidden }
-.badge img { width: 58%; height: 58%; object-fit: contain }
-.badge.own img { width: 70%; height: 70% }
-.badge.full img { width: 100%; height: 100%; object-fit: cover }
+.badge img { width: 100%; height: 100%; object-fit: cover }
 .pop .badge { animation: pop .45s var(--spring) }
 @keyframes pop { 40% { transform: scale(.78) rotate(-9deg) } }
 .good { color: var(--good) } .bad { color: var(--bad) }

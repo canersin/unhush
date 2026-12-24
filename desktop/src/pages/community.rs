@@ -191,11 +191,9 @@ fn tile(ui: &mut Ui, width: f32, list: &List, logo: Option<&egui::TextureHandle>
     let back = color(list);
     p.rect_filled(badge, 13, back);
     match logo {
-        // Kullanicinin resmi kutuyu doldurur; uygulamalarinki ortada durur
-        Some(t) if list.show.community => {
+        Some(t) => {
             egui::Image::new(t).corner_radius(13).paint_at(ui, badge);
         }
-        Some(t) => egui::Image::new(t).paint_at(ui, badge.shrink(badge.width() * if back == Color32::WHITE { 0.15 } else { 0.21 })),
         None => {
             let ink = if back.intensity() > 0.6 { Color32::BLACK } else { Color32::WHITE };
             p.text(badge.center(), Align2::CENTER_CENTER, name.chars().next().unwrap_or('?').to_uppercase(), font(20.0), ink);

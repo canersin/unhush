@@ -96,8 +96,6 @@ function badge(l) {
   const b = el("span", { className: "badge", ariaHidden: "true" });
   if (/^\/logos?\/[a-z0-9-]+(\.png)?$/.test(l.logo ?? "")) {
     b.append(el("img", { src: l.logo, alt: "", decoding: "async" }));
-    if (l.community) b.classList.add("full");
-    else if (l.color === "#FFFFFF") b.classList.add("own");
   } else b.textContent = [...(l.name[lang] || "?")][0].toLocaleUpperCase(lang);
   if (/^#[0-9a-f]{6}$/i.test(l.color ?? "")) b.style.setProperty("--c", l.color);
   return b;
