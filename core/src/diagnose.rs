@@ -1,5 +1,6 @@
 //! Motorla cakisabilecek programlari bulur. Hicbirine dokunmaz, yalniz soyler.
 use crate::i18n::Lang;
+use std::net::IpAddr;
 #[cfg(not(any(target_os = "linux", target_os = "android")))]
 use std::process::Command;
 
@@ -76,17 +77,53 @@ pub fn conflicts() -> Vec<Finding> {
 /// Sistem bu bilgisayardaki bir DNS programina (dnscrypt-proxy, dnsmasq...) ayarli ama orada dinleyen yok mu.
 /// Unhush bu sorulara karisamaz: disari hic cikmazlar. Yanit gecikmesi sayilmaz, internet yavas olabilir.
 pub fn dead_dns() -> bool {
-    if !cfg!(target_os = "linux") {
-        return false;
+    let stopped = stopped_dns();
+    !stopped.is_empty() && stopped.iter().all(|ip| nobody_answers((*ip, 53).into()))
+}
+
+/// Sistemin sordugu ama 53. kapisinda dinleyen olmayan yerel DNS adresleri. Arada systemd-resolved olabilir:
+/// o calisir, ama kendi sordugu program durmustur.
+#[cfg(target_os = "linux")]
+pub fn stopped_dns() -> Vec<IpAddr> {
+    let read = |f: &str| std::fs::read_to_string(f).unwrap_or_default();
+    stopped(&read("/etc/resolv.conf"), &read("/run/systemd/resolve/resolv.conf"), &(read("/proc/net/udp") + &read("/proc/net/udp6")))
+}
+
+#[cfg(not(target_os = "linux"))]
+pub fn stopped_dns() -> Vec<IpAddr> {
+    vec![]
+}
+
+#[cfg(any(target_os = "linux", test))]
+fn stopped(conf: &str, behind_resolved: &str, sockets: &str) -> Vec<IpAddr> {
+    let stub = |ip: &IpAddr| [IpAddr::from([127, 0, 0, 53]), IpAddr::from([127, 0, 0, 54])].contains(ip);
+    let mut servers = local_servers(conf);
+    if servers.iter().any(stub) && servers.iter().any(|ip| listens(sockets, *ip)) {
+        servers = local_servers(behind_resolved);
     }
-    let servers = local_servers(&std::fs::read_to_string("/etc/resolv.conf").unwrap_or_default());
-    !servers.is_empty() && servers.iter().all(|ip| nobody_answers((*ip, 53).into()))
+    if servers.iter().any(|ip| listens(sockets, *ip)) {
+        servers.clear(); // biri yanit veriyor
+    }
+    servers
+}
+
+/// `/proc/net/udp`: "  12: 0100007F:0035 00000000:0000 07 ..."; adres islemcinin bayt sirasiyla yazilir
+#[cfg(any(target_os = "linux", test))]
+fn listens(sockets: &str, ip: IpAddr) -> bool {
+    let hex = |bytes: &[u8]| bytes.as_chunks::<4>().0.iter().map(|w| format!("{:08X}", u32::from_ne_bytes(*w))).collect::<String>();
+    let own = match ip {
+        IpAddr::V4(ip) => hex(&ip.octets()),
+        IpAddr::V6(ip) => hex(&ip.octets()),
+    };
+    let mut locals = sockets.lines().filter_map(|l| l.split_whitespace().nth(1)?.strip_suffix(":0035"));
+    locals.any(|a| a == own || a.bytes().all(|b| b == b'0'))
 }
 
 /// Butun sunucular bu bilgisayardaysa onlar, yoksa bos
-pub fn local_servers(conf: &str) -> Vec<std::net::IpAddr> {
+#[cfg(any(target_os = "linux", test))]
+fn local_servers(conf: &str) -> Vec<IpAddr> {
     let words = conf.lines().filter_map(|l| l.trim().strip_prefix("nameserver")).filter_map(|s| s.split_whitespace().next());
-    let all: Vec<std::net::IpAddr> = words.filter_map(|ip| ip.parse().ok()).collect();
+    let all: Vec<IpAddr> = words.filter_map(|ip| ip.parse().ok()).collect();
     if all.iter().all(|ip| ip.is_loopback()) {
         all
     } else {
@@ -230,6 +267,23 @@ mod tests {
         assert!(!nobody_answers(at), "dinleyen var, yalniz yavas");
         drop(s);
         assert!(!cfg!(target_os = "linux") || nobody_answers(at));
+    }
+
+    #[test]
+    fn finds_the_stopped_program_in_a_chain() {
+        let row = |at: &str| format!("  sl  local_address rem_address\n  12: {at}:0035 00000000:0000 07 0 0\n");
+        let (one, stub) = ("nameserver 127.0.0.1\n", "nameserver 127.0.0.53\nsearch x.ts.net\n");
+        let (at_one, at_stub) = (row("0100007F"), row("3500007F"));
+        let me = [IpAddr::from([127, 0, 0, 1])];
+        assert_eq!(stopped(one, "", ""), me);
+        assert!(stopped(one, "", &at_one).is_empty() && stopped(one, "", &row("00000000")).is_empty());
+        // libvirt'in kendi karti (192.168.122.1) sayilmaz
+        assert_eq!(stopped(one, "", &row("017AA8C0")), me);
+        // systemd-resolved calisiyor, arkasindaki dnscrypt-proxy durmus
+        assert_eq!(stopped(stub, one, &at_stub), me);
+        assert!(stopped(stub, one, &(at_stub.clone() + &at_one)).is_empty());
+        assert!(stopped(stub, "nameserver 192.168.1.1\n", &at_stub).is_empty());
+        assert!(listens(&row("00000000000000000000000001000000"), "::1".parse().unwrap()));
     }
 
     #[test]

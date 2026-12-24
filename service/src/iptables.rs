@@ -141,8 +141,8 @@ pub fn detach() {
     }
 }
 
-/// `local`: yerel DNS programi durmus, ona giden sorular da bize gelsin
-pub fn secure_dns(port: Option<u16>, local: bool) {
+/// `local`: durmus yerel DNS programlari; onlara giden sorular da bize gelsin
+pub fn secure_dns(port: Option<u16>, local: &[std::net::IpAddr]) {
     if port.is_some() {
         mark_used();
     } else if !used() {
@@ -155,8 +155,8 @@ pub fn secure_dns(port: Option<u16>, local: bool) {
             chain(program, "nat", DNS, "OUTPUT")?;
             for protocol in ["udp", "tcp"] {
                 run(program, &format!("-t nat -A {DNS} ! -o lo -m mark ! --mark {MARK:#x}/{MARK:#x} -p {protocol} --dport 53 -j REDIRECT --to-ports {port}"))?;
-                if local {
-                    run(program, &format!("-t nat -A {DNS} -o lo -p {protocol} --dport 53 -j REDIRECT --to-ports {port}"))?;
+                for ip in local.iter().filter(|ip| ip.is_ipv6() == program.starts_with("ip6")) {
+                    run(program, &format!("-t nat -A {DNS} -o lo -d {ip} -p {protocol} --dport 53 -j REDIRECT --to-ports {port}"))?;
                 }
             }
             Ok(())

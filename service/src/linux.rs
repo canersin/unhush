@@ -6,14 +6,15 @@ use crate::{engine::Log, guard, iptables, resolver};
 use std::{
     fs,
     io::Write,
+    net::IpAddr,
     os::unix::process::CommandExt,
     path::{Path, PathBuf},
     process::{Child, Command, Stdio},
-    sync::atomic::{AtomicBool, Ordering::SeqCst},
+    sync::Mutex,
 };
 use unhush_core::{
     config::{format_ports, parse_ports, EngineConfig},
-    diagnose::local_servers,
+    diagnose::stopped_dns,
     strategy::VOICE,
 };
 
@@ -191,20 +192,18 @@ fn apply(rules: &str) -> Result<(), String> {
 pub fn secure_dns(on: bool) {
     let Some(port) = Some(on).filter(|on| *on).and_then(|_| resolver::port().ok()) else {
         delete(DNS_TABLE);
-        return iptables::secure_dns(None, false);
+        return iptables::secure_dns(None, &[]);
     };
     let out = format!("oifname != \"lo\" meta mark & {MARK:#x} == 0");
-    let dead = local_dns_stopped();
-    LOCAL_DNS.store(dead, SeqCst);
-    let local = if dead {
-        format!(
-            "    oifname \"lo\" ip daddr 127.0.0.0/8 meta l4proto {{ tcp, udp }} th dport 53 redirect to :{port}
-    oifname \"lo\" ip6 daddr ::1 meta l4proto {{ tcp, udp }} th dport 53 redirect to :{port}
-"
-        )
-    } else {
-        String::new()
-    };
+    // Yalniz duran programin adresi: systemd-resolved (127.0.0.53) calisiyorsa yerinde kalir, o da soruyu buraya getirir
+    let dead = stopped_dns();
+    let local: String = dead
+        .iter()
+        .map(|ip| {
+            format!("    oifname \"lo\" {} daddr {ip} meta l4proto {{ tcp, udp }} th dport 53 redirect to :{port}\n", if ip.is_ipv4() { "ip" } else { "ip6" })
+        })
+        .collect();
+    *LOCAL_DNS.lock().unwrap_or_else(|e| e.into_inner()) = dead.clone();
     let rules = format!(
         "add table inet {DNS_TABLE}
 delete table inet {DNS_TABLE}
@@ -218,7 +217,7 @@ table inet {DNS_TABLE} {{
 "
     );
     match apply(&rules) {
-        Err(_) if iptables::available() => iptables::secure_dns(Some(port), dead),
+        Err(_) if iptables::available() => iptables::secure_dns(Some(port), &dead),
         Err(e) => eprintln!("sifreli DNS acilamadi: {e}"),
         Ok(()) => {}
     }
@@ -227,32 +226,15 @@ table inet {DNS_TABLE} {{
     }
 }
 
-/// Yerel DNS programinin yerine biz mi yanitliyoruz
-static LOCAL_DNS: AtomicBool = AtomicBool::new(false);
+/// Yerine bizim yanitladigimiz yerel DNS programlari
+static LOCAL_DNS: Mutex<Vec<IpAddr>> = Mutex::new(vec![]);
 
 /// Sifreli DNS acikken: yerel DNS programi (dnscrypt-proxy...) durduysa yerine gec, geri geldiyse aradan cekil.
 pub fn follow_local_dns() {
-    if local_dns_stopped() != LOCAL_DNS.load(SeqCst) {
+    let changed = stopped_dns() != *LOCAL_DNS.lock().unwrap_or_else(|e| e.into_inner());
+    if changed {
         secure_dns(true);
     }
-}
-
-/// Sistem bu bilgisayardaki bir DNS programina ayarli ama 53. kapida dinleyen yok
-fn local_dns_stopped() -> bool {
-    let servers = local_servers(&std::fs::read_to_string("/etc/resolv.conf").unwrap_or_default());
-    let sockets: String = ["udp", "udp6"].iter().filter_map(|f| std::fs::read_to_string(format!("/proc/net/{f}")).ok()).collect();
-    !servers.is_empty() && !servers.iter().any(|ip| listens(&sockets, *ip))
-}
-
-/// `/proc/net/udp`: "  12: 0100007F:0035 00000000:0000 07 ..."; adres islemcinin bayt sirasiyla yazilir
-fn listens(sockets: &str, ip: std::net::IpAddr) -> bool {
-    let hex = |bytes: &[u8]| bytes.as_chunks::<4>().0.iter().map(|w| format!("{:08X}", u32::from_ne_bytes(*w))).collect::<String>();
-    let own = match ip {
-        std::net::IpAddr::V4(ip) => hex(&ip.octets()),
-        std::net::IpAddr::V6(ip) => hex(&ip.octets()),
-    };
-    let locals = sockets.lines().filter_map(|l| l.split_whitespace().nth(1)?.strip_suffix(":0035"));
-    locals.into_iter().any(|a| a == own || a.bytes().all(|b| b == b'0'))
 }
 
 /// Android'in DNS onbellegini bosaltir: saglayicinin daha once verdigi yanlis adresler suresi dolana kadar kullanilmasin.
@@ -349,18 +331,5 @@ mod tests {
     fn network_ids_are_read_from_the_dump() {
         let dump = "x\n  NetworkAgentInfo{network{108}  handle{1} ni{MOBILE}}\n  NetworkAgentInfo{network{109}  handle{2}}\nNetworkAgentInfo{network{108}";
         assert_eq!(super::network_ids(dump).into_iter().collect::<Vec<_>>(), [108, 109]);
-    }
-
-    #[test]
-    fn local_dns_listener_is_found() {
-        let row = |at: &str| format!("  sl  local_address rem_address\n  12: {at} 00000000:0000 07 0 0\n");
-        let (v4, v6) = ("127.0.0.1".parse().unwrap(), "::1".parse().unwrap());
-        assert!(super::listens(&row("0100007F:0035"), v4) && super::listens(&row("00000000:0035"), v4));
-        assert!(super::listens(&row("00000000000000000000000001000000:0035"), v6));
-        // libvirt'in kendi karti (192.168.122.1) ve baska kapi sayilmaz
-        assert!(!super::listens(&row("017AA8C0:0035"), v4) && !super::listens(&row("0100007F:14E9"), v4));
-        // Bizim cozucumuz 53'te dinlemez
-        let s = std::net::UdpSocket::bind("127.0.0.1:0").unwrap();
-        assert!(!super::listens(&std::fs::read_to_string("/proc/net/udp").unwrap(), std::net::Ipv4Addr::new(127, 0, 0, 99).into()), "{s:?}");
     }
 }
