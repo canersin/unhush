@@ -1,6 +1,12 @@
 //! Saatin yanindaki simge. Pencereden ayri, kucuk bir surectir: pencere kapaninca da kalir, ekran karti kullanmaz.
 use crate::i18n::Lang;
-use std::{fs::File, path::PathBuf, process::Command, sync::OnceLock, time::Duration};
+use std::{
+    fs::{File, TryLockError},
+    path::{Path, PathBuf},
+    process::Command,
+    sync::OnceLock,
+    time::Duration,
+};
 use unhush_core::{
     backend::{self, Real},
     client,
@@ -14,12 +20,25 @@ static UPDATE: OnceLock<String> = OnceLock::new();
 
 const POLL: Duration = Duration::from_secs(3);
 
-/// Ayni isi yapan ikinci surec acilmasin. Dosya acik kaldikca kilit durur; surec olunce sistem birakir.
-pub fn lock(name: &str) -> Option<File> {
-    let dir = Settings::dir()?;
-    std::fs::create_dir_all(&dir).ok()?;
-    let file = File::options().create(true).append(true).open(dir.join(name)).ok()?;
-    file.try_lock().is_ok().then_some(file)
+/// Ayni isi yapan ikinci surec acilmasin: None, baskasi zaten calisiyor demektir. Dosya acik kaldikca kilit durur;
+/// surec olunce sistem birakir. Kilit baska bir nedenle alinamazsa program yine de acilir.
+pub fn lock(name: &str) -> Option<Option<File>> {
+    match Settings::dir().map(|dir| lock_in(&dir, name)) {
+        Some(Err(TryLockError::WouldBlock)) => None,
+        Some(Ok(file)) => Some(Some(file)),
+        Some(Err(TryLockError::Error(_))) | None => Some(None),
+    }
+}
+
+fn lock_in(dir: &Path, name: &str) -> Result<File, TryLockError> {
+    let open = || {
+        std::fs::create_dir_all(dir)?;
+        // Windows yalniz eklemeye acilan dosyayi kilitlemez: okuma izni de gerekir
+        File::options().create(true).read(true).append(true).open(dir.join(name))
+    };
+    let file = open().map_err(TryLockError::Error)?;
+    file.try_lock()?;
+    Ok(file)
 }
 
 /// Acik pencereden one gelmesini isteyen dosya
@@ -408,6 +427,16 @@ pub fn run() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_a_running_copy_blocks_the_lock() {
+        let dir = std::env::temp_dir().join(format!("unhush-lock-{}", std::process::id()));
+        let first = lock_in(&dir, "window.lock").expect("ilk surec kilidi alir");
+        assert!(matches!(lock_in(&dir, "window.lock"), Err(TryLockError::WouldBlock)));
+        drop(first);
+        assert!(lock_in(&dir, "window.lock").is_ok());
+        std::fs::remove_dir_all(dir).unwrap();
+    }
 
     #[test]
     fn icon_is_decoded_and_shows_the_state() {
