@@ -1,0 +1,18 @@
+/* On top of the site's own style.css */
+header h1 { font-size: 22px; letter-spacing: -.01em; font-weight: 650 } header a { color: var(--ink) }
+#views { flex-wrap: wrap; margin-top: 8px }
+#views button { background: var(--card); color: var(--ink); border-color: var(--line) }
+#views [aria-current] { background: var(--ink); color: var(--bg) }
+#views b { font-weight: 500; opacity: .7; font-variant-numeric: tabular-nums }
+.tools { display: flex; gap: 10px; margin-bottom: 12px } .tools input { flex: 1 } .tools button { flex: none }
+main > .state { margin: 12px 0 } section { padding-bottom: 48px } section h2 { font-size: 18px; margin: 28px 0 10px } section h2:first-child { margin-top: 0 }
+.row { display: flex; flex-wrap: wrap; align-items: center; gap: 12px 14px; padding: 14px 0; border-top: 1px solid var(--line) }
+.row > div:not(.badge, .actions) { flex: 1 1 260px } .row h3 { margin: 0; font-size: 17px; overflow-wrap: anywhere }
+.row p { margin: 2px 0 0; font-size: 14px; color: var(--soft); overflow-wrap: anywhere }
+.row .actions { margin: 0 } .row details { font-size: 14px; margin-top: 6px } .row summary { cursor: pointer; padding-block: 6px }
+.row.off > :not(.actions) { opacity: .55 }
+.scroll { overflow-x: auto } table { border-collapse: collapse; width: 100%; font-size: 15px }
+th, td { text-align: left; padding: 10px 14px 10px 0; border-top: 1px solid var(--line); vertical-align: top } th { border: 0; font-size: 14px; font-weight: 500; color: var(--soft) }
+td.n, th.n { text-align: right; font-variant-numeric: tabular-nums }
+#now { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover } #photo.set #now { display: none }
+#color { padding: 6px }

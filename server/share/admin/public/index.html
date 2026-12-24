@@ -1,0 +1,52 @@
+<!doctype html>
+<html lang="tr">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Unhush yönetim</title>
+<link rel="icon" href="https://unhush-share.unhush.workers.dev/icon.svg">
+<link rel="stylesheet" href="https://unhush-share.unhush.workers.dev/style.css">
+<link rel="stylesheet" href="/admin.css">
+<header>
+  <h1>Unhush yönetim</h1>
+  <a href="https://unhush-share.unhush.workers.dev/" target="_blank" rel="noopener">Siteyi aç</a>
+</header>
+<main>
+  <nav id="views" aria-label="Bölümler">
+    <button data-view="sent">Gelenler <b></b></button>
+    <button data-view="lists">Resmî listeler <b></b></button>
+    <button data-view="problems">Sorunlar <b></b></button>
+    <button data-view="results">Yöntemler <b></b></button>
+  </nav>
+  <p id="state" class="state" role="status">Yükleniyor…</p>
+  <section id="sent" hidden></section>
+  <section id="lists" hidden>
+    <div class="tools"><input id="find" type="search" placeholder="Listelerde ara" aria-label="Listelerde ara"><button id="new">Yeni ekle</button></div>
+    <div id="rows"></div>
+  </section>
+  <section id="problems" hidden></section>
+  <section id="results" hidden></section>
+</main>
+<dialog id="edit">
+  <form method="dialog">
+    <h2 tabindex="-1" autofocus></h2>
+    <div class="who">
+      <label id="photo"><canvas id="logo" width="128" height="128"></canvas><img id="now" alt="" hidden><span aria-hidden="true">+</span><input id="file" type="file" accept="image/png,image/jpeg,image/webp" aria-label="Logo seç"></label>
+      <div><b>Logo</b><p class="muted">Kare resim en iyisi. Seçmezsen adının ilk harfi görünür.</p></div>
+    </div>
+    <div class="two">
+      <label><span>Ad</span><input id="tr" maxlength="60" required></label>
+      <label><span>İngilizce adı (aynıysa boş bırak)</span><input id="en" maxlength="60"></label>
+      <label><span>Türü</span><select id="kind"><option value="social">Sosyal uygulama</option><option value="play">Oyun ve eğlence</option><option value="shop">Alışveriş</option><option value="bank">Banka</option><option value="other">Diğer uygulama</option><option value="pack">Hazır liste (birden çok site)</option></select></label>
+      <label><span>Önerin</span><select id="mode"><option value="Only">Engeli aşılsın</option><option value="Except">Dokunulmasın</option></select></label>
+      <label><span>Kısa açıklama</span><input id="about-tr" maxlength="120"></label>
+      <label><span>İngilizce açıklama</span><input id="about-en" maxlength="120"></label>
+      <label><span>Ülke</span><select id="country"></select></label>
+      <label><span>Rengi</span><input id="color" type="color"></label>
+    </div>
+    <label><span>Siteler, her satıra bir tane</span><textarea id="sites" rows="7" spellcheck="false" autocapitalize="off" required></textarea></label>
+    <p id="wrong" class="state bad" role="alert"></p>
+    <div class="actions"><button type="button" id="cancel" class="quiet">Vazgeç</button><button id="save">Kaydet ve yayınla</button></div>
+  </form>
+</dialog>
+<script src="/admin.js"></script>
+</html>

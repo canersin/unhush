@@ -15,3 +15,5 @@ CREATE TABLE IF NOT EXISTS submissions (
 CREATE INDEX IF NOT EXISTS by_state ON submissions (state);
 CREATE TABLE IF NOT EXISTS votes (id INTEGER PRIMARY KEY, day TEXT, country TEXT, asn INTEGER, list TEXT, good INTEGER);
 CREATE INDEX IF NOT EXISTS by_list ON votes (list, day);
+-- Changes made to lists.json on the admin page, and the lists added there
+CREATE TABLE IF NOT EXISTS official (id TEXT PRIMARY KEY, data TEXT NOT NULL, logo TEXT NOT NULL DEFAULT '', hidden INTEGER NOT NULL DEFAULT 0);

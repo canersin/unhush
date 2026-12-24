@@ -1,0 +1,20 @@
+# The owner's page. Reachable only through Cloudflare Access (worker.js refuses everything else), or on this computer with open.sh.
+name = "unhush-admin"
+main = "worker.js"
+compatibility_date = "2026-12-01"
+workers_dev = true
+preview_urls = false
+
+[assets]
+directory = "public"
+binding = "ASSETS"
+run_worker_first = true
+
+[observability]
+enabled = false
+
+[[d1_databases]]
+binding = "DB"
+database_name = "unhush-share"
+database_id = "6b4db65b-89cb-4780-8cb2-2d9ccf588481"
+remote = true
