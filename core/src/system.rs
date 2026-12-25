@@ -174,6 +174,8 @@ pub enum Item {
     OtherZapret,
     /// Modemin trafigi guvenlik duvarini atlatarak hizlandirmasi
     Offload,
+    /// iptables yolunda paketler sayilamiyor: baglantinin yalniz basi degil hepsi motora gider
+    Slow,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -194,8 +196,8 @@ pub struct Check {
     pub fix: Option<Vec<String>>,
 }
 
-/// `running`: servis yanit veriyor mu
-pub fn checks(running: bool) -> Vec<Check> {
+/// `running`: servis yanit veriyor mu; `apps`: uygulama secilmis mi (baska cekirdek destegi ister)
+pub fn checks(running: bool, apps: bool) -> Vec<Check> {
     let mut out = vec![];
     let mut add = |item, state, detail: String, fix| out.push(Check { item, state, detail, fix });
     let nixos = Path::new("/etc/NIXOS").exists();
@@ -221,10 +223,12 @@ pub fn checks(running: bool) -> Vec<Check> {
         _ => add(Item::Firewall, State::Missing, "nft, iptables".into(), package("nftables")),
     }
 
-    let needed: &[&str] = if nft.is_some() { &["nfnetlink_queue", "nft_queue"] } else { &["nfnetlink_queue", "xt_NFQUEUE"] };
-    let (state, detail) = kernel(needed);
-    let fix = if state == State::Missing && openwrt() { package(if nft.is_some() { "kmod-nft-queue" } else { "kmod-ipt-nfqueue" }) } else { None };
-    add(Item::Kernel, state, detail, fix);
+    let kernel = kernel(nft.is_some(), iptables(), apps);
+    let fix = if kernel.state == State::Missing && openwrt() { package(if nft.is_some() { "kmod-nft-queue" } else { "kmod-ipt-nfqueue" }) } else { None };
+    add(Item::Kernel, kernel.state, kernel.detail, fix);
+    if kernel.slow {
+        add(Item::Slow, State::Warn, option("xt_connbytes"), None);
+    }
 
     let cpu = std::env::consts::ARCH;
     add(Item::Cpu, if ["x86_64", "aarch64", "arm"].contains(&cpu) { State::Ok } else { State::Missing }, cpu.into(), None);
@@ -252,33 +256,114 @@ fn offloading(config: &str) -> bool {
         .any(|w| matches!(w[..], ["option", "flow_offloading", v] if v.trim_matches(['\'', '"']) == "1"))
 }
 
-fn kernel(needed: &[&str]) -> (State, String) {
+/// `iptables` komutunun cekirdekle konusma bicimi
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Iptables {
+    Legacy,
+    /// iptables-nft: tablolari nftables kurar, eslesmeler `nft_compat` ile calisir
+    Nft,
+}
+
+fn iptables() -> Option<Iptables> {
+    // Ad, asil programa baglidir: xtables-nft-multi ya da xtables-legacy-multi (eskiden xtables-multi)
+    let exe = fs::canonicalize(program("iptables")?).ok()?;
+    let nft = exe.file_name().is_some_and(|n| n.to_string_lossy().contains("nft"));
+    Some(if nft { Iptables::Nft } else { Iptables::Legacy })
+}
+
+/// Modulun cekirdek ayarindaki adi
+const OPTIONS: [(&str, &str); 8] = [
+    ("nfnetlink_queue", "NETFILTER_NETLINK_QUEUE"),
+    ("nft_queue", "NFT_QUEUE"),
+    ("nft_socket", "NFT_SOCKET"),
+    ("nft_compat", "NFT_COMPAT"),
+    ("xt_NFQUEUE", "NETFILTER_XT_TARGET_NFQUEUE"),
+    ("xt_multiport", "NETFILTER_XT_MATCH_MULTIPORT"),
+    ("xt_connbytes", "NETFILTER_XT_MATCH_CONNBYTES"),
+    ("iptable_mangle", "IP_NF_MANGLE"),
+];
+
+/// "CONFIG_NFT_QUEUE=m"
+fn option(module: &str) -> String {
+    OPTIONS.iter().find(|(m, _)| *m == module).map_or(module.to_owned(), |(_, o)| format!("CONFIG_{o}=m"))
+}
+
+#[derive(PartialEq, Eq, Debug)]
+struct Kernel {
+    state: State,
+    detail: String,
+    /// iptables kullanilacak ama `xt_connbytes` yok
+    slow: bool,
+}
+
+/// Servisin deneyecegi iki yol (`service/src/linux.rs::attach`): once nftables, olmazsa iptables. Biri yeter.
+/// `have`: modul var mi; None bilinemiyor.
+fn routes(nft: bool, iptables: Option<Iptables>, apps: bool, have: impl Fn(&str) -> Option<bool>) -> Kernel {
+    let route = |name: &str, needed: &[&str]| {
+        let without = |found: Option<bool>| needed.iter().filter(|m| have(m) == found).map(|m| option(m)).collect::<Vec<_>>().join(", ");
+        match (without(Some(false)), without(None)) {
+            (gone, _) if !gone.is_empty() => (State::Missing, format!("{name}: {gone}")),
+            (_, unknown) if !unknown.is_empty() => (State::Warn, format!("{name}: {unknown} ?")),
+            _ => (State::Ok, name.to_owned()),
+        }
+    };
+    let absent = |name: &str, why: &str| (State::Missing, format!("{name}: {why}"));
+    let first = match nft {
+        // Ikisi de kurulu degilse nftables kurulmasi onerilir: cekirdek ona gore sinanir
+        false if iptables.is_some() => absent("nftables", "not installed"),
+        _ if apps => route("nftables", &["nfnetlink_queue", "nft_queue", "nft_socket"]),
+        _ => route("nftables", &["nfnetlink_queue", "nft_queue"]),
+    };
+    let second = match iptables {
+        // Servis uygulama secimini masaustunde iptables ile yapmaz
+        _ if apps => absent("iptables", "no app selection"),
+        None => absent("iptables", "not installed"),
+        Some(kind) => {
+            let table = if kind == Iptables::Nft { "nft_compat" } else { "iptable_mangle" };
+            route("iptables", &["nfnetlink_queue", "xt_NFQUEUE", "xt_multiport", table])
+        }
+    };
+    let slow = first.0 != State::Ok && second.0 != State::Missing && have("xt_connbytes") == Some(false);
+    let (state, detail) = match (first, second) {
+        ((State::Ok, d), _) | (_, (State::Ok, d)) => (State::Ok, d),
+        ((State::Missing, a), (State::Missing, b)) => (State::Missing, format!("{a}\n{b}")),
+        ((State::Warn, d), _) | (_, (_, d)) => (State::Warn, d),
+    };
+    Kernel { state, detail, slow }
+}
+
+fn kernel(nft: bool, iptables: Option<Iptables>, apps: bool) -> Kernel {
     if cfg!(target_os = "freebsd") {
         let missing: Vec<_> = ["ipfw", "ipdivert"].into_iter().filter(|m| !Path::new("/boot/kernel").join(format!("{m}.ko")).exists()).collect();
-        return (if missing.is_empty() { State::Ok } else { State::Missing }, format!("FreeBSD {}", missing.join(", ")));
+        let state = if missing.is_empty() { State::Ok } else { State::Missing };
+        return Kernel { state, detail: format!("FreeBSD {}", missing.join(", ")), slow: false };
     }
     let release = read("/proc/sys/kernel/osrelease").trim().to_owned();
     let dirs = [format!("/lib/modules/{release}"), format!("/usr/lib/modules/{release}"), format!("/run/booted-system/kernel-modules/lib/modules/{release}")];
-    let loaded = |m: &str| Path::new("/sys/module").join(m).exists();
-    // Modemlerde liste (modules.dep) yok, moduller duz dosya olarak durur; cekirdege gomulu de olabilir
-    if openwrt() || entware() {
-        let missing: Vec<_> = needed.iter().filter(|m| !loaded(m) && !dirs.iter().any(|d| Path::new(d).join(format!("{m}.ko")).exists())).copied().collect();
-        return match missing[..] {
-            [] => (State::Ok, format!("Linux {release}")),
-            _ if openwrt() => (State::Missing, format!("Linux {release}: {}", missing.join(", "))),
-            _ => (State::Warn, format!("Linux {release}: {} ?", missing.join(", "))),
-        };
-    }
-    let Some(dir) = dirs.iter().find(|d| Path::new(d).join("modules.dep").exists()) else {
-        // Cekirdek guncellendi ama yeniden baslatilmadi: calisan surumun modulleri silinmis
-        return (if needed.iter().all(|m| loaded(m)) { State::Ok } else { State::Warn }, format!("Linux {release}, /lib/modules/{release} yok"));
+    // Cekirdege gomulu olanlar /sys/module'de gorunmeyebilir; kayitli eslesme, hedef ve tablolar (root ister) onlari da sayar
+    let registered = ["matches", "targets", "names"].map(|f| read(&format!("/proc/net/ip_tables_{f}"))).join("\n");
+    let loaded = |m: &str| {
+        let name = m.strip_prefix("xt_").or(m.strip_prefix("iptable_")).unwrap_or(m);
+        Path::new("/sys/module").join(m).exists() || registered.lines().any(|l| l == name)
     };
-    let known = read(&format!("{dir}/modules.dep")) + &read(&format!("{dir}/modules.builtin"));
-    let missing: Vec<_> = needed.iter().filter(|m| !loaded(m) && !known.contains(&format!("/{m}.ko"))).copied().collect();
-    match missing[..] {
-        [] => (State::Ok, format!("Linux {release}")),
-        _ => (State::Missing, format!("Linux {release}: {}", missing.join(", "))),
-    }
+    let modem = openwrt() || entware();
+    let index = dirs.iter().find(|d| Path::new(d).join("modules.dep").exists());
+    let known = index.map(|dir| read(&format!("{dir}/modules.dep")) + &read(&format!("{dir}/modules.builtin")));
+    let mut found = routes(nft, iptables, apps, |m| {
+        if loaded(m) {
+            return Some(true);
+        }
+        // Modemlerde liste (modules.dep) yok, moduller duz dosya olarak durur; cekirdege gomulu de olabilir
+        if modem {
+            let file = dirs.iter().any(|d| Path::new(d).join(format!("{m}.ko")).exists());
+            return if file { Some(true) } else { openwrt().then_some(false) };
+        }
+        known.as_ref().map(|k| k.contains(&format!("/{m}.ko")))
+    });
+    // Liste yoksa cekirdek guncellenmis ama yeniden baslatilmamistir: calisan surumun modulleri silinmis
+    let gone = if modem || known.is_some() { String::new() } else { format!(", /lib/modules/{release} yok") };
+    found.detail = format!("Linux {release}{gone}\n{}", found.detail);
+    found
 }
 
 /// Yolun bulundugu dosya sistemi salt okunur mu
@@ -397,11 +482,11 @@ pub fn stop_program(command: &[String]) -> Result<(), RootError> {
 }
 
 /// Kurulumu engelleyen ilk eksik (servis disinda)
-pub fn missing() -> Option<Check> {
+pub fn missing(apps: bool) -> Option<Check> {
     if !SUPPORTED {
         return None;
     }
-    checks(true).into_iter().find(|c| c.state == State::Missing)
+    checks(true, apps).into_iter().find(|c| c.state == State::Missing)
 }
 
 /// "Android 17", "Windows 11 (26100)", "Arch Linux"
@@ -453,9 +538,10 @@ fn distro() -> String {
 }
 
 /// Sorun raporundaki sistem satiri
-pub fn summary() -> String {
+pub fn summary(apps: bool) -> String {
     let distro = distro();
-    let bad: Vec<_> = checks(true).into_iter().filter(|c| c.state != State::Ok).map(|c| format!("{:?} ({})", c.item, c.detail)).collect();
+    let bad: Vec<_> =
+        checks(true, apps).into_iter().filter(|c| c.state != State::Ok).map(|c| format!("{:?} ({})", c.item, c.detail.replace('\n', "; "))).collect();
     let firewall = [("nft", "nftables"), ("iptables", "iptables"), ("firewall-cmd", "firewalld"), ("ufw", "ufw")];
     let firewall: Vec<_> = firewall.into_iter().filter(|(p, _)| program(p).is_some()).map(|(_, n)| n).collect();
     let init = init().map_or_else(|p| p, |i| format!("{i:?}"));
@@ -474,6 +560,15 @@ impl Check {
             Item::Security => l.t("Güvenlik denetimi", "Security policy"),
             Item::OtherZapret => l.t("Başka bir zapret", "Another zapret"),
             Item::Offload => l.t("Hızlandırma", "Flow offloading"),
+            Item::Slow => l.t("Hız", "Speed"),
+        }
+    }
+
+    /// `text`, cekirdekte eksik varsa altinda ayar adlariyla: kendi cekirdegini derleyene (telefonlar) gereken odur
+    pub fn message(&self, l: Lang) -> String {
+        match (self.item, self.state) {
+            (Item::Kernel, State::Warn | State::Missing) | (Item::Slow, _) => format!("{}\n{}", self.text(l), self.detail),
+            _ => self.text(l).into(),
         }
     }
 
@@ -503,8 +598,8 @@ impl Check {
                 l.t("Çekirdek güncellenmiş olabilir. Bilgisayarı yeniden başlat.", "The kernel may have been updated. Restart the computer.")
             }
             (Item::Kernel, _) => l.t(
-                "Bu çekirdekte NFQUEUE yok. Dağıtımının standart çekirdeğini kullan.",
-                "This kernel has no NFQUEUE. Use your distribution's standard kernel.",
+                "Çekirdek paketleri motora veremiyor. İki yoldan (nftables ya da iptables) birinin eksiği giderilmeli; çekirdeği kendin derliyorsan yazan seçenekleri aç.",
+                "This kernel cannot hand packets to the engine. One of the two routes (nftables or iptables) has to be complete; if you build the kernel yourself, turn on the options named here.",
             ),
             (Item::Cpu, State::Ok) => l.t("Destekleniyor.", "Supported."),
             (Item::Cpu, _) => l.t("Yalnız 64 bit Intel/AMD ile ARM destekleniyor.", "Only 64-bit Intel/AMD and ARM are supported."),
@@ -518,6 +613,10 @@ impl Check {
             (Item::Offload, _) => l.t(
                 "Açık. Evdeki cihazlarda siteler açılmazsa modemin güvenlik duvarı ayarından kapat.",
                 "It is on. If sites do not open on your devices, turn it off in the router's firewall settings.",
+            ),
+            (Item::Slow, _) => l.t(
+                "Çekirdek paketleri sayamıyor. Bu kapıların bütün paketleri motordan geçer, internet yavaşlayabilir.",
+                "The kernel cannot count packets. All packets of these ports go through the engine, which can slow the internet down.",
             ),
             (Item::OtherZapret, _) => {
                 l.t("Kurulu görünüyor. Dokunmayız, ama ikisini birlikte çalıştırma.", "It looks installed. We leave it alone, but do not run both together.")
@@ -540,7 +639,7 @@ mod tests {
 
     #[test]
     fn checks_cover_the_basics() {
-        let all = checks(true);
+        let all = checks(true, false);
         for item in [Item::Service, Item::Init, Item::Firewall, Item::Kernel, Item::Cpu] {
             assert_eq!(all.iter().filter(|c| c.item == item).count(), 1, "{item:?}");
         }
@@ -557,5 +656,60 @@ mod tests {
     #[test]
     fn commands_are_shown_whole() {
         assert!(manual(&["/usr/lib/unhush/unhush-service".into(), "install".into()]).contains("/usr/lib/unhush/unhush-service install"));
+    }
+
+    /// Bu modulleri olmayan bir cekirdek
+    fn without(gone: &'static [&'static str]) -> impl Fn(&str) -> Option<bool> {
+        move |m| Some(!gone.contains(&m))
+    }
+
+    #[test]
+    fn iptables_route_is_enough_without_nft_queue() {
+        for kind in [Iptables::Legacy, Iptables::Nft] {
+            let k = routes(true, Some(kind), false, without(&["nft_queue"]));
+            assert_eq!(k, Kernel { state: State::Ok, detail: "iptables".into(), slow: false });
+        }
+        let k = routes(true, Some(Iptables::Nft), false, without(&["nft_queue", "xt_connbytes", "iptable_mangle"]));
+        assert!(k.state == State::Ok && k.slow, "{k:?}");
+        // nftables calisiyorsa iptables'in eksigi onemsiz
+        let k = routes(true, Some(Iptables::Legacy), false, without(&["xt_connbytes", "xt_multiport"]));
+        assert_eq!(k, Kernel { state: State::Ok, detail: "nftables".into(), slow: false });
+    }
+
+    /// Nothing Phone 2, kendi derlenmis 7.2.10
+    #[test]
+    fn both_routes_are_named_when_both_fail() {
+        let phone = without(&["nft_queue", "xt_connbytes", "xt_multiport", "iptable_mangle"]);
+        let k = routes(true, Some(Iptables::Legacy), false, &phone);
+        assert_eq!(k.state, State::Missing);
+        assert_eq!(k.detail, "nftables: CONFIG_NFT_QUEUE=m\niptables: CONFIG_NETFILTER_XT_MATCH_MULTIPORT=m, CONFIG_IP_NF_MANGLE=m");
+        let k = routes(true, None, false, &phone);
+        assert_eq!((k.state, k.detail.as_str()), (State::Missing, "nftables: CONFIG_NFT_QUEUE=m\niptables: not installed"));
+        let shown = Check { item: Item::Kernel, state: k.state, detail: k.detail, fix: None }.message(Lang::En);
+        assert!(shown.contains("CONFIG_NFT_QUEUE=m") && !shown.contains("standard kernel"), "{shown}");
+    }
+
+    #[test]
+    fn app_selection_needs_nft_socket() {
+        let old = without(&["nft_socket"]);
+        assert_eq!(routes(true, Some(Iptables::Nft), false, &old).state, State::Ok);
+        let k = routes(true, Some(Iptables::Nft), true, &old);
+        assert_eq!((k.state, k.detail.as_str()), (State::Missing, "nftables: CONFIG_NFT_SOCKET=m\niptables: no app selection"));
+    }
+
+    #[test]
+    fn unknown_modules_only_warn() {
+        let k = routes(true, Some(Iptables::Nft), false, |_| None);
+        assert!(k.state == State::Warn && !k.slow, "{k:?}");
+        let k = routes(true, Some(Iptables::Legacy), false, |m| (m == "nft_queue").then_some(false));
+        assert!(k.state == State::Warn && k.detail.starts_with("iptables: "), "{k:?}");
+    }
+
+    #[test]
+    fn missing_modules_are_named_as_options() {
+        for (kind, apps) in [(Iptables::Legacy, false), (Iptables::Nft, false), (Iptables::Nft, true)] {
+            let k = routes(true, Some(kind), apps, |_| Some(false));
+            assert!(!k.detail.contains("xt_") && !k.detail.contains("nft_") && !k.detail.contains("_queue"), "{}", k.detail);
+        }
     }
 }

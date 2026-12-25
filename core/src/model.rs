@@ -279,7 +279,7 @@ impl Model {
         self.sites = targets.iter().map(|t| (t.clone(), SiteState::Checking)).collect();
         self.why = Some(Why::Looking);
         let searched = self.finder.as_ref().filter(|f| f.outcome == Some(Outcome::NoneWorked)).map(|f| f.deep);
-        self.send(Command::Explain { targets, timeout: settings.timeout(), dns: settings.dns, searched });
+        self.send(Command::Explain { targets, timeout: settings.timeout(), dns: settings.dns, apps: settings.selects_apps(), searched });
     }
 
     pub fn fix_offered(&self) -> Option<Fix> {
@@ -560,7 +560,7 @@ pub fn problem_report(settings: &Settings, model: &Model) -> String {
     };
     let conflicts = crate::diagnose::conflicts().iter().map(|f| f.name).collect::<Vec<_>>().join(", ");
     let sites = model.sites.iter().map(|(_, s)| format!("{s:?}")).collect::<Vec<_>>().join(", ");
-    let system = if crate::system::SUPPORTED { crate::system::summary() } else { system() } + "\n";
+    let system = if crate::system::SUPPORTED { crate::system::summary(s.selects_apps()) } else { system() } + "\n";
     let text = format!(
         "{} {} | {} | {} {}\n{system}service: {:?}, power: {:?}, adapting: {}\nmethod: {}, mode: {:?}, apps: {:?} ({}), dns: {}, adapt: {}, voice: {}, ports: {} / {}\nsites: {sites}\ntried: {tried}\nother programs: {conflicts}\nwhy: {why}\nerror: {:?}\ncrash: {}\n--- engine\n{}\n",
         crate::NAME,

@@ -708,7 +708,7 @@ impl Cli {
         }
         say(format!("{}: {}", l.t("Sağlayıcı", "Provider"), isp::current().map_or("?".into(), |i| format!("{} (AS{})", i.name, i.asn))));
         if system::SUPPORTED {
-            for c in system::checks(client::call(&Request::Status).is_ok()) {
+            for c in system::checks(client::call(&Request::Status).is_ok(), self.s.selects_apps()) {
                 let mark = match c.state {
                     system::State::Ok => "+",
                     system::State::Warn => "!",

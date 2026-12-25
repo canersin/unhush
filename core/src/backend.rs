@@ -70,8 +70,9 @@ pub trait World: Send + Sync + 'static {
     fn popular(&self) -> Vec<&'static str> {
         crate::share::popular()
     }
-    fn missing(&self) -> Option<system::Check> {
-        system::missing()
+    /// `apps`: uygulama secilmis mi
+    fn missing(&self, apps: bool) -> Option<system::Check> {
+        system::missing(apps)
     }
     fn stop_program(&self, command: &[String]) -> Result<(), RootError> {
         system::stop_program(command)
@@ -114,6 +115,7 @@ pub enum Command {
         targets: Vec<Target>,
         timeout: Duration,
         dns: bool,
+        apps: bool,
         searched: Option<bool>,
     },
     /// Cakisan programin servisini kapat
@@ -208,7 +210,7 @@ pub fn run(world: impl World, commands: Receiver<Command>, cancel: Arc<AtomicBoo
             Ok(Command::Check { targets, timeout, dns }) => {
                 w.check(&targets, timeout, dns);
             }
-            Ok(Command::Explain { targets, timeout, dns, searched }) => w.explain(&targets, timeout, dns, searched),
+            Ok(Command::Explain { targets, timeout, dns, apps, searched }) => w.explain(&targets, timeout, dns, apps, searched),
             Ok(Command::StopProgram(command)) => (w.emit)(Event::ProgramStopped(w.world.stop_program(&command))),
             Ok(Command::Find { config, timeout, was_on, deep }) => w.find(config, timeout, was_on, deep),
             Err(RecvTimeoutError::Timeout) => {
@@ -275,7 +277,7 @@ impl<W: World, E: Fn(Event)> Worker<W, E> {
         sites
     }
 
-    fn explain(&mut self, targets: &[Target], timeout: Duration, dns: bool, searched: Option<bool>) {
+    fn explain(&mut self, targets: &[Target], timeout: Duration, dns: bool, apps: bool, searched: Option<bool>) {
         self.call(&Request::Status);
         let sites = self.check(targets, timeout, dns);
         self.show_conflicts();
@@ -287,7 +289,7 @@ impl<W: World, E: Fn(Event)> Worker<W, E> {
             ip_closed: blocked.peek().is_some() && blocked.all(|(t, _)| closed(t)),
             sites,
             conflicts: self.conflicts.clone(),
-            missing: self.world.missing(),
+            missing: self.world.missing(apps),
             dns,
             searched,
         };
