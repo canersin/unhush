@@ -18,4 +18,15 @@ for f in packets main conev proxy desync mpool extend; do
 done
 $CC -D_DEFAULT_SOURCE ${PS5_PAYLOAD_SDK:+-D__PROSPERO__} -std=gnu11 -O2 -Wall -Wextra -c "$HERE/unhush-ps5.c" -o "$TMP/unhush.o"
 $CC "$TMP"/*.o -lpthread -o "$OUT"
-ls -l "$OUT"
+[ -n "${PS5_PAYLOAD_SDK:-}" ] || { ls -l "$OUT"; exit 0; }
+
+# The icon for the home screen: a folder for /data/homebrew
+ID=FAKE10880; APP=$(dirname "$OUT")/$ID; SAMPLE=$PS5_PAYLOAD_SDK/samples/install_app
+rm -rf "${APP:?}"; mkdir -p "$APP/sce_sys"
+$CC -std=gnu11 -O2 -Wall -Wextra -fno-builtin -DPAYLOAD="\"$OUT\"" -c "$HERE/app.c" -o "$TMP/app.o"
+"$PS5_PAYLOAD_SDK/bin/prospero-lld" --static -T "$SAMPLE/eboot.x" -o "$TMP/app.elf" "$TMP/app.o"
+python3 "$SAMPLE/make_fself.py" --ptype fake --paid 0x3800000000000022 --auth-info "$(sed -n '/^AUTHINFO/,/[^\\]$/p' "$SAMPLE/Makefile" | tr -d '\\\n' | sed 's/^AUTHINFO *:= *//')" \
+    --app-version 0x07590001 --fw-version 0x07590001 "$TMP/app.elf" "$APP/eboot.bin" >/dev/null
+cp "$HERE/param.json" "$APP/sce_sys/param.json"
+cp "$HERE/icon0.png" "$APP/sce_sys/icon0.png"
+ls -l "$OUT" "$APP/eboot.bin"

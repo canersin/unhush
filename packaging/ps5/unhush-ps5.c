@@ -24,6 +24,9 @@
 #include <sys/socket.h>
 #include <sys/time.h>
 #include <time.h>
+#ifdef __PROSPERO__
+#include <sys/syscall.h>
+#endif
 #include <unistd.h>
 
 #define PORT 10880
@@ -157,9 +160,43 @@ static bool ask(int which, const uint8_t *q, size_t size, struct in_addr *out)
 static struct { char host[256]; struct in_addr ip; int until; } names[256];
 static pthread_mutex_t names_lock = PTHREAD_MUTEX_INITIALIZER;
 
+/* The console's own lookup, with whatever the user set up in between (NanoDNS and the like) */
+static bool ask_system(const char *host, struct in_addr *out)
+{
+    struct addrinfo hints = {.ai_family = AF_INET, .ai_socktype = SOCK_STREAM}, *found = NULL;
+    if (getaddrinfo(host, NULL, &hints, &found) || !found) return false;
+    *out = ((struct sockaddr_in *)(void *)found->ai_addr)->sin_addr;
+    freeaddrinfo(found);
+    return true;
+}
+
+static bool under(const char *host, const char *domain)
+{
+    size_t h = strlen(host), d = strlen(domain);
+    return h >= d && !strcasecmp(host + h - d, domain) && (h == d || host[h - d - 1] == '.');
+}
+
+/* Updates and sign-in: a jailbroken console usually blocks these on purpose, so nobody else is ever asked about them. */
+static bool sony(const char *host)
+{
+    static const char *const all[] = {"playstation.com", "playstation.net", "psndl.net", "sonyentertainmentnetwork.com", "sony.com", "sie.com"};
+    for (size_t i = 0; i < sizeof all / sizeof *all; i++)
+        if (under(host, all[i])) return true;
+    return false;
+}
+
+/* 0.0.0.0, 127.0.0.1 and home addresses mean "blocked" when they are the answer for a site */
+static bool blocked(struct in_addr ip)
+{
+    uint32_t a = ntohl(ip.s_addr);
+    return a >> 24 == 0 || a >> 24 == 127 || a >> 24 == 10 || a >> 20 == 0xac1 || a >> 16 == 0xc0a8;
+}
+
 static bool resolve(const char *host, struct in_addr *out)
 {
     if (inet_pton(AF_INET, host, out) == 1) return true;
+    if (under(host, "update.playstation.net")) return false; /* a system update would undo the jailbreak */
+    if (!strcasecmp(host, "localhost")) return inet_pton(AF_INET, "127.0.0.1", out) == 1;
     unsigned slot = 5381;
     for (const char *c = host; *c; c++) slot = slot * 33 + (unsigned char)(*c | 32);
     slot %= sizeof names / sizeof *names;
@@ -169,16 +206,16 @@ static bool resolve(const char *host, struct in_addr *out)
     pthread_mutex_unlock(&names_lock);
     if (known) return true;
 
-    uint8_t q[300];
-    size_t size = question(host, q, sizeof q);
     bool ok = false;
-    for (int i = 0; size && !ok && i < (int)(sizeof SERVERS / sizeof *SERVERS); i++) ok = ask(i, q, size, out);
-    if (!ok) {
-        struct addrinfo hints = {.ai_family = AF_INET, .ai_socktype = SOCK_STREAM}, *found = NULL;
-        if (getaddrinfo(host, NULL, &hints, &found) || !found) return false;
-        *out = ((struct sockaddr_in *)(void *)found->ai_addr)->sin_addr;
-        freeaddrinfo(found);
+    if (sony(host)) {
+        ok = ask_system(host, out) && !blocked(*out);
+    } else {
+        uint8_t q[300];
+        size_t size = question(host, q, sizeof q);
+        for (int i = 0; size && !ok && i < (int)(sizeof SERVERS / sizeof *SERVERS); i++) ok = ask(i, q, size, out);
+        if (!ok) ok = ask_system(host, out);
     }
+    if (!ok) return false;
     pthread_mutex_lock(&names_lock);
     snprintf(names[slot].host, sizeof names[slot].host, "%s", host);
     names[slot].ip = *out;
@@ -369,7 +406,6 @@ static void serve(int fd)
         } else if (!resolve(a->host, &ip)) {
             refuse(fd, "502 Bad Gateway");
         } else {
-            printf("%s:%d\n", a->host, a->port);
             site = a->tunnel ? dial_engine(ip, a->port) : dial(ip, a->port, 10);
             if (site < 0) {
                 refuse(fd, "502 Bad Gateway");
@@ -454,6 +490,9 @@ int main(void)
 {
     struct in_addr here = {htonl(INADDR_LOOPBACK)};
     signal(SIGPIPE, SIG_IGN);
+#ifdef __PROSPERO__
+    syscall(SYS_thr_set_name, -1, "unhush.elf"); /* what process lists show */
+#endif
     /* Loaded again: the new one takes over */
     int old = dial(here, PORT, 3);
     if (old >= 0) {
