@@ -1,5 +1,6 @@
 pub mod app;
 pub mod file_pick;
+pub mod frames;
 pub mod model;
 pub mod motion;
 pub mod pages;
