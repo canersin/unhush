@@ -42,8 +42,25 @@ extern const char page[] __attribute__((visibility("hidden"))), page_end[] __att
 
 /* Off: connections go out untouched, so the console keeps its internet with the proxy setting on */
 static atomic_bool on = true;
-/* When the console last sent the made-up name of page.html here, which it only does with the proxy setting on */
-static atomic_int proxied = -1000;
+
+/* Does the console's network setting point its proxy at us? Read straight from the live config, which is what the page asks about. */
+static bool proxy_here(void)
+{
+#ifdef __PROSPERO__
+    int sceNetCtlInit(void);
+    int sceNetCtlGetInfo(int, void *);
+    static atomic_bool started;
+    char info[600];
+    if (!atomic_exchange(&started, true)) sceNetCtlInit();
+    memset(info, 0, 8);
+    if (sceNetCtlGetInfo(19, info) || !*(int *)info) return false; /* 19: proxy on/off */
+    memset(info, 0, 8);
+    if (sceNetCtlGetInfo(21, info)) return false; /* 21: proxy port */
+    return (*(int *)info & 0xffff) == PORT;
+#else
+    return false;
+#endif
+}
 
 int ciadpi_main(int argc, char **argv);
 
@@ -487,7 +504,7 @@ static void local(int fd, const char *head)
     if (!strcmp(what, "/open?" BUILD) && start_thread(open_page, NULL, 256 << 10)) n = snprintf(body, sizeof body, "{}");
 #endif
     if (!strcmp(what, "/state") || !strcmp(what, "/on") || !strcmp(what, "/off")) {
-        n = snprintf(body, sizeof body, "{\"on\":%s,\"proxy\":%s}", on ? "true" : "false", seconds() - proxied < 15 ? "true" : "false");
+        n = snprintf(body, sizeof body, "{\"on\":%s,\"proxy\":%s}", on ? "true" : "false", proxy_here() ? "true" : "false");
     } else if (!strncmp(what, "/test?", 6)) {
         const char *host = what + 6;
         struct in_addr ip;
@@ -535,11 +552,6 @@ static void serve(int fd)
             goto done;
         }
         bool ok = parse(head, a);
-        if (ok && !strcmp(a->host, "proxy.unhush.invalid")) {
-            proxied = seconds();
-            refuse(fd, "404 Not Found");
-            goto done;
-        }
         head[size] = first;
         if (!ok) {
             refuse(fd, "400 Bad Request");

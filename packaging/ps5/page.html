@@ -66,9 +66,7 @@ function show(s){
   $("hint").textContent=on&&!s.proxy?T.waitHint:T[k+"Hint"];
   $("setup").hidden=!s||s.proxy;
 }
-/* When the console uses the proxy, this made-up name arrives at Unhush and /state says so. */
 async function refresh(){
-  try{await fetch("http://proxy.unhush.invalid/",{mode:"no-cors",cache:"no-store"})}catch(e){}
   try{show(await ask("/state"))}catch(e){show(null)}
 }
 $("power").onclick=async()=>{try{await ask(on?"/off":"/on",true)}catch(e){}refresh()};

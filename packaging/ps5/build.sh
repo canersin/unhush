@@ -19,7 +19,7 @@ for f in packets main conev proxy desync mpool extend; do
 done
 BUILD=$(cat "$HERE/unhush-ps5.c" "$HERE/page.html" "$HERE/app.c" | cksum | cut -d ' ' -f 1)
 $CC -D_DEFAULT_SOURCE -D_GNU_SOURCE -DPAGE="\"$HERE/page.html\"" -DBUILD="\"$BUILD\"" ${PS5_PAYLOAD_SDK:+-D__PROSPERO__} -std=gnu11 -O2 -Wall -Wextra -c "$HERE/unhush-ps5.c" -o "$TMP/unhush.o"
-$CC "$TMP"/*.o -lpthread ${PS5_PAYLOAD_SDK:+-lSceSystemService -lSceUserService} -o "$OUT"
+$CC "$TMP"/*.o -lpthread ${PS5_PAYLOAD_SDK:+-lSceSystemService -lSceUserService -lSceNetCtl} -o "$OUT"
 [ -n "${PS5_PAYLOAD_SDK:-}" ] || { ls -l "$OUT"; exit 0; }
 
 # The icon for the home screen: a folder for /data/homebrew. The converter that makes a title out of an ELF is a GPL project of its own.
