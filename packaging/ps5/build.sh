@@ -20,13 +20,30 @@ $CC -D_DEFAULT_SOURCE ${PS5_PAYLOAD_SDK:+-D__PROSPERO__} -std=gnu11 -O2 -Wall -W
 $CC "$TMP"/*.o -lpthread -o "$OUT"
 [ -n "${PS5_PAYLOAD_SDK:-}" ] || { ls -l "$OUT"; exit 0; }
 
-# The icon for the home screen: a folder for /data/homebrew
-ID=FAKE10880; APP=$(dirname "$OUT")/$ID; SAMPLE=$PS5_PAYLOAD_SDK/samples/install_app
-rm -rf "${APP:?}"; mkdir -p "$APP/sce_sys"
-$CC -std=gnu11 -O2 -Wall -Wextra -fno-builtin -DPAYLOAD="\"$OUT\"" -c "$HERE/app.c" -o "$TMP/app.o"
-"$PS5_PAYLOAD_SDK/bin/prospero-lld" --static -T "$SAMPLE/eboot.x" -o "$TMP/app.elf" "$TMP/app.o"
-python3 "$SAMPLE/make_fself.py" --ptype fake --paid 0x3800000000000022 --auth-info "$(sed -n '/^AUTHINFO/,/[^\\]$/p' "$SAMPLE/Makefile" | tr -d '\\\n' | sed 's/^AUTHINFO *:= *//')" \
-    --app-version 0x07590001 --fw-version 0x07590001 "$TMP/app.elf" "$APP/eboot.bin" >/dev/null
-cp "$HERE/param.json" "$APP/sce_sys/param.json"
-cp "$HERE/icon0.png" "$APP/sce_sys/icon0.png"
+# The icon for the home screen: a folder for /data/homebrew. The converter that makes a title out of an ELF is a GPL project of its own.
+BOILER=470695e0c557f99ff2df0e36e4df713c5e636526
+: "${BOILER_DIR:=$TMP/boiler}"
+[ -d "$BOILER_DIR" ] || {
+    git init -q "$BOILER_DIR" && git -C "$BOILER_DIR" fetch -q --depth 1 https://github.com/drakmor/ps5-native-app-boilerplate "$BOILER" && git -C "$BOILER_DIR" checkout -q FETCH_HEAD
+}
+ID=FAKE10880; APP=$(dirname "$OUT")/$ID; NATIVE=$BOILER_DIR/tooling/native; LIB=$PS5_PAYLOAD_SDK/target/lib
+rm -rf "${APP:?}"; mkdir -p "$APP/sce_sys" "$APP/sce_module"
+clang++ -std=c++20 -O2 "$NATIVE/native_app_builder.cpp" "$NATIVE/self_container.cpp" "$NATIVE/elf_object.cpp" "$NATIVE/sce_module_writer.cpp" -lz -o "$TMP/tool" &
+clang++ -std=c++20 -O2 "$NATIVE/libc_builder.cpp" -o "$TMP/libc" &
+wait
+title() { PS5_CLANG=clang sh "$BOILER_DIR/tooling/prospero-clang18" -O2 -Wall -Wextra -ffunction-sections -fdata-sections -ffile-prefix-map="$HERE=ps5" "$@"; }
+title -std=gnu11 -DPAYLOAD="\"$OUT\"" -c "$HERE/app.c" -o "$TMP/app.obj"
+# The startup code needs two types from the C++ library, which an SDK built from source does not have
+mkdir "$TMP/inc"
+printf '#include <stddef.h>\nnamespace std { using ::size_t; }\n' >"$TMP/inc/cstddef"
+printf '#include <stdint.h>\nnamespace std { using ::uint8_t; using ::uint64_t; }\n' >"$TMP/inc/cstdint"
+title -I"$TMP/inc" -std=c++20 -fno-exceptions -fno-rtti -c "$NATIVE/app_crt.cpp" -o "$TMP/crt.obj"
+"$PS5_PAYLOAD_SDK/bin/prospero-lld" -T "$NATIVE/ps5-pie.ld" --eh-frame-hdr --version-script "$NATIVE/app-symbols.map" -e _start \
+    -o "$TMP/pie.elf" "$TMP/crt.obj" "$TMP/app.obj" --as-needed "$LIB"/*.so
+"$TMP/tool" link --in "$TMP/pie.elf" --out "$TMP/eboot.elf" --stub-dir "$LIB" --module-sdk 0x02000009 --companion-sdk 0x08050001 --file-name eboot.elf
+"$TMP/tool" self --sign --in "$TMP/eboot.elf" --out "$APP/eboot.bin" --magic 0x1D3D154F
+"$TMP/libc" "$NATIVE/runtime/api-surface.txt" "$NATIVE/runtime/imports.txt" "$TMP/libc.elf"
+"$TMP/tool" self --sign --in "$TMP/libc.elf" --out "$APP/sce_module/libc.prx"
+(cd "$APP/sce_module" && sha256sum -c "$BOILER_DIR/runtime/libc.prx.sha256")
+cp "$HERE/param.json" "$HERE/icon0.png" "$APP/sce_sys/"
 ls -l "$OUT" "$APP/eboot.bin"

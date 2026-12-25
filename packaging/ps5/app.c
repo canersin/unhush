@@ -1,48 +1,40 @@
-/* The icon on the home screen. It hands the payload that is built into it to the ELF loader (port 9021) and closes.
- * No libraries: it talks to the system directly, so it does not depend on the console's version. */
+/* The icon on the home screen. It hands the payload that is built into it to the ELF loader (port 9021) and closes. */
+#include <arpa/inet.h>
+#include <netinet/in.h>
+#include <stddef.h>
+#include <string.h>
+#include <sys/socket.h>
+#include <unistd.h>
+
 #define LOADER 9021
 #define PROXY 10880
 
-__asm__(".section .rodata\n.balign 16\npayload: .incbin \"" PAYLOAD "\"\npayload_end:\n.text\n");
-extern const char payload[], payload_end[];
+__asm__(".section .rodata\n.balign 16\n.hidden payload\n.hidden payload_end\n.globl payload, payload_end\n"
+        "payload: .incbin \"" PAYLOAD "\"\npayload_end:\n.text\n");
+extern const char payload[] __attribute__((visibility("hidden"))), payload_end[] __attribute__((visibility("hidden")));
 
-static long call(long n, long a, long b, long c, long d, long e, long f)
-{
-    register long r10 __asm__("r10") = d;
-    register long r8 __asm__("r8") = e;
-    register long r9 __asm__("r9") = f;
-    unsigned long ret;
-    char failed;
-    __asm__ __volatile__("syscall" : "=a"(ret), "=@ccc"(failed), "+r"(r10), "+r"(r8), "+r"(r9) : "a"(n), "D"(a), "S"(b), "d"(c) : "rcx", "r11", "memory");
-    return failed ? -(long)ret : (long)ret;
-}
-
-enum { EXIT = 1, READ = 3, WRITE = 4, OPEN = 5, CLOSE = 6, SOCKET = 97, CONNECT = 98, SHUTDOWN = 134, NANOSLEEP = 240 };
-
-static void wait_ms(long ms)
-{
-    long t[2] = {ms / 1000, ms % 1000 * 1000000};
-    call(NANOSLEEP, (long)t, 0, 0, 0, 0, 0);
-}
+int sceKernelSendNotificationRequest(int, void *, size_t, int);
+int sceSystemServiceHideSplashScreen(void);
+int sceSystemServiceLoadExec(const char *, const char **);
 
 static void notify(const char *text)
 {
     static struct { char head[45]; char message[3075]; } n;
-    long fd = call(OPEN, (long)"/dev/notification0", 1, 0, 0, 0, 0);
-    for (int i = 0; text[i]; i++) n.message[i] = text[i];
-    if (fd >= 0) {
-        call(WRITE, fd, (long)&n, sizeof n, 0, 0, 0);
-        call(CLOSE, fd, 0, 0, 0, 0, 0);
-    }
+    strcpy(n.message, text);
+    sceKernelSendNotificationRequest(0, &n, sizeof n, 0);
 }
 
-static long dial(int port)
+static int dial(int port)
 {
-    /* length, family, port, 127.0.0.1 */
-    unsigned char to[16] = {16, 2, (unsigned char)(port >> 8), (unsigned char)port, 127, 0, 0, 1};
-    long fd = call(SOCKET, 2, 1, 0, 0, 0, 0);
-    if (fd >= 0 && call(CONNECT, fd, (long)to, sizeof to, 0, 0, 0) < 0) {
-        call(CLOSE, fd, 0, 0, 0, 0, 0);
+    struct sockaddr_in to;
+    memset(&to, 0, sizeof to);
+    to.sin_len = sizeof to;
+    to.sin_family = AF_INET;
+    to.sin_port = htons(port);
+    to.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+    int fd = socket(AF_INET, SOCK_STREAM, 0);
+    if (fd >= 0 && connect(fd, (struct sockaddr *)&to, sizeof to)) {
+        close(fd);
         return -1;
     }
     return fd;
@@ -50,25 +42,32 @@ static long dial(int port)
 
 static void start(void)
 {
-    long fd = dial(LOADER), size = payload_end - payload, sent = 0;
-    if (fd < 0) return notify("Unhush: the ELF loader is not running. Run the jailbreak first.");
-    while (sent < size) {
-        long n = call(WRITE, fd, (long)(payload + sent), size - sent, 0, 0, 0);
-        if (n <= 0) return notify("Unhush: the ELF loader did not take the payload.");
-        sent += n;
+    int fd = dial(LOADER);
+    if (fd < 0) {
+        notify("Unhush: the ELF loader is not running. Run the jailbreak first.");
+        return;
     }
-    call(SHUTDOWN, fd, 1, 0, 0, 0, 0);
+    for (const char *at = payload; at < payload_end;) {
+        ssize_t n = send(fd, at, (size_t)(payload_end - at), 0);
+        if (n <= 0) {
+            notify("Unhush: the ELF loader did not take the payload.");
+            close(fd);
+            return;
+        }
+        at += n;
+    }
+    shutdown(fd, SHUT_WR);
     for (int i = 0; i < 24; i++) {
-        wait_ms(250);
-        long up = dial(PROXY);
-        if (up >= 0) return; /* the payload shows its own message */
+        usleep(250000);
+        if (dial(PROXY) >= 0) return; /* the payload shows its own message */
     }
     notify("Unhush did not start. This console version may be too new for it.");
 }
 
-void _start(void)
+int main(void)
 {
+    sceSystemServiceHideSplashScreen();
     start();
-    call(EXIT, 0, 0, 0, 0, 0, 0);
-    __builtin_trap();
+    sceSystemServiceLoadExec("exit", NULL);
+    return 0;
 }

@@ -21,7 +21,8 @@ It has to be started again after every restart. Until then nothing opens while t
 - Games themselves and voice chat mostly ignore a proxy.
 - Going online with a jailbroken console can get the account or the console banned.
 
-Build: `PS5_PAYLOAD_SDK=/opt/ps5-payload-sdk packaging/ps5/build.sh`. Needs the [SDK](https://github.com/ps5-payload-dev/sdk), clang, lld and Python.
+Build: `PS5_PAYLOAD_SDK=/opt/ps5-payload-sdk packaging/ps5/build.sh`. Needs the [SDK](https://github.com/ps5-payload-dev/sdk), clang, lld and zlib.
+The icon is made with [ps5-native-app-boilerplate](https://github.com/drakmor/ps5-native-app-boilerplate) (GPL-3.0-or-later), which the script downloads.
 The SDK has to know the console's system version. If it does not, the payload ends at once without any message.
 
 Tried on a PS5 with system 14.23.
