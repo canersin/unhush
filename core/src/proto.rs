@@ -46,6 +46,8 @@ pub enum Request {
     Stop,
     /// Bilgisayar acilinca son ayarla baslasin mi
     Autostart(bool),
+    /// Konsol ve televizyonlar icin ev agina acik proxy
+    Console(bool),
     /// Baska bir aga gecildi (Android bildirir): yerel adres ayni kalsa da siteler yeniden yoklansin
     NetworkChanged,
 }
@@ -66,6 +68,12 @@ pub struct Status {
     pub crashed: Option<String>,
     /// Son ayar interneti kestigi icin geri alindi
     pub reverted: bool,
+    /// Konsol ve televizyonlar icin proxy istendi mi
+    pub console: bool,
+    /// Istendi ama acilamadi
+    pub console_error: Option<String>,
+    /// Son iki dakikada onu kullanan cihazlarin yerel adresleri
+    pub console_seen: Vec<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]

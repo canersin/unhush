@@ -4,6 +4,7 @@ pub mod backend;
 pub mod client;
 pub mod community;
 pub mod config;
+pub mod console;
 pub mod diagnose;
 pub mod dns;
 pub mod i18n;

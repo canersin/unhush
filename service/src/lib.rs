@@ -1,6 +1,8 @@
 //! Yetkili arka plan servisi. Yalniz `proto::Request` komutlarini anlar; disaridan gelen hicbir metni
 //! kabukta calistirmaz. Motorun parametreleri `core::strategy` tablosundan ve dogrulanmis listelerden kurulur.
 mod adapt;
+#[cfg(not(feature = "vpn"))]
+mod console;
 mod engine;
 #[cfg(all(unix, not(feature = "vpn")))]
 mod guard;

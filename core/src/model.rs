@@ -116,6 +116,10 @@ pub struct Model {
     /// None: ilk yanit bekleniyor
     pub reachable: Option<bool>,
     pub autostart: bool,
+    /// Konsol ve televizyonlar icin proxy
+    pub console: bool,
+    pub console_error: Option<String>,
+    pub console_seen: Vec<String>,
     /// Servis yeni aga uygun ayari ariyor
     pub adapting: bool,
     /// Motorun son satirlari
@@ -170,6 +174,9 @@ impl Model {
             finder: None,
             reachable: None,
             autostart: false,
+            console: false,
+            console_error: None,
+            console_seen: vec![],
             adapting: false,
             log: String::new(),
             conflicts: vec![],
@@ -242,6 +249,11 @@ impl Model {
     pub fn set_autostart(&mut self, on: bool) {
         self.autostart = on;
         self.send(Command::Autostart(on));
+    }
+
+    pub fn set_console(&mut self, on: bool) {
+        self.console = on;
+        self.send(Command::Console(on));
     }
 
     /// Telefon baska bir aga gecti: servis siteleri hemen yoklasin
@@ -461,6 +473,9 @@ impl Model {
             Event::Service(Some(status)) => {
                 let first = self.reachable.replace(true).is_none();
                 self.autostart = status.autostart;
+                self.console = status.console;
+                self.console_error = status.console_error;
+                self.console_seen = status.console_seen;
                 self.power = if status.running || status.adapting { Power::On } else { Power::Off };
                 self.crashed = status.crashed;
                 self.reverted = status.reverted;

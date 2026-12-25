@@ -153,7 +153,7 @@ fn dial_from(lane: u8, to: &SocketAddr, timeout: Duration) -> io::Result<TcpStre
 pub const OWN_PRIORITY: i32 = 5;
 
 #[cfg(target_os = "linux")]
-fn dial(to: &SocketAddr, timeout: Duration) -> std::io::Result<TcpStream> {
+pub fn dial(to: &SocketAddr, timeout: Duration) -> std::io::Result<TcpStream> {
     let s = socket2::Socket::new(socket2::Domain::for_address(*to), socket2::Type::STREAM, None)?;
     let priority = OWN_PRIORITY;
     unsafe {
@@ -165,13 +165,13 @@ fn dial(to: &SocketAddr, timeout: Duration) -> std::io::Result<TcpStream> {
 }
 
 #[cfg(not(target_os = "linux"))]
-fn dial(to: &SocketAddr, timeout: Duration) -> std::io::Result<TcpStream> {
+pub fn dial(to: &SocketAddr, timeout: Duration) -> std::io::Result<TcpStream> {
     TcpStream::connect_timeout(to, timeout)
 }
 
 fn open_tls(ip: IpAddr, host: &str, hello: Hello, timeout: Duration, via: Via) -> Option<Tls> {
     let tcp = match via {
-        Via::Proxy(port) => socks(port, ip, timeout)?,
+        Via::Proxy(port) => socks(port, SocketAddr::new(ip, 443), timeout)?,
         Via::System => dial(&SocketAddr::new(ip, 443), timeout).ok()?,
         Via::Lane(lane) => dial_from(lane, &SocketAddr::new(ip, 443), timeout).ok()?,
     };
@@ -206,19 +206,19 @@ fn exchange(mut s: Tls, text: &str, max: u64) -> Result<Vec<u8>, Failure> {
     }
 }
 
-/// 127.0.0.1:`port` SOCKS5 kapisindan `ip`:443
-fn socks(port: u16, ip: IpAddr, timeout: Duration) -> Option<TcpStream> {
+/// 127.0.0.1:`port` SOCKS5 kapisindan `to`
+pub fn socks(port: u16, to: SocketAddr, timeout: Duration) -> Option<TcpStream> {
     let mut s = TcpStream::connect_timeout(&SocketAddr::from(([127, 0, 0, 1], port)), timeout).ok()?;
     s.set_read_timeout(Some(timeout)).ok()?;
     s.write_all(&[5, 1, 0]).ok()?;
     let mut hi = [0; 2];
     s.read_exact(&mut hi).ok()?;
     let mut ask = vec![5, 1, 0];
-    match ip {
+    match to.ip() {
         IpAddr::V4(ip) => ask.extend([&[1][..], &ip.octets()].concat()),
         IpAddr::V6(ip) => ask.extend([&[4][..], &ip.octets()].concat()),
     }
-    ask.extend(443u16.to_be_bytes());
+    ask.extend(to.port().to_be_bytes());
     s.write_all(&ask).ok()?;
     let mut reply = [0; 4];
     s.read_exact(&mut reply).ok()?;
@@ -339,7 +339,7 @@ pub fn resolve_all(domains: &[String], extra: &[&str]) -> Vec<IpAddr> {
     ips
 }
 
-fn resolve_system(host: &str) -> Vec<IpAddr> {
+pub fn resolve_system(host: &str) -> Vec<IpAddr> {
     (host, 443).to_socket_addrs().map(|a| a.map(|a| a.ip()).collect()).unwrap_or_default()
 }
 

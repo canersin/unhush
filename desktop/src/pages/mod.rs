@@ -1,5 +1,6 @@
 //! Sayfalar
 pub mod community;
+pub mod console;
 pub mod system;
 
 use crate::{
@@ -39,6 +40,7 @@ pub fn show(app: &mut App, ui: &mut Ui) {
         Page::Advanced => advanced(app, ui, l),
         Page::About => about(app, ui, l),
         Page::System => system::show(app, ui, l),
+        Page::Console => console::show(app, ui, l),
     }
 }
 
@@ -789,6 +791,16 @@ fn settings(app: &mut App, ui: &mut Ui, l: Lang) {
             );
             divider(ui);
         }
+        let desc = l.t("PS5, Xbox ve TV siteleri bu bilgisayar üzerinden açar.", "PS5, Xbox and TVs open sites through this computer.");
+        setting(ui, l.t("Konsol ve TV", "Console and TV"), desc, 130.0, |ui| {
+            if pill(ui, Kind::Tonal, None, l.t("Ayarla", "Set up"), 0.0).clicked() {
+                app.page = Page::Console;
+            }
+            if app.model.console {
+                ui.label(RichText::new(l.t("Açık", "On")).size(12.5).color(pal().ok));
+            }
+        });
+        divider(ui);
         setting(ui, l.t("Dil", "Language"), "", 200.0, |ui| segmented(ui, "lang", &mut s.lang, &[(Lang::Tr, "Türkçe"), (Lang::En, "English")]));
     });
     exchange(app, ui, l);

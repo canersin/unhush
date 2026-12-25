@@ -66,6 +66,7 @@ impl World for Fake {
                 s.strategy = None;
             }
             Request::Autostart(on) => s.autostart = *on,
+            Request::Console(on) => s.console = *on,
             Request::NetworkChanged => {}
         }
         self.calls.lock().unwrap().push(request.clone());
@@ -217,6 +218,10 @@ fn every_page_fits(size: (f32, f32)) {
                         let results = quick()[..9].iter().enumerate().map(|(i, s)| Tried { id: s.id, opened: (i % 4) as u8, of: 3, missed: 0 }).collect();
                         app.model.finder = Some(Finder { results, outcome: Some(Outcome::NoneWorked), ..Finder::default() });
                         app.model.conflicts = vec![Finding { kind: Kind::Bypass, name: "zapret", stop: Some(stop_zapret()) }];
+                    }
+                    if page == Page::Console {
+                        app.model.console = true;
+                        app.model.console_seen = vec!["192.168.1.34".into()];
                     }
                     if page == Page::System {
                         app.system.checks = missing_checks();
@@ -383,14 +388,29 @@ fn empty_list_is_explained() {
 fn every_tab_opens_its_page() {
     let mut h = harness((400.0, 480.0), Lang::Tr);
     h.run();
-    // Sistem kontrolu bir sekme degil, Gelismis sayfasindan acilir
-    for page in Page::ALL.into_iter().filter(|p| *p != Page::System) {
+    // Bu ikisi sekme degil, Gelismis ve Ayarlar sayfalarindan acilir
+    for page in Page::ALL.into_iter().filter(|p| !matches!(p, Page::System | Page::Console)) {
         h.get_by_label(page.title(Lang::Tr)).click();
         h.run();
         assert_eq!(h.state().page, page);
         h.state_mut().page = Page::Home; // Ana sayfada sekme adi sayfa basligiyla cakismaz
         h.run();
     }
+}
+
+#[test]
+fn console_sharing_is_one_switch() {
+    let mut h = harness((640.0, 900.0), Lang::Tr);
+    until(&mut h, |a| a.model.reachable.is_some() && !a.model.busy());
+    h.state_mut().page = Page::Console;
+    h.run();
+    assert!(h.query_by_label("Port").is_none());
+    h.get_by_role_and_label(egui::accesskit::Role::Switch, "Konsol ve TV'lerle paylaş").click();
+    until(&mut h, |a| a.model.console);
+    h.run();
+    assert!(!h.state().model.busy());
+    h.get_by_role_and_label(egui::accesskit::Role::Switch, "Konsol ve TV'lerle paylaş").click();
+    until(&mut h, |a| !a.model.console);
 }
 
 #[test]

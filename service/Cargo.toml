@@ -12,6 +12,7 @@ vpn = []
 serde.workspace = true
 serde_json.workspace = true
 unhush-core.workspace = true
+socket2 = "0.6"
 
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"

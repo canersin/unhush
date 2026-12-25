@@ -343,7 +343,7 @@ mod tests {
                 Request::Start(c) | Request::Try(c) | Request::TryMany(c, _) => (s.running, s.strategy) = (true, Some(c.strategy.clone())),
                 Request::Stop => (s.running, s.strategy) = (false, None),
                 Request::Autostart(on) => s.autostart = *on,
-                Request::Status | Request::NetworkChanged => {}
+                Request::Status | Request::NetworkChanged | Request::Console(_) => {}
             }
             Ok(Ok(s.clone()))
         }

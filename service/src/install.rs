@@ -571,6 +571,7 @@ mod windows {
     pub fn uninstall() -> Done {
         stop();
         crate::platform::recover();
+        crate::console::firewall(false);
         // Motorun surucusu; baska bir program kullaniyorsa Windows durdurmaz
         let _ = sc(&["stop", "WinDivert"]);
         sc(&["delete", NAME])

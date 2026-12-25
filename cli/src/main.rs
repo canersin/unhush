@@ -14,7 +14,7 @@ use unhush_core::{
     client,
     community::{self, List, Problem},
     config::{parse_domain, parse_ports, AppMode, ListMode},
-    diagnose, engine_version,
+    console, diagnose, engine_version,
     i18n::Lang,
     isp,
     model::{issue_url, problem_report, share_report, Finder, Model, Why},
@@ -64,6 +64,8 @@ const HELP_EN: &str = "Opens blocked sites.
   unhush import FILE|CODE  use a setup you were given; replaces your site list
   unhush update            check for a newer version
 
+  unhush console [on|off]  let a PS5, Xbox or TV use this computer as its proxy
+
   unhush methods           list every method
   unhush use METHOD        pick a method yourself
   unhush set KEY VALUE     boot, dns, adapt, voice, ask-share: on|off
@@ -104,6 +106,8 @@ const HELP_TR: &str = "Engelli siteleri açar.
   unhush export [DOSYA]    çalışan ayarını başkasına vereceğin bir koda çevirir
   unhush import DOSYA|KOD  sana verilen ayarı kullanır; site listenin yerine geçer
   unhush update            yeni sürüm var mı diye bakar
+
+  unhush console [on|off]  PS5, Xbox ya da TV bu bilgisayarı proxy olarak kullansın
 
   unhush methods           bütün yöntemleri listeler
   unhush use YÖNTEM        yöntemi kendin seç
@@ -342,6 +346,8 @@ impl Cli {
                 self.s.strategy = id.to_string();
                 self.apply()
             }
+            ["console"] => self.console(None),
+            ["console", v @ ("on" | "off")] => self.console(on_off(v)),
             ["set", key, value] => self.set(key, value),
             ["settings"] => self.settings(),
             _ => Err(l.t("Komut anlaşılmadı. Yardım: unhush help", "Unknown command. See: unhush help").into()),
@@ -513,6 +519,33 @@ impl Cli {
             _ => return Err(l.t("Komut anlaşılmadı. Yardım: unhush help", "Unknown command. See: unhush help").into()),
         }
         self.apply()
+    }
+
+    /// `change`: ac ya da kapat; sonra durumu yazar
+    fn console(&self, change: Option<bool>) -> Done {
+        let l = self.l;
+        let st = self.call(&change.map_or(Request::Status, Request::Console))?;
+        if let Some(e) = &st.console_error {
+            return Err(console::failed(e, l));
+        }
+        if !st.console {
+            say(l.t("Kapalı. Açmak için: unhush console on", "Off. To turn it on: unhush console on"));
+            return Ok(());
+        }
+        let ip = console::address().ok_or(l.t("Ev ağındaki adres bulunamadı.", "No home network address was found."))?;
+        say(format!("{}: {ip}   Port: {}\n", l.t("Adres", "Address"), console::PORT));
+        console::steps(l).iter().enumerate().for_each(|(i, s)| say(format!("{}. {s}", i + 1)));
+        say(format!("\n{}", console::limits(l)));
+        if let Some(command) = console::firewall(ip) {
+            say(format!("\n{}\n  {command}", l.t("Güvenlik duvarın açık. Konsol bağlanamazsa:", "Your firewall is on. If the console cannot connect:")));
+        }
+        if !st.console_seen.is_empty() {
+            say(format!("\n{} {}", l.t("Bağlı cihaz:", "Connected device:"), st.console_seen.join(", ")));
+        }
+        if !st.running {
+            say(l.t("\nUnhush kapalı, engelli siteler açılmaz. Aç: unhush on", "\nUnhush is off, so blocked sites stay blocked. Turn it on: unhush on"));
+        }
+        Ok(())
     }
 
     fn set(&mut self, key: &str, value: &str) -> Done {

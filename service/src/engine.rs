@@ -66,6 +66,7 @@ pub type Log = Arc<Mutex<VecDeque<String>>>;
 #[serde(default)]
 struct Saved {
     autostart: bool,
+    console: bool,
     config: Option<EngineConfig>,
 }
 
@@ -88,6 +89,9 @@ struct Service {
     log: Log,
     shared: Arc<Shared>,
     own: Sender<Msg>,
+    #[cfg(not(feature = "vpn"))]
+    console: Option<crate::console::Console>,
+    console_error: Option<String>,
     /// Kurallarin yerinde olduguna en son ne zaman bakildi
     looked: Instant,
 }
@@ -111,6 +115,9 @@ pub fn serve(options: &Options, tx: Sender<Msg>, inbox: Receiver<Msg>) {
         log: Log::default(),
         shared: Default::default(),
         own: tx.clone(),
+        #[cfg(not(feature = "vpn"))]
+        console: None,
+        console_error: None,
         looked: Instant::now(),
     };
     // Android'de uygulamayi acmak calistirmak demek degildir: acilista baslatmayi uygulama ister
@@ -120,6 +127,10 @@ pub fn serve(options: &Options, tx: Sender<Msg>, inbox: Receiver<Msg>) {
             Ok(()) => s.settled(config),
             Err(e) => s.crashed = Some(format!("{e:?}")),
         }
+    }
+    #[cfg(not(feature = "vpn"))]
+    if s.saved.console {
+        s.set_console(true);
     }
     let shared = s.shared.clone();
     thread::spawn(move || adapt::run(tx, shared));
@@ -145,15 +156,21 @@ fn state_file() -> PathBuf {
 }
 
 impl Service {
+    fn dns_changed(&self, on: bool) {
+        platform::secure_dns(on);
+        #[cfg(not(feature = "vpn"))]
+        crate::console::SECURE_DNS.store(on, SeqCst);
+    }
+
     /// Kalici olarak calisiyor: DNS ayari uygulanir, ag degisimi izlenir.
     fn settled(&mut self, config: EngineConfig) {
-        platform::secure_dns(config.dns);
+        self.dns_changed(config.dns);
         platform::active(true);
         self.shared.watch(Some(config));
     }
 
     fn handle(&mut self, request: Request, adapting: Option<u64>) -> Response {
-        if !matches!(request, Request::Status | Request::Autostart(_) | Request::NetworkChanged) {
+        if !matches!(request, Request::Status | Request::Autostart(_) | Request::Console(_) | Request::NetworkChanged) {
             match adapting {
                 Some(generation) if generation != self.shared.generation.load(SeqCst) => return Err(ServiceError::Superseded),
                 Some(_) => {}
@@ -186,14 +203,26 @@ impl Service {
                 self.stop();
                 if adapting.is_none() {
                     platform::active(false);
-                    platform::secure_dns(false);
+                    self.dns_changed(false);
                 }
             }
             Request::Autostart(on) => {
                 self.saved.autostart = on;
                 self.save()?;
             }
+            #[cfg(not(feature = "vpn"))]
+            Request::Console(on) => {
+                self.set_console(on);
+                self.saved.console = on;
+                self.save()?;
+            }
+            #[cfg(feature = "vpn")]
+            Request::Console(_) => return Err(ServiceError::BadRequest),
         }
+        #[cfg(not(feature = "vpn"))]
+        let console_seen = self.console.as_ref().map(|c| c.seen()).unwrap_or_default();
+        #[cfg(feature = "vpn")]
+        let console_seen = vec![];
         Ok(Status {
             version: unhush_core::VERSION.into(),
             running: self.running.is_some(),
@@ -203,7 +232,23 @@ impl Service {
             log: tail(&self.log, 12),
             crashed: self.crashed.clone(),
             reverted: self.shared.reverted.load(SeqCst),
+            console: self.saved.console,
+            console_error: self.console_error.clone(),
+            console_seen,
         })
+    }
+
+    #[cfg(not(feature = "vpn"))]
+    fn set_console(&mut self, on: bool) {
+        self.console_error = None;
+        if !on {
+            self.console = None;
+        } else if self.console.is_none() {
+            match crate::console::Console::open() {
+                Ok(c) => self.console = Some(c),
+                Err(e) => self.console_error = Some(e.to_string()),
+            }
+        }
     }
 
     fn save(&self) -> io::Result<()> {

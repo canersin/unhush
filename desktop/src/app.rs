@@ -25,11 +25,23 @@ pub enum Page {
     About,
     /// Linux; Gelismis sayfasindan ve servis yokken ana sayfadan acilir
     System,
+    /// Ayarlar sayfasindan acilir
+    Console,
 }
 
 impl Page {
-    pub const ALL: [Page; 9] =
-        [Page::Home, Page::Sites, Page::Community, Page::Strategies, Page::Settings, Page::Appearance, Page::Advanced, Page::About, Page::System];
+    pub const ALL: [Page; 10] = [
+        Page::Home,
+        Page::Sites,
+        Page::Community,
+        Page::Strategies,
+        Page::Settings,
+        Page::Appearance,
+        Page::Advanced,
+        Page::About,
+        Page::System,
+        Page::Console,
+    ];
     /// Alt menudekiler; Hakkinda ust seritteki simgeden acilir.
     const DOCK: [Page; 7] = [Page::Home, Page::Sites, Page::Community, Page::Strategies, Page::Settings, Page::Appearance, Page::Advanced];
 
@@ -44,6 +56,7 @@ impl Page {
             Page::Advanced => l.t("Gelişmiş", "Advanced"),
             Page::About => l.t("Hakkında", "About"),
             Page::System => l.t("Sistem kontrolü", "System check"),
+            Page::Console => l.t("Konsol ve TV", "Console and TV"),
         }
     }
 
@@ -58,6 +71,7 @@ impl Page {
             Page::Advanced => Icon::Code,
             Page::About => Icon::Info,
             Page::System => Icon::CheckCircle,
+            Page::Console => Icon::Globe,
         }
     }
 }

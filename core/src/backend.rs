@@ -96,6 +96,7 @@ pub enum Command {
     Start(EngineConfig),
     Stop,
     Autostart(bool),
+    Console(bool),
     NetworkChanged,
     /// Kullanici arama sonucunu yollamak istedi
     Share(String),
@@ -199,6 +200,7 @@ pub fn run(world: impl World, commands: Receiver<Command>, cancel: Arc<AtomicBoo
             Ok(Command::Start(config)) => w.start(config),
             Ok(Command::Stop) => w.command(&Request::Stop),
             Ok(Command::Autostart(on)) => w.command(&Request::Autostart(on)),
+            Ok(Command::Console(on)) => w.command(&Request::Console(on)),
             Ok(Command::NetworkChanged) => w.call(&Request::NetworkChanged),
             Ok(Command::Share(report)) => (w.emit)(Event::Shared(w.world.share(&report))),
             Ok(Command::Problem(report)) => (w.emit)(Event::ProblemSent(w.world.send_problem(&report))),

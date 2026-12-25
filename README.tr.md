@@ -246,6 +246,17 @@ unhush doctor            # ne eksik, ne çakışabilir
 unhush help
 ```
 
+## PS5, Xbox ve TV
+
+İki yol var:
+
+- **Bilgisayar üzerinden:** Ayarlar > Konsol ve TV'yi aç (terminalde `unhush console on`). Çıkan adresi ve portu cihazın proxy ayarına yaz. PS5'te: Ayarlar > Ağ > Ayarlar > İnternet Bağlantısı Kur, ağının üstünde Options, Gelişmiş Ayarlar, Proxy Sunucusu. Bilgisayar açık kalmalı. Oyunların içi ve sesli sohbet çoğunlukla proxy kullanmaz.
+- **Modem üzerinden:** Unhush'u [modeme](#openwrt) kur. Konsolda ayar gerekmez, bütün bağlantılar kapsanır.
+
+Paylaşım yalnız ev ağından gelen bağlantıları kabul eder ve yalnız internetteki adreslere bağlanır; bilgisayarına ya da evdeki başka bir cihaza ulaşılamaz. Aynı ağdaki herkes kullanabilir: ortak ağlarda kapat. Windows'ta güvenlik duvarı iznini kendisi ekler, kapatınca siler. Linux'ta duvarın açıksa gereken komutu gösterir.
+
+Gerçek bir konsolla henüz denenmedi.
+
 ## Ayarlar
 
 | Ayar | `unhush set` | Varsayılan | |

@@ -17,6 +17,7 @@ use ratatui::{
     DefaultTerminal, Frame,
 };
 use std::{
+    borrow::Cow,
     collections::{HashMap, VecDeque},
     io::IsTerminal,
     sync::{Arc, OnceLock},
@@ -28,6 +29,7 @@ use unhush_core::{
     backend::{Real, World},
     community::{self, Problem},
     config::AppMode,
+    console,
     i18n::Lang,
     model::{issue_url, parse_domain, problem_report, quick, valid_ports, ListMode, Lists, Model, Outcome, Power, Settings, Share, SiteState, Why},
     names, strategy,
@@ -95,6 +97,8 @@ enum Act {
     Adapt,
     Voice,
     Boot,
+    /// Konsol ve TV icin proxy
+    Console,
     Lang,
     Report,
     /// Arama sonucunu yolla
@@ -134,11 +138,11 @@ struct Row {
     /// Ayni isi her panelden yapan tus
     key: &'static str,
     /// Satir seciliyken altta gorunur
-    note: &'static str,
+    note: Cow<'static, str>,
 }
 
 fn row(left: impl Into<String>, right: impl Into<String>, act: Act) -> Row {
-    Row { left: left.into(), right: right.into(), tone: Tone::Plain, act, key: "", note: "" }
+    Row { left: left.into(), right: right.into(), tone: Tone::Plain, act, key: "", note: "".into() }
 }
 
 impl Row {
@@ -148,8 +152,8 @@ impl Row {
     fn key(self, key: &'static str) -> Self {
         Self { key, ..self }
     }
-    fn note(self, note: &'static str) -> Self {
-        Self { note, ..self }
+    fn note(self, note: impl Into<Cow<'static, str>>) -> Self {
+        Self { note: note.into(), ..self }
     }
 }
 
@@ -613,7 +617,8 @@ impl Tui {
             }
             Act::Check if !self.model.busy() => self.model.check_sites(&self.s),
             Act::Boot if self.model.reachable == Some(true) => self.model.set_autostart(!self.model.autostart),
-            Act::Power | Act::Find { .. } | Act::Check | Act::Boot => {
+            Act::Console if self.model.reachable == Some(true) => self.model.set_console(!self.model.console),
+            Act::Power | Act::Find { .. } | Act::Check | Act::Boot | Act::Console => {
                 self.message = match self.model.reachable {
                     Some(false) => l.t("Önce arka plan servisi gerekli.", "The background service is needed first."),
                     _ => wait,
@@ -880,6 +885,20 @@ impl Tui {
             .collect()
     }
 
+    fn console_note(&self) -> String {
+        let (l, m) = (self.s.lang, &self.model);
+        match (&m.console_error, console::address()) {
+            _ if !m.console => console::about(l).into(),
+            (Some(e), _) => console::failed(e, l),
+            (None, None) => l.t("Ev ağındaki adres bulunamadı.", "No home network address was found.").into(),
+            (None, Some(ip)) => {
+                let how = l.t("PS5'te Proxy Sunucusu:", "Proxy Server on the PS5:");
+                let seen = if m.console_seen.is_empty() { String::new() } else { format!(" ● {}", m.console_seen.join(", ")) };
+                format!("{how} {ip}, port {}{seen}", console::PORT)
+            }
+        }
+    }
+
     fn settings(&self) -> Vec<Row> {
         let (l, m, s) = (self.s.lang, &self.model, &self.s);
         let switch = |name: &str, on: bool, act| {
@@ -893,6 +912,7 @@ impl Tui {
             switch(l.t("Şifreli DNS", "Encrypted DNS"), s.dns, Act::Dns)
                 .note(l.t("Sitelere yanlış adres verilmesini önler.", "Keeps your provider from giving wrong addresses for sites.")),
             switch(l.t("Discord ses", "Discord voice"), s.voice, Act::Voice),
+            switch(l.t("Konsol ve TV", "Console and TV"), m.console, Act::Console).note(self.console_note()),
             row(l.t("TCP portları", "TCP ports"), &s.tcp_ports, Act::Edit(Field::TcpPorts)),
             row(l.t("UDP portları", "UDP ports"), &s.udp_ports, Act::Edit(Field::UdpPorts)),
             row(l.t("Bekleme (sn)", "Timeout (s)"), s.timeout.to_string(), Act::Edit(Field::Timeout))
@@ -1269,7 +1289,7 @@ impl Tui {
                 k.warn,
             )
         } else if self.message.is_empty() {
-            (rows.get(self.cursor[self.focus].min(rows.len().saturating_sub(1))).map_or("", |r| r.note), k.muted)
+            (rows.get(self.cursor[self.focus].min(rows.len().saturating_sub(1))).map_or("", |r| &r.note), k.muted)
         } else {
             (self.message.lines().next().unwrap_or(""), k.warn)
         };
@@ -1387,8 +1407,9 @@ mod tests {
                     s.running = true;
                     s.strategy = Some(c.strategy.clone());
                 }
-                Request::Stop => *s = Status { autostart: s.autostart, ..Status::default() },
+                Request::Stop => *s = Status { autostart: s.autostart, console: s.console, ..Status::default() },
                 Request::Autostart(on) => s.autostart = *on,
+                Request::Console(on) => s.console = *on,
                 Request::Status | Request::NetworkChanged => {}
             }
             Ok(Ok(s.clone()))

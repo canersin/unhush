@@ -246,6 +246,17 @@ unhush doctor            # what is missing, what may conflict
 unhush help
 ```
 
+## PS5, Xbox and TV
+
+There are two ways:
+
+- **Through your computer:** open Settings > Console and TV (`unhush console on` in a terminal). Enter the address and port it shows in the device's proxy settings. On a PS5: Settings > Network > Settings > Set Up Internet Connection, Options on your network, Advanced Settings, Proxy Server. The computer has to stay on. Games themselves and voice chat mostly ignore a proxy.
+- **Through your router:** install Unhush on the [router](#openwrt). The console needs no setup and all of its connections are covered.
+
+Sharing only accepts connections from your home network and only connects to addresses on the internet; your computer and other devices at home cannot be reached through it. Anyone on the same network can use it, so turn it off on shared networks. On Windows it adds the firewall permission itself and removes it when turned off. On Linux it shows the command if your firewall is on.
+
+Not yet tried with a real console.
+
 ## Settings
 
 | Setting | `unhush set` | Default | |
