@@ -148,8 +148,10 @@ jobs:
         with: { name: router, path: dist/*.tar.gz, if-no-files-found: error }
 
   # The jailbroken-PS5 payload and its home-screen icon
+  # Never blocks the release: if it breaks (a new firmware, the SDK moves), the other platforms still ship and PS5 keeps the last one that worked.
   ps5:
     runs-on: ubuntu-latest
+    continue-on-error: true
     steps:
       - uses: actions/checkout@v4
       - run: sudo apt-get update && sudo apt-get install -y clang lld llvm python3 zlib1g-dev make git
