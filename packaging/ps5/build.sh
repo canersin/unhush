@@ -13,11 +13,13 @@ TMP=$(mktemp -d); trap 'rm -rf "$TMP"' EXIT
 : "${CC:=${PS5_PAYLOAD_SDK:?}/bin/prospero-clang}"
 CC="$CC -ffile-prefix-map=$BYEDPI_DIR=byedpi -ffile-prefix-map=$HERE=ps5"
 for f in packets main conev proxy desync mpool extend; do
-    # Its main() becomes a thread of ours
-    $CC -D_DEFAULT_SOURCE -Dmain=ciadpi_main -I"$BYEDPI_DIR" -std=c99 -O2 -w -c "$BYEDPI_DIR/$f.c" -o "$TMP/$f.o"
+    # Its main() becomes a thread of ours, and we call its run()
+    more=; [ $f = proxy ] && more=-Drun=ciadpi_run
+    $CC $more -D_DEFAULT_SOURCE -Dmain=ciadpi_main -I"$BYEDPI_DIR" -std=c99 -O2 -w -c "$BYEDPI_DIR/$f.c" -o "$TMP/$f.o"
 done
-$CC -D_DEFAULT_SOURCE ${PS5_PAYLOAD_SDK:+-D__PROSPERO__} -std=gnu11 -O2 -Wall -Wextra -c "$HERE/unhush-ps5.c" -o "$TMP/unhush.o"
-$CC "$TMP"/*.o -lpthread -o "$OUT"
+BUILD=$(cat "$HERE/unhush-ps5.c" "$HERE/page.html" "$HERE/app.c" | cksum | cut -d ' ' -f 1)
+$CC -D_DEFAULT_SOURCE -D_GNU_SOURCE -DPAGE="\"$HERE/page.html\"" -DBUILD="\"$BUILD\"" ${PS5_PAYLOAD_SDK:+-D__PROSPERO__} -std=gnu11 -O2 -Wall -Wextra -c "$HERE/unhush-ps5.c" -o "$TMP/unhush.o"
+$CC "$TMP"/*.o -lpthread ${PS5_PAYLOAD_SDK:+-lSceSystemService -lSceUserService} -o "$OUT"
 [ -n "${PS5_PAYLOAD_SDK:-}" ] || { ls -l "$OUT"; exit 0; }
 
 # The icon for the home screen: a folder for /data/homebrew. The converter that makes a title out of an ELF is a GPL project of its own.
@@ -32,7 +34,7 @@ clang++ -std=c++20 -O2 "$NATIVE/native_app_builder.cpp" "$NATIVE/self_container.
 clang++ -std=c++20 -O2 "$NATIVE/libc_builder.cpp" -o "$TMP/libc" &
 wait
 title() { PS5_CLANG=clang sh "$BOILER_DIR/tooling/prospero-clang18" -O2 -Wall -Wextra -ffunction-sections -fdata-sections -ffile-prefix-map="$HERE=ps5" "$@"; }
-title -std=gnu11 -DPAYLOAD="\"$OUT\"" -c "$HERE/app.c" -o "$TMP/app.obj"
+title -std=gnu11 -DPAYLOAD="\"$OUT\"" -DBUILD="\"$BUILD\"" -c "$HERE/app.c" -o "$TMP/app.obj"
 # The startup code needs two types from the C++ library, which an SDK built from source does not have
 mkdir "$TMP/inc"
 printf '#include <stddef.h>\nnamespace std { using ::size_t; }\n' >"$TMP/inc/cstddef"

@@ -1,4 +1,5 @@
-/* The icon on the home screen. It hands the payload that is built into it to the ELF loader (port 9021) and closes. */
+/* The icon on the home screen. It hands the payload that is built into it to the ELF loader (port 9021), asks it to open
+ * its page and closes. */
 #include <arpa/inet.h>
 #include <netinet/in.h>
 #include <stddef.h>
@@ -40,8 +41,21 @@ static int dial(int port)
     return fd;
 }
 
+/* Only a running payload of this same build says yes */
+static int open_page(void)
+{
+    static const char ask[] = "GET /open?" BUILD " HTTP/1.1\r\nHost: 127.0.0.1:10880\r\nX-Unhush: 1\r\n\r\n";
+    char answer[13] = "";
+    int fd = dial(PROXY);
+    if (fd < 0) return 0;
+    if (send(fd, ask, sizeof ask - 1, 0) == sizeof ask - 1) recv(fd, answer, 12, MSG_WAITALL);
+    close(fd);
+    return !strcmp(answer, "HTTP/1.1 200");
+}
+
 static void start(void)
 {
+    if (open_page()) return;
     int fd = dial(LOADER);
     if (fd < 0) {
         notify("Unhush: the ELF loader is not running. Run the jailbreak first.");
@@ -59,7 +73,7 @@ static void start(void)
     shutdown(fd, SHUT_WR);
     for (int i = 0; i < 24; i++) {
         usleep(250000);
-        if (dial(PROXY) >= 0) return; /* the payload shows its own message */
+        if (open_page()) return;
     }
     notify("Unhush did not start. This console version may be too new for it.");
 }

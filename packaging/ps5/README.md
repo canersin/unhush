@@ -8,11 +8,11 @@ Any other PS5 can use a computer ("Console and TV" in the settings) or a router 
      Opening the icon closes the game that is open, so do it before you start one.
    - **Payload Manager:** upload `unhush-ps5.elf` and launch it.
    - **From a computer:** `nc -N PS5_ADDRESS 9021 < unhush-ps5.elf`
-2. A message says that Unhush is on.
+2. A message says that Unhush is on. The icon also opens its page: an on/off button and a test for sites. The page is at `http://127.0.0.1:10880/`, only on the console itself.
 3. Settings > Network > Settings > Set Up Internet Connection, Options on your network, Advanced Settings,
    Proxy Server: address `127.0.0.1`, port `10880`. If the console does not accept it, enter the console's own address.
 
-It has to be started again after every restart. Until then nothing opens while the proxy setting is on: set it back to "Do Not Use".
+It has to be started again after every restart. Until then nothing opens while the proxy setting is on: set it back to "Do Not Use". The off button of the page is different: the console keeps its internet, without help for blocked sites.
 
 - Connections are left alone at first. When a provider cuts one, eight methods are tried in turn and the one that works is remembered.
 - Names are asked from Quad9 and OpenDNS on ports other than 53, because providers fake the answers on 53.

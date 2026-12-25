@@ -1,0 +1,101 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width">
+<title>Unhush</title>
+<style>
+*{box-sizing:border-box;margin:0}
+body{background:#1b1a21;color:#f4f2f9;font:26px/1.4 system-ui,sans-serif;min-height:100vh;display:grid;grid-template-columns:1fr 1.1fr;gap:5vw;align-items:center;padding:5vh 6vw}
+h1{font-size:34px;font-weight:700;margin-bottom:5vh}
+h2{font-size:28px;margin-bottom:14px}
+p{color:#b9b5c6}
+.main{text-align:center}
+#power{width:300px;height:300px;border-radius:92px;border:0;background:#2b2933;color:#8d8999;cursor:pointer;transition:background .2s,color .2s}
+#power svg{width:120px;height:120px}
+.on #power{background:#f4f2f9;color:#1b1a21}
+#state{font-size:44px;font-weight:700;margin:4vh 0 6px}
+button:focus-visible,input:focus-visible{outline:5px solid #ff3d77;outline-offset:5px}
+.card{background:#25232c;border-radius:30px;padding:30px 34px;margin-bottom:26px}
+#setup{border:3px solid #f0b45a}
+#setup b{color:#f4f2f9}
+.row{display:flex;align-items:center;gap:18px;padding:9px 0}
+.row span{flex:1;overflow:hidden;text-overflow:ellipsis}
+.row em{font-style:normal;color:#b9b5c6}
+.row em.good{color:#7ddb9c}.row em.bad{color:#ff8d85}
+.go,input{font:inherit;border-radius:18px;border:0;padding:12px 26px;background:#3a3745;color:#f4f2f9}
+.go{cursor:pointer}#list+.go{margin:12px 0}.go:disabled{opacity:.5}
+input{flex:1;min-width:0}
+[hidden]{display:none!important}
+@media(max-width:1000px){body{grid-template-columns:1fr}}
+</style>
+<div class="main">
+<h1>Unhush</h1>
+<button id="power" aria-pressed="false" aria-labelledby="state"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" aria-hidden="true"><path d="M12 3v9M6.3 7a8 8 0 1 0 11.4 0"/></svg></button>
+<div id="state" role="status"></div>
+<p id="hint"></p>
+</div>
+<div>
+<div class="card" id="setup" hidden><h2 data-t="setup"></h2><p id="steps"></p></div>
+<div class="card"><h2 data-t="sites"></h2><div id="list"></div>
+<form class="row" id="other"><input id="host" maxlength="200" autocomplete="off" spellcheck="false"><button class="go" data-t="test"></button></form></div>
+<p data-t="note"></p>
+</div>
+<script>
+const EN={on:"On",off:"Off",gone:"Not running",onHint:"Blocked sites open.",waitHint:"Waiting for the proxy setting.",offHint:"The internet works as usual, blocked sites stay blocked.",goneHint:"Open the Unhush icon on the home screen again.",setup:"One step left: the proxy setting",
+steps:"Settings > Network > Settings > Set Up Internet Connection > press Options on your network > Advanced Settings > Proxy Server. Address <b>127.0.0.1</b>, port <b>10880</b>.",
+sites:"Does it work?",test:"Test",all:"Test all",busy:"Testing…",fixed:"Opens with Unhush",open:"Opens, was not blocked",fail:"Does not open",name:"No such address",other:"another site: example.com",note:"Games themselves and voice chat mostly ignore a proxy. After a restart, open the icon again."};
+const TR={on:"Açık",off:"Kapalı",gone:"Çalışmıyor",onHint:"Engelli siteler açılır.",waitHint:"Proxy ayarını bekliyor.",offHint:"İnternet normal çalışır, engelli siteler engelli kalır.",goneHint:"Ana ekrandaki Unhush simgesini yeniden aç.",setup:"Bir adım kaldı: proxy ayarı",
+steps:"Ayarlar > Ağ > Ayarlar > İnternet Bağlantısı Kur > ağının üstünde Options > Gelişmiş Ayarlar > Proxy Sunucusu. Adres <b>127.0.0.1</b>, port <b>10880</b>.",
+sites:"Çalışıyor mu?",test:"Dene",all:"Hepsini dene",busy:"Deneniyor…",fixed:"Unhush ile açılıyor",open:"Açılıyor, zaten engelli değildi",fail:"Açılmıyor",name:"Böyle bir adres yok",other:"başka site: example.com",note:"Oyunların içi ve sesli sohbet çoğunlukla proxy kullanmaz. PS5 yeniden başlayınca simgeyi tekrar aç."};
+const tr=(navigator.language||"").startsWith("tr"),T=tr?TR:EN,$=id=>document.getElementById(id);
+document.documentElement.lang=tr?"tr":"en";
+document.querySelectorAll("[data-t]").forEach(e=>e.textContent=T[e.dataset.t]);
+$("steps").innerHTML=T.steps;$("host").placeholder=T.other;$("host").setAttribute("aria-label",T.other);
+let on=false;
+async function ask(path,change){
+  const r=await fetch(path,{method:change?"POST":"GET",headers:{"X-Unhush":"1"},cache:"no-store"});
+  if(!r.ok)throw 0;
+  return r.json();
+}
+function show(s){
+  on=!!s&&s.on;
+  document.body.classList.toggle("on",on);
+  $("power").setAttribute("aria-pressed",on);
+  const k=s?(on?"on":"off"):"gone";
+  if($("state").textContent!==T[k])$("state").textContent=T[k];
+  $("hint").textContent=on&&!s.proxy?T.waitHint:T[k+"Hint"];
+  $("setup").hidden=!s||s.proxy;
+}
+/* When the console uses the proxy, this made-up name arrives at Unhush and /state says so. */
+async function refresh(){
+  try{await fetch("http://proxy.unhush.invalid/",{mode:"no-cors",cache:"no-store"})}catch(e){}
+  try{show(await ask("/state"))}catch(e){show(null)}
+}
+$("power").onclick=async()=>{try{await ask(on?"/off":"/on",true)}catch(e){}refresh()};
+function row(host){
+  const d=document.createElement("div"),n=document.createElement("span"),r=document.createElement("em");
+  d.className="row";n.textContent=host;r.setAttribute("role","status");d.append(n,r);$("list").append(d);
+  return r;
+}
+async function test(host,r){
+  r.className="";r.textContent=T.busy;
+  try{
+    const s=await ask("/test?"+encodeURIComponent(host),true),k=!s.name?"name":s.unhush<0?"fail":s.direct<0?"fixed":"open";
+    r.textContent=T[k]+(s.unhush>=0?" · "+s.unhush+" ms":"");
+    r.className=k==="fixed"||k==="open"?"good":"bad";
+  }catch(e){r.textContent=T.fail;r.className="bad"}
+}
+const known=["discord.com","www.roblox.com","www.wattpad.com"].map(h=>[h,row(h)]);
+const all=document.createElement("button");all.className="go";all.textContent=T.all;
+$("list").after(all);
+all.onclick=async()=>{all.disabled=true;await Promise.all(known.map(k=>test(...k)));all.disabled=false};
+let mine;
+$("other").onsubmit=e=>{
+  e.preventDefault();
+  const h=$("host").value.trim().toLowerCase().replace(/^[a-z]+:\/\//,"").replace(/[\/:?#].*/,"");
+  if(!h)return;
+  mine=mine||row(h);mine.previousSibling.textContent=h;test(h,mine);
+};
+refresh();setInterval(refresh,5000);$("power").focus();
+</script>
+</html>

@@ -4,7 +4,7 @@
  *
  * ByeDPI does the work and only touches connections that a provider cut: the first try is untouched, then its methods are
  * tried one after another and the one that works is remembered. This file adds what the console needs around it: plain
- * http:// requests, name lookups that a provider cannot fake, and the messages on the screen.
+ * http:// requests, name lookups that a provider cannot fake, the messages on the screen and a page with an on/off button.
  * Only the console itself may use the proxy. */
 #include <arpa/inet.h>
 #include <errno.h>
@@ -14,6 +14,7 @@
 #include <poll.h>
 #include <pthread.h>
 #include <signal.h>
+#include <stdatomic.h>
 #include <stdarg.h>
 #include <stdbool.h>
 #include <stdint.h>
@@ -34,6 +35,15 @@
 #define MAX_OPEN 200
 #define HEAD_SIZE 32768
 #define QUIT "UNHUSH QUIT\r\n\r\n"
+
+/* page.html */
+__asm__(".section .rodata\npage: .incbin \"" PAGE "\"\npage_end:\n.text\n");
+extern const char page[] __attribute__((visibility("hidden"))), page_end[] __attribute__((visibility("hidden")));
+
+/* Off: connections go out untouched, so the console keeps its internet with the proxy setting on */
+static atomic_bool on = true;
+/* When the console last sent the made-up name of page.html here, which it only does with the proxy setting on */
+static atomic_int proxied = -1000;
 
 int ciadpi_main(int argc, char **argv);
 
@@ -312,6 +322,13 @@ static int dial(struct in_addr ip, uint16_t port, int wait)
     return fd;
 }
 
+static int milliseconds(void)
+{
+    struct timespec t;
+    clock_gettime(CLOCK_MONOTONIC, &t);
+    return (int)(t.tv_sec % 1000000 * 1000 + t.tv_nsec / 1000000);
+}
+
 /* Through ByeDPI. Its answer is read byte by byte: what follows belongs to the site. */
 static int dial_engine(struct in_addr ip, uint16_t port)
 {
@@ -368,6 +385,122 @@ static void join_both(int a, int b)
     free(buffer);
 }
 
+/* ---------------------------------------------------------------- page */
+
+/* The start of a TLS 1.2 connection: the part a provider reads the site's name from */
+static size_t hello(const char *host, uint8_t *m, size_t room)
+{
+    static const uint8_t ciphers[] = {0, 12, 0xc0, 0x2f, 0xc0, 0x30, 0xc0, 0x2b, 0xc0, 0x2c, 0xcc, 0xa8, 0xcc, 0xa9, 1, 0};
+    static const uint8_t rest[] = {0, 10, 0, 6, 0, 4, 0, 29, 0, 23, 0, 11, 0, 2, 1, 0,
+        0, 13, 0, 18, 0, 16, 4, 3, 8, 4, 4, 1, 5, 3, 8, 5, 5, 1, 8, 6, 6, 1};
+    size_t name = strlen(host), extensions = 9 + name + sizeof rest, body = 2 + 32 + 1 + sizeof ciphers + 2 + extensions, at = 0;
+    if (9 + body > room || name > 253) return 0;
+#define BIG(n) m[at++] = (uint8_t)((n) >> 8), m[at++] = (uint8_t)(n)
+    m[at++] = 22; BIG(0x301); BIG(4 + body);
+    m[at++] = 1; m[at++] = 0; BIG(body);
+    BIG(0x303);
+    arc4random_buf(m + at, 32); at += 32;
+    m[at++] = 0;
+    memcpy(m + at, ciphers, sizeof ciphers); at += sizeof ciphers;
+    BIG(extensions);
+    BIG(0); BIG(5 + name); BIG(3 + name); m[at++] = 0; BIG(name);
+#undef BIG
+    memcpy(m + at, host, name); at += name;
+    memcpy(m + at, rest, sizeof rest);
+    return at + sizeof rest;
+}
+
+/* Milliseconds until the site itself answers, -1: it does not */
+static int reach(const char *host, struct in_addr ip, bool with_engine)
+{
+    uint8_t m[600];
+    char answer;
+    int start = milliseconds(), fd = with_engine ? dial_engine(ip, 443) : dial(ip, 443, 4);
+    if (fd < 0) return -1;
+    size_t size = hello(host, m, sizeof m);
+    /* 22: its side of the start, 21: a complaint about ours. Both only come from a TLS server. */
+    bool ok = size && send_all(fd, (char *)m, size) && recv(fd, &answer, 1, 0) == 1 && (answer == 22 || answer == 21);
+    close(fd);
+    return ok ? milliseconds() - start : -1;
+}
+
+static bool start_thread(void *(*run)(void *), void *arg, size_t stack)
+{
+    pthread_t t;
+    pthread_attr_t attr;
+    pthread_attr_init(&attr);
+    pthread_attr_setdetachstate(&attr, PTHREAD_CREATE_DETACHED);
+    pthread_attr_setstacksize(&attr, stack);
+    bool ok = !pthread_create(&t, &attr, run, arg);
+    pthread_attr_destroy(&attr);
+    return ok;
+}
+
+static void reply(int fd, const char *status, const char *type, const char *body, size_t size)
+{
+    char head[300];
+    int n = snprintf(head, sizeof head, "HTTP/1.1 %s\r\nContent-Type: %s\r\nContent-Length: %zu\r\nCache-Control: no-store\r\n"
+        "X-Frame-Options: DENY\r\nConnection: close\r\n\r\n", status, type, size);
+    if (send_all(fd, head, (size_t)n)) send_all(fd, body, size);
+}
+
+#ifdef __PROSPERO__
+/* The icon is still closing when it asks for this */
+static void *open_page(void *arg)
+{
+    int sceUserServiceInitialize(void *);
+    int sceSystemServiceLaunchWebBrowser(const char *, void *);
+    static atomic_bool ready;
+    (void)arg;
+    if (!atomic_exchange(&ready, true)) sceUserServiceInitialize(0);
+    usleep(1500000);
+    sceSystemServiceLaunchWebBrowser("http://127.0.0.1:10880/", 0);
+    return NULL;
+}
+#endif
+
+/* A request for this program itself. The name check keeps out sites whose name leads to 127.0.0.1, and the X-Unhush header
+ * can only be sent by our own page or the icon: a browser does not let other sites add it. */
+static void local(int fd, const char *head)
+{
+    char what[320], body[200];
+    const char *path = strchr(head, ' ') + 1;
+    size_t size = strcspn(path, " \r\n");
+    int n = 0;
+    if (!strcasestr(head, "\r\nHost: 127.0.0.1:10880\r\n") || size >= sizeof what) {
+        refuse(fd, "400 Bad Request");
+        return;
+    }
+    memcpy(what, path, size);
+    what[size] = 0;
+    if (!strcmp(what, "/")) {
+        reply(fd, "200 OK", "text/html; charset=utf-8", page, (size_t)(page_end - page));
+        return;
+    }
+    if (!strcasestr(head, "\r\nX-Unhush: 1\r\n")) {
+        refuse(fd, "403 Forbidden");
+        return;
+    }
+    if (!strcmp(what, "/on") || !strcmp(what, "/off")) on = what[2] == 'n';
+#ifdef __PROSPERO__
+    /* Another build answers 404 and the icon loads its own over it */
+    if (!strcmp(what, "/open?" BUILD) && start_thread(open_page, NULL, 256 << 10)) n = snprintf(body, sizeof body, "{}");
+#endif
+    if (!strcmp(what, "/state") || !strcmp(what, "/on") || !strcmp(what, "/off")) {
+        n = snprintf(body, sizeof body, "{\"on\":%s,\"proxy\":%s}", on ? "true" : "false", seconds() - proxied < 15 ? "true" : "false");
+    } else if (!strncmp(what, "/test?", 6)) {
+        const char *host = what + 6;
+        struct in_addr ip;
+        bool name = *host && !host[strspn(host, "abcdefghijklmnopqrstuvwxyz0123456789-.")] && resolve(host, &ip) && !blocked(ip);
+        int direct = name ? reach(host, ip, false) : -1, unhush = name ? reach(host, ip, true) : -1;
+        n = snprintf(body, sizeof body, "{\"name\":%s,\"direct\":%d,\"unhush\":%d}", name ? "true" : "false", direct, unhush);
+    }
+    if (n) reply(fd, "200 OK", "application/json", body, (size_t)n);
+    else refuse(fd, "404 Not Found");
+}
+
+/* ---------------------------------------------------------------- connections */
+
 static int listener = -1;
 static int open_now;
 static pthread_mutex_t open_lock = PTHREAD_MUTEX_INITIALIZER;
@@ -395,18 +528,25 @@ static void serve(int fd)
         struct in_addr ip;
         head[size] = 0;
         if (!strcmp(head, QUIT)) {
-            shutdown(listener, SHUT_RDWR);
-            close(listener);
             _exit(0);
         }
+        if (!strncmp(head, "GET /", 5) || !strncmp(head, "POST /", 6)) {
+            local(fd, head);
+            goto done;
+        }
         bool ok = parse(head, a);
+        if (ok && !strcmp(a->host, "proxy.unhush.invalid")) {
+            proxied = seconds();
+            refuse(fd, "404 Not Found");
+            goto done;
+        }
         head[size] = first;
         if (!ok) {
             refuse(fd, "400 Bad Request");
         } else if (!resolve(a->host, &ip)) {
             refuse(fd, "502 Bad Gateway");
         } else {
-            site = a->tunnel ? dial_engine(ip, a->port) : dial(ip, a->port, 10);
+            site = a->tunnel && on ? dial_engine(ip, a->port) : dial(ip, a->port, 10);
             if (site < 0) {
                 refuse(fd, "502 Bad Gateway");
             } else {
@@ -418,6 +558,7 @@ static void serve(int fd)
             }
         }
     }
+done:
     if (site >= 0) close(site);
     free(a);
     free(head);
@@ -434,24 +575,24 @@ static void *serve_thread(void *arg)
     return NULL;
 }
 
-static bool start_thread(void *(*run)(void *), void *arg, size_t stack)
-{
-    pthread_t t;
-    pthread_attr_t attr;
-    pthread_attr_init(&attr);
-    pthread_attr_setdetachstate(&attr, PTHREAD_CREATE_DETACHED);
-    pthread_attr_setstacksize(&attr, stack);
-    bool ok = !pthread_create(&t, &attr, run, arg);
-    pthread_attr_destroy(&attr);
-    return ok;
-}
-
 /* The address of both ends is the same when the console talks to itself, by 127.0.0.1 or by its own address. */
 static bool from_here(int fd)
 {
     struct sockaddr_in a, b;
     socklen_t sa = sizeof a, sb = sizeof b;
     return !getpeername(fd, (void *)&a, &sa) && !getsockname(fd, (void *)&b, &sb) && a.sin_addr.s_addr == b.sin_addr.s_addr;
+}
+
+/* ByeDPI's own run() ends when its socket does. It is renamed in build.sh and started again here, with what it learned. */
+union sockaddr_u;
+int ciadpi_run(const union sockaddr_u *at);
+int run(const union sockaddr_u *at);
+int run(const union sockaddr_u *at)
+{
+    for (;;) {
+        ciadpi_run(at);
+        usleep(250000);
+    }
 }
 
 static void *engine(void *arg)
@@ -517,12 +658,16 @@ int main(void)
         return 1;
     }
     close(check);
-    notify("Unhush is on. Proxy server: 127.0.0.1, port %d", PORT);
+    notify("Unhush is on.");
     for (;;) {
         int fd = accept(listener, NULL, NULL);
         if (fd < 0) {
-            if (errno == EBADF || errno == EINVAL) return 1;
-            usleep(100000);
+            if (errno == EINTR || errno == ECONNABORTED) continue;
+            usleep(250000);
+            if (errno == EMFILE || errno == ENFILE || errno == ENOBUFS || errno == ENOMEM) continue;
+            /* The console ends every socket when its network settings change, for example when the proxy is entered */
+            close(listener);
+            while ((listener = listen_at(PORT)) < 0) usleep(250000);
             continue;
         }
         pthread_mutex_lock(&open_lock);
