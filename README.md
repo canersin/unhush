@@ -255,6 +255,8 @@ There are two ways:
 
 Sharing only accepts connections from your home network and only connects to addresses on the internet; your computer and other devices at home cannot be reached through it. Anyone on the same network can use it, so turn it off on shared networks. On Windows it adds the firewall permission itself and removes it when turned off. On Linux it shows the command if your firewall is on.
 
+For a jailbroken PS5 there is also a [payload](packaging/ps5) that needs no computer.
+
 Not yet tried with a real console.
 
 ## Settings

@@ -1,0 +1,21 @@
+# PS5 payload
+
+For a jailbroken PS5 only. It turns the console into its own proxy, so no computer has to stay on.
+Any other PS5 can use a computer ("Console and TV" in the settings) or a router instead.
+
+1. Send `unhush-ps5.elf` to the console's ELF loader, usually port 9021: `socat -t 99999 - TCP:PS5_ADDRESS:9021 < unhush-ps5.elf`
+2. A message says that Unhush is on.
+3. Settings > Network > Settings > Set Up Internet Connection, Options on your network, Advanced Settings,
+   Proxy Server: address `127.0.0.1`, port `10880`. If the console does not accept it, enter the console's own address.
+
+It has to be sent again after every restart. Until then nothing opens while the proxy setting is on: set it back to "Do Not Use".
+
+- Connections are left alone at first. When a provider cuts one, eight methods are tried in turn and the one that works is remembered.
+- Names are asked from Quad9 and OpenDNS on ports other than 53, because providers fake the answers on 53.
+- Only the console itself can use the proxy.
+- Games themselves and voice chat mostly ignore a proxy.
+- Going online with a jailbroken console can get the account or the console banned.
+
+Build: `PS5_PAYLOAD_SDK=/opt/ps5-payload-sdk packaging/ps5/build.sh`. Needs the [SDK](https://github.com/ps5-payload-dev/sdk), clang and lld.
+
+Not yet tried on a real PS5.

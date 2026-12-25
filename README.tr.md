@@ -255,6 +255,8 @@ unhush help
 
 Paylaşım yalnız ev ağından gelen bağlantıları kabul eder ve yalnız internetteki adreslere bağlanır; bilgisayarına ya da evdeki başka bir cihaza ulaşılamaz. Aynı ağdaki herkes kullanabilir: ortak ağlarda kapat. Windows'ta güvenlik duvarı iznini kendisi ekler, kapatınca siler. Linux'ta duvarın açıksa gereken komutu gösterir.
 
+Kırılmış PS5'te bilgisayara gerek kalmadan çalışan bir [payload](packaging/ps5) de var.
+
 Gerçek bir konsolla henüz denenmedi.
 
 ## Ayarlar
