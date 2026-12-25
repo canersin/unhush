@@ -1,0 +1,3 @@
+- İlk yöntem işe yaramazsa artık birden fazlası aynı anda denenir, çalışan yöntem daha hızlı bulunur.
+- Topluluk ve resmi listeleri uygulama içinde, logolarıyla gez.
+- Hangi ülkenin listelerini göreceğini seç.

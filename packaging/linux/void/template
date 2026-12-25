@@ -1,6 +1,6 @@
 # Template file for 'unhush'   (void-packages/srcpkgs/unhush/template)
 pkgname=unhush
-version=0.1.6
+version=0.1.7
 revision=1
 _zapret=1.0.9
 archs="x86_64* aarch64*"

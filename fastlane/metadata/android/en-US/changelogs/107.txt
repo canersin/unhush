@@ -1,0 +1,3 @@
+- When the first method does not work, Unhush now tries several at once, so it finds a working one sooner.
+- Browse the community and official lists inside the app, each with its logo.
+- Choose which country's lists you see.

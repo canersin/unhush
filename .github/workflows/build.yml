@@ -147,10 +147,32 @@ jobs:
       - uses: actions/upload-artifact@v4
         with: { name: router, path: dist/*.tar.gz, if-no-files-found: error }
 
+  # The jailbroken-PS5 payload and its home-screen icon
+  ps5:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: sudo apt-get update && sudo apt-get install -y clang lld llvm python3 zlib1g-dev make git
+      - name: PS5 payload SDK
+        run: |
+          SDK=dfcd88c5b30c6afd60a8ee771e46fef23e6a6aa0
+          git init -q sdk && git -C sdk fetch -q --depth 1 https://github.com/ps5-payload-dev/sdk $SDK
+          git -C sdk checkout -q FETCH_HEAD
+          make -C sdk DESTDIR="$PWD/ps5-sdk" install >/dev/null
+      - name: Build the payload and the icon
+        run: |
+          out=$(mktemp -d)
+          PS5_PAYLOAD_SDK="$PWD/ps5-sdk" sh packaging/ps5/build.sh "$out/unhush-ps5.elf"
+          mkdir dist
+          cp "$out/unhush-ps5.elf" dist/
+          (cd "$out" && python3 -m zipfile -c "$GITHUB_WORKSPACE/dist/unhush-ps5-icon.zip" FAKE10880)
+      - uses: actions/upload-artifact@v4
+        with: { name: ps5, path: dist/unhush-ps5*, if-no-files-found: error }
+
   # A tag like v0.1.0 makes a draft release; it is published by hand.
   release:
     if: startsWith(github.ref, 'refs/tags/v')
-    needs: [linux, windows, macos, android, router]
+    needs: [linux, windows, macos, android, router, ps5]
     runs-on: ubuntu-latest
     permissions:
       contents: write
