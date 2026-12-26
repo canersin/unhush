@@ -159,7 +159,7 @@ pub fn attach(config: &EngineConfig, _temporary: bool) -> Result<(), String> {
     match apply(&ruleset(config)) {
         // Uygulama secimi iptables ile yalniz Android'de yapilir; burada secimi sessizce yok saymak yanlis olur
         Err(e) if config.app_filter().is_some() && !cfg!(target_os = "android") => Err(format!("uygulama secimi / app selection: {e}")),
-        Err(_) if iptables::available() => iptables::attach(config),
+        Err(e) if iptables::available() => iptables::attach(config).map_err(|i| both(&e, &i)),
         #[cfg(not(target_os = "android"))]
         Ok(()) => {
             if let Some((_, apps)) = config.app_filter() {
@@ -171,11 +171,16 @@ pub fn attach(config: &EngineConfig, _temporary: bool) -> Result<(), String> {
     }
 }
 
+/// Iki yol da olmadiysa ikisinin de nedeni: yalniz sonuncusu yaniltir
+fn both(nft: &str, iptables: &str) -> String {
+    format!("nftables: {nft}\niptables: {iptables}")
+}
+
 /// `count` deneme motoru: her birine yalniz kendi yerel kapi araligindan cikan baglantilar gider.
 pub fn attach_lanes(config: &EngineConfig, count: u8) -> Result<(), String> {
     guard::start();
     match apply(&lane_rules(config, count)) {
-        Err(_) if iptables::available() => iptables::attach_lanes(config, count),
+        Err(e) if iptables::available() => iptables::attach_lanes(config, count).map_err(|i| both(&e, &i)),
         r => r,
     }
 }
@@ -375,6 +380,11 @@ table inet {TABLE} {{
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn both_errors_are_reported() {
+        assert_eq!(super::both("a", "b"), "nftables: a\niptables: b");
+    }
+
     #[test]
     fn network_ids_are_read_from_the_dump() {
         let dump = "x\n  NetworkAgentInfo{network{108}  handle{1} ni{MOBILE}}\n  NetworkAgentInfo{network{109}  handle{2}}\nNetworkAgentInfo{network{108}";

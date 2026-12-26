@@ -124,7 +124,7 @@ impl Cause {
             ),
             Cause::Offline => l.t("İnternet bağlantın yok. Önce modemini ya da Wi-Fi'ı kontrol et.", "You have no internet connection. Check your router or Wi-Fi first."),
             Cause::NoService => l.t("Siteleri açan arka plan servisi çalışmıyor.", "The background service that opens sites is not running."),
-            Cause::Missing(c) => return format!("{}: {}", c.title(l), c.text(l)),
+            Cause::Missing(c) => return format!("{}: {}", c.title(l), c.message(l)),
             Cause::DeadDns => l.t(
                 "Bilgisayarın site adreslerini sorduğu DNS programı durmuş, hiçbir adres bulunamıyor. Unhush onun yerine geçebilir.",
                 "The DNS program your computer asks for site addresses has stopped, so no address can be found. Unhush can stand in for it.",

@@ -1,4 +1,5 @@
 use crate::{
+    frames::Frames,
     i18n::Lang,
     model::{Look, Model, Power, Settings},
     motion::{self, FAST, MEDIUM},
@@ -103,6 +104,8 @@ pub struct App {
     drawn: Option<Page>,
     theme: Option<MonetTheme>,
     saved: Vec<u8>,
+    /// Yalniz UNHUSH_FRAMES=1 ile
+    frames: Option<Frames>,
     pub(crate) persist: bool,
 }
 
@@ -209,6 +212,7 @@ impl App {
             drawn: None,
             theme: None,
             saved,
+            frames: Frames::wanted(),
             persist,
         }
     }
@@ -455,7 +459,16 @@ impl App {
 }
 
 impl eframe::App for App {
-    fn ui(&mut self, ui: &mut Ui, _: &mut eframe::Frame) {
+    fn ui(&mut self, ui: &mut Ui, frame: &mut eframe::Frame) {
+        if let Some(f) = &mut self.frames {
+            f.begin(frame);
+        }
         self.show(ui);
+    }
+
+    fn output_hook(&mut self, ctx: &egui::Context, output: &mut egui::FullOutput) {
+        if let Some(line) = self.frames.as_mut().and_then(|f| f.end(ctx, output, self.page)) {
+            eprintln!("{line}");
+        }
     }
 }

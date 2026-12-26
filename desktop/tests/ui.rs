@@ -99,7 +99,7 @@ impl World for Fake {
     fn dead_dns(&self) -> bool {
         false
     }
-    fn missing(&self) -> Option<Check> {
+    fn missing(&self, _: bool) -> Option<Check> {
         None
     }
     fn stop_program(&self, command: &[String]) -> Result<(), RootError> {
@@ -181,11 +181,14 @@ fn missing_checks() -> Vec<Check> {
         detail: "ayrinti".into(),
         fix: (!fix.is_empty()).then(|| fix.iter().map(|s| s.to_string()).collect()),
     };
+    // Kendi derlenmis bir telefon cekirdegi: uzun secenek adlari da sigmali
+    let kernel = "Linux 7.2.10\nnftables: CONFIG_NFT_QUEUE=m\niptables: CONFIG_NETFILTER_XT_MATCH_MULTIPORT=m, CONFIG_IP_NF_MANGLE=m";
     vec![
         check(Item::Service, State::Missing, &["/yok/unhush-service", "install"]),
         check(Item::Init, State::Ok, &[]),
         check(Item::Firewall, State::Missing, &["/yok/apt-get", "install", "-y", "nftables"]),
-        check(Item::Kernel, State::Warn, &[]),
+        Check { detail: kernel.into(), ..check(Item::Kernel, State::Missing, &[]) },
+        Check { detail: "CONFIG_NETFILTER_XT_MATCH_CONNBYTES=m".into(), ..check(Item::Slow, State::Warn, &[]) },
     ]
 }
 

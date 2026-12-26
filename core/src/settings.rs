@@ -134,6 +134,11 @@ impl Settings {
         }
     }
 
+    /// Uygulama secimi etkin mi (`EngineConfig::app_filter` ile ayni kural)
+    pub fn selects_apps(&self) -> bool {
+        self.app_mode != AppMode::All && !self.apps.is_empty()
+    }
+
     pub fn timeout(&self) -> Duration {
         Duration::from_secs(self.timeout.clamp(1, 30).into())
     }

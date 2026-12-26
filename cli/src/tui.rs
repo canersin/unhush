@@ -1444,7 +1444,7 @@ mod tests {
         fn dead_dns(&self) -> bool {
             false
         }
-        fn missing(&self) -> Option<system::Check> {
+        fn missing(&self, _: bool) -> Option<system::Check> {
             None
         }
         fn check(&self, _: &str, _: Duration, _: bool, _: bool) -> Site {

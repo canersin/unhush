@@ -9,6 +9,8 @@ use unhush_core::system::{self, Check, Item, RootError, State};
 pub struct System {
     /// Bos: sayfa ilk acildiginda bakilir
     pub checks: Vec<Check>,
+    /// Bakildiginda uygulama secilmis miydi
+    apps: bool,
     /// Kurulumdan once neyin degisecegi gosterilir
     pub confirm: Option<Vec<String>>,
     job: Option<Receiver<Result<(), RootError>>>,
@@ -29,15 +31,16 @@ impl System {
 
 pub fn show(app: &mut App, ui: &mut Ui, l: Lang) {
     let running = app.model.reachable == Some(true);
+    let apps = app.settings.selects_apps();
     let s = &mut app.system;
     if let Some(result) = s.job.as_ref().and_then(|j| j.try_recv().ok()) {
         (s.job, s.error) = (None, result.err());
         s.checks.clear();
     }
     // Servis yanit vermeye baslayinca ya da kesilince satiri eskimesin
-    let stale = s.checks.first().is_none_or(|c| (c.state == State::Ok) != running);
+    let stale = s.apps != apps || s.checks.first().is_none_or(|c| (c.state == State::Ok) != running);
     if stale {
-        s.checks = system::checks(running);
+        (s.checks, s.apps) = (system::checks(running, apps), apps);
     }
 
     heading(ui, l.t("Sistem kontrolü", "System check"), l.t("Çalışması için gerekenler ve eksikler.", "What it needs to work, and what is missing."));
@@ -53,7 +56,7 @@ pub fn show(app: &mut App, ui: &mut Ui, l: Lang) {
                     State::Warn => (Icon::Warning, pal().warn, l.t("Dikkat", "Note")),
                     State::Missing => (Icon::Cancel, pal().err, l.t("Eksik", "Missing")),
                 };
-                setting(ui, c.title(l), c.text(l), 120.0, |ui| {
+                setting(ui, c.title(l), &c.message(l), 120.0, |ui| {
                     if let Some(fix) = &c.fix {
                         let label = if c.item == Item::Service { l.t("Kur", "Install") } else { l.t("Düzelt", "Fix") };
                         if pill(ui, Kind::Tonal, None, label, 0.0).clicked() {
